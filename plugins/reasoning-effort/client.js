@@ -13,9 +13,11 @@
  * renders a dimmed chip reading the provider default instead of hiding the
  * control.
  *
- * The dropdown is a plain DOM overlay on `document.body` because the docked
- * composer clips its own row (the slot contract says fixed overlays must
- * portal out), and a dynamic client half can only require `react`.
+ * Both the chip and its dropdown are React components. The dropdown registers
+ * into the root `shell.overlay` slot, so the shell owns stacking and no DOM is
+ * written outside a component. State follows the Session's official model
+ * selection projection (`ctx.modelDirectories`); the HTTP state route is only
+ * a fallback for profiles without that projection.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-reasoning-effort',
@@ -26,12 +28,10 @@ window.__ModuleLoader__.load({
     const NS = 'reasoning-effort'
     const ROUTE_STATE = '/dsh-reasoning/state'
     const ROUTE_SET = '/dsh-reasoning/set'
-    const POLL_MS = 10000
     const MENU_GAP = 8
     const MENU_MIN_WIDTH = 240
     const MENU_MAX_WIDTH = 320
     const MENU_MAX_HEIGHT = 360
-    const STYLE_MARK = 'data-dre-styles'
 
     const DICT = {
       en: {
@@ -39,24 +39,17 @@ window.__ModuleLoader__.load({
         modelDefault: 'Default',
         tip: 'Thinking effort for this conversation; it applies from the next request.',
         unsupported: 'This model declares no thinking effort, so requests use the provider default.',
-        changeFailed: 'The thinking level was not changed: ',
+        changeFailed: 'The thinking level could not be changed. Please retry.',
       },
       zh: {
         label: '思考',
         modelDefault: '默认',
         tip: '本会话的思考强度，从下一次请求开始生效。',
         unsupported: '当前模型没有声明思考强度，请求使用服务商默认值。',
-        changeFailed: '思考强度没有改成功：',
+        changeFailed: '思考强度没有改成功，请重试。',
       },
     }
 
-    const FALLBACK = DICT.zh
-
-    /**
-     * One package-owned stylesheet, inserted once on materialization and removed
-     * with the Client run. Every colour is a theme alias, so light and dark
-     * themes follow the host instead of a hard-coded palette.
-     */
     const CSS = `
 .dre-chip {
   display: inline-flex;
@@ -112,7 +105,6 @@ window.__ModuleLoader__.load({
 .dre-chip[aria-expanded="true"] .dre-chip-caret svg { transform: rotate(180deg); }
 .dre-menu {
   position: fixed;
-  z-index: 1100;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -175,34 +167,55 @@ window.__ModuleLoader__.load({
 .dre-row-check svg { display: block; width: 14px; height: 14px; }
 `
 
-    /** Localized generic text, resolved once per Client run. */
-    let localeText = (key) => FALLBACK[key]
+    const NOOP_SUBSCRIBE = () => () => {}
 
-    function resolveText(localeId, translate) {
-      const dict = localeId === 'en' ? DICT.en : DICT.zh
-      localeText = (key) => {
-        if (typeof translate === 'function') {
-          const live = translate(key)
-          if (typeof live === 'string' && live !== key) return live
-        }
-        return dict[key] ?? FALLBACK[key]
+    function createSnapshotStore(initial) {
+      let snapshot = initial
+      const listeners = new Set()
+      return {
+        getSnapshot: () => snapshot,
+        subscribe(fn) {
+          listeners.add(fn)
+          return () => { listeners.delete(fn) }
+        },
+        set(next) {
+          if (snapshot === next) return
+          snapshot = next
+          for (const fn of [...listeners]) fn()
+        },
       }
-    }
-
-    function resolveLocaleId(snapshot) {
-      const candidates = [snapshot && snapshot.active, snapshot && snapshot.locale, snapshot && snapshot.language]
-      for (const candidate of candidates) {
-        if (typeof candidate === 'string' && candidate.toLowerCase().startsWith('en')) return 'en'
-        if (typeof candidate === 'string' && candidate) return 'zh'
-      }
-      return 'zh'
     }
 
     /**
-     * Label for one effort id: the adapter's own name, untouched. The level
-     * vocabulary belongs to the upstream API, so it is never translated here —
-     * a level the adapter names `High` reads `High` in every locale.
+     * Fold the official per-session directory projection into the small view
+     * the chip needs. Effort names stay adapter-owned; nothing is translated.
      */
+    function stateFromDirectory(snapshot, sessionId) {
+      const current = snapshot && snapshot.current
+      let model = null
+      if (current) {
+        for (const group of snapshot.groups || []) {
+          for (const entry of group.models || []) {
+            if (group.id === current.provider && entry.id === current.model) { model = entry; break }
+          }
+          if (model) break
+        }
+      }
+      const reasoning = model && model.reasoning
+      const efforts = reasoning && Array.isArray(reasoning.efforts) ? reasoning.efforts : []
+      return {
+        session: sessionId,
+        supported: efforts.length > 0,
+        efforts: efforts.map(effort => ({ id: String(effort.id), name: String(effort.name || effort.id) })),
+        current: current && current.reasoningEffort !== undefined && current.reasoningEffort !== null
+          ? String(current.reasoningEffort)
+          : '',
+        retainedEffort: snapshot && snapshot.retainedEffort,
+        pending: !!(snapshot && snapshot.pending),
+      }
+    }
+
+    /** Label for one effort id: the adapter's own name, untouched. */
     function levelName(level, fallback) {
       if (typeof fallback === 'string' && fallback) return fallback
       return String(level || '')
@@ -220,250 +233,230 @@ window.__ModuleLoader__.load({
       }))
     }
 
-    function ensureStyles() {
-      if (document.querySelector(`style[${STYLE_MARK}]`)) return () => {}
-      const style = document.createElement('style')
-      style.setAttribute(STYLE_MARK, '')
-      style.textContent = CSS
-      document.head.appendChild(style)
-      return () => style.remove()
+    function checkIcon() {
+      return h('svg', { viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', {
+        d: 'M3.4 8.4 6.6 11.5 12.7 4.9',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }))
     }
 
     function clamp(value, min, max) {
       return Math.max(min, Math.min(value, max))
     }
 
-    /**
-     * Build the dropdown overlay for one open gesture.
-     *
-     * Owns its DOM so the popup can live on `document.body` (escaping the
-     * composer's clipped row) without `react-dom`; the returned close function
-     * removes it together with every listener it registered.
-     */
-    function openOverlay(anchor, rows, onPick, onDismiss) {
-      const anchorRect = anchor.getBoundingClientRect()
-      const width = clamp(Math.round(anchorRect.width), MENU_MIN_WIDTH, MENU_MAX_WIDTH)
-      const left = clamp(Math.round(anchorRect.left), 8, Math.max(8, window.innerWidth - width - 8))
-      const roomAbove = Math.max(120, Math.min(window.innerHeight - 24, Math.round(anchorRect.top - MENU_GAP)))
-      const naturalHeight = 8 + rows.length * 34 + 8
+    /** Root overlay entry: the dropdown, present only while the chip opened it. */
+    function MenuOverlay(props) {
+      const { getMenu, subscribeMenu, t } = props
+      const menu = React.useSyncExternalStore(subscribeMenu, getMenu)
+      const menuRef = React.useRef(null)
+      const listRef = React.useRef(null)
+      const [activeIndex, setActiveIndex] = React.useState(0)
+
+      // Focus the current level on open; keep the selection highlighted.
+      React.useEffect(() => {
+        if (!menu) return undefined
+        const index = Math.max(0, menu.rows.findIndex(row => row.selected))
+        setActiveIndex(index)
+        const timer = setTimeout(() => {
+          const node = listRef.current && listRef.current.children[index]
+          if (node && typeof node.focus === 'function') node.focus({ preventScroll: true })
+          else if (menuRef.current) menuRef.current.focus({ preventScroll: true })
+        }, 0)
+        return () => clearTimeout(timer)
+      }, [menu])
+
+      React.useEffect(() => {
+        if (!menu || !listRef.current) return
+        const node = listRef.current.children[activeIndex]
+        if (node && typeof node.focus === 'function') node.focus({ preventScroll: true })
+      }, [activeIndex, menu])
+
+      // Escape, outside click, scroll away, resize and blur close the menu.
+      React.useEffect(() => {
+        if (!menu) return undefined
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            menu.close(true)
+          }
+        }
+        const onPointerDown = (event) => {
+          if (menuRef.current && menuRef.current.contains(event.target)) return
+          menu.close(false)
+        }
+        const onScroll = (event) => {
+          if (menuRef.current && menuRef.current.contains(event.target)) return
+          menu.close(false)
+        }
+        const onResize = () => menu.close(false)
+        document.addEventListener('keydown', onKeyDown, true)
+        document.addEventListener('mousedown', onPointerDown, true)
+        document.addEventListener('touchstart', onPointerDown, true)
+        window.addEventListener('scroll', onScroll, true)
+        window.addEventListener('resize', onResize)
+        window.addEventListener('blur', onResize)
+        return () => {
+          document.removeEventListener('keydown', onKeyDown, true)
+          document.removeEventListener('mousedown', onPointerDown, true)
+          document.removeEventListener('touchstart', onPointerDown, true)
+          window.removeEventListener('scroll', onScroll, true)
+          window.removeEventListener('resize', onResize)
+          window.removeEventListener('blur', onResize)
+        }
+      }, [menu])
+
+      if (!menu) return null
+
+      const anchor = menu.anchorRect || { left: 0, top: 0, width: 0 }
+      const width = clamp(Math.round(anchor.width), MENU_MIN_WIDTH, MENU_MAX_WIDTH)
+      const left = clamp(Math.round(anchor.left), 8, Math.max(8, window.innerWidth - width - 8))
+      const roomAbove = Math.max(120, Math.min(window.innerHeight - 24, Math.round(anchor.top - MENU_GAP)))
+      const naturalHeight = 8 + menu.rows.length * 34 + 8
       const height = Math.min(MENU_MAX_HEIGHT, naturalHeight, roomAbove)
-      const bottom = Math.round(window.innerHeight - anchorRect.top + MENU_GAP)
-
-      const menu = document.createElement('div')
-      menu.className = 'dre-menu'
-      menu.style.left = `${left}px`
-      menu.style.bottom = `${bottom}px`
-      menu.style.width = `${width}px`
-      menu.style.maxHeight = `${height}px`
-      menu.setAttribute('role', 'menu')
-      menu.setAttribute('aria-label', localeText('label'))
-      menu.tabIndex = -1
-
-      const list = document.createElement('div')
-      list.className = 'dre-list'
-      menu.appendChild(list)
-
-      let activeIndex = Math.max(0, rows.findIndex((row) => row.selected))
-      const rowNodes = []
-
-      const paintActive = () => {
-        rowNodes.forEach((node, index) => {
-          node.classList.toggle('is-active', index === activeIndex)
-        })
+      const bottom = Math.round(window.innerHeight - anchor.top + MENU_GAP)
+      const style = {
+        left: `${left}px`, bottom: `${bottom}px`,
+        width: `${width}px`, maxHeight: `${height}px`,
       }
 
-      rows.forEach((row, index) => {
-        const node = document.createElement('button')
-        node.type = 'button'
-        node.className = 'dre-row'
-        node.setAttribute('role', 'menuitemradio')
-        node.setAttribute('aria-checked', row.selected ? 'true' : 'false')
-
-        const label = document.createElement('span')
-        label.className = 'dre-row-label'
-        label.textContent = row.label
-        node.appendChild(label)
-
-        if (row.selected) {
-          const slot = document.createElement('span')
-          slot.className = 'dre-row-check'
-          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-          svg.setAttribute('viewBox', '0 0 16 16')
-          svg.setAttribute('aria-hidden', 'true')
-          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-          path.setAttribute('d', 'M3.4 8.4 6.6 11.5 12.7 4.9')
-          path.setAttribute('fill', 'none')
-          path.setAttribute('stroke', 'currentColor')
-          path.setAttribute('stroke-width', '1.5')
-          path.setAttribute('stroke-linecap', 'round')
-          path.setAttribute('stroke-linejoin', 'round')
-          svg.appendChild(path)
-          slot.appendChild(svg)
-          node.appendChild(slot)
-        }
-
-        node.addEventListener('mouseenter', () => {
-          activeIndex = index
-          paintActive()
-        })
-        node.addEventListener('click', (event) => {
-          event.preventDefault()
-          event.stopPropagation()
-          onPick(row.id)
-        })
-        list.appendChild(node)
-        rowNodes.push(node)
-      })
-
-      document.body.appendChild(menu)
-      paintActive()
-      menu.focus({ preventScroll: true })
-
       const onKeyDown = (event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          event.stopPropagation()
-          onDismiss(true)
-          return
-        }
-        if (rowNodes.length === 0) return
+        if (menu.rows.length === 0) return
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
           const step = event.key === 'ArrowDown' ? 1 : -1
-          activeIndex = (activeIndex + step + rowNodes.length) % rowNodes.length
-          paintActive()
-          rowNodes[activeIndex].focus({ preventScroll: true })
+          setActiveIndex(previous => (previous + step + menu.rows.length) % menu.rows.length)
           return
         }
         if (event.key === 'Home' || event.key === 'End') {
           event.preventDefault()
-          activeIndex = event.key === 'Home' ? 0 : rowNodes.length - 1
-          paintActive()
-          rowNodes[activeIndex].focus({ preventScroll: true })
+          setActiveIndex(event.key === 'Home' ? 0 : menu.rows.length - 1)
           return
         }
         if (event.key === 'Enter' || event.key === ' ') {
-          const row = rows[activeIndex]
+          const row = menu.rows[activeIndex]
           if (!row) return
           event.preventDefault()
           event.stopPropagation()
-          onPick(row.id)
+          menu.onPick(row.id)
           return
         }
-        if (event.key === 'Tab') onDismiss(true)
+        if (event.key === 'Tab') menu.close(true)
       }
 
-      const onPointerDown = (event) => {
-        const target = event.target
-        if (menu.contains(target) || anchor.contains(target)) return
-        onDismiss(false)
-      }
-
-      // Scrolling inside the menu's own list is not a reason to close it.
-      const onScroll = (event) => {
-        if (menu.contains(event.target)) return
-        onDismiss(false)
-      }
-      const onResize = () => onDismiss(false)
-
-      menu.addEventListener('keydown', onKeyDown)
-      document.addEventListener('mousedown', onPointerDown, true)
-      document.addEventListener('touchstart', onPointerDown, true)
-      window.addEventListener('scroll', onScroll, true)
-      window.addEventListener('resize', onResize)
-      window.addEventListener('blur', onResize)
-
-      return () => {
-        menu.removeEventListener('keydown', onKeyDown)
-        document.removeEventListener('mousedown', onPointerDown, true)
-        document.removeEventListener('touchstart', onPointerDown, true)
-        window.removeEventListener('scroll', onScroll, true)
-        window.removeEventListener('resize', onResize)
-        window.removeEventListener('blur', onResize)
-        menu.remove()
-      }
+      return h(React.Fragment, null,
+        h('style', null, CSS),
+        h('div', {
+          ref: menuRef, className: 'dre-menu', role: 'menu',
+          'aria-label': t('label'), tabIndex: -1, style, onKeyDown,
+        },
+          h('div', { className: 'dre-list', ref: listRef }, menu.rows.map((row, index) => h('button', {
+            key: row.id || '__default',
+            type: 'button',
+            className: index === activeIndex ? 'dre-row is-active' : 'dre-row',
+            role: 'menuitemradio',
+            'aria-checked': row.selected ? 'true' : 'false',
+            onMouseEnter: () => setActiveIndex(index),
+            onClick: (event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              menu.onPick(row.id)
+            },
+          },
+            h('span', { className: 'dre-row-label' }, row.label),
+            row.selected ? h('span', { className: 'dre-row-check' }, checkIcon()) : null,
+          ))),
+        ),
+      )
     }
 
     function createControl() {
       return function ReasoningEffortControl(props) {
-        const sessionId = props && props.sessionId ? String(props.sessionId) : ''
-        const [state, setState] = React.useState(null)
+        const {
+          sessionId, t, getMenu, subscribeMenu, setMenu,
+          getDirectories, subscribeDirectories,
+        } = props
         const [busy, setBusy] = React.useState(false)
-        const [open, setOpen] = React.useState(false)
         const [notice, setNotice] = React.useState('')
+        const [httpState, setHttpState] = React.useState(null)
         const triggerRef = React.useRef(null)
-        const closeRef = React.useRef(null)
-        const stateRef = React.useRef(null)
         const openingRef = React.useRef(false)
         const mountedRef = React.useRef(true)
 
-        stateRef.current = state
+        const directories = React.useSyncExternalStore(subscribeDirectories, getDirectories)
+        const directory = sessionId && directories && typeof directories.directoryFor === 'function'
+          ? directories.directoryFor(sessionId)
+          : null
+        const subscribeDirectory = React.useCallback(
+          fn => directory && directory.store ? directory.store.subscribe(fn) : NOOP_SUBSCRIBE,
+          [directory],
+        )
+        const getDirectory = React.useCallback(
+          () => directory && directory.store ? directory.store.getSnapshot() : null,
+          [directory],
+        )
+        const directoryState = React.useSyncExternalStore(subscribeDirectory, getDirectory)
+        const isMenuOpen = React.useCallback(() => getMenu() !== null, [getMenu])
+        const menuOpen = React.useSyncExternalStore(subscribeMenu, isMenuOpen)
 
-        // The overlay lives on document.body, so a late async open must not
-        // outlive the control that asked for it.
+        // Keep the menu from outliving the control that asked for it.
         React.useEffect(() => {
           mountedRef.current = true
           return () => {
             mountedRef.current = false
+            setMenu(null)
           }
-        }, [])
+        }, [setMenu])
 
-        const adopt = React.useCallback((body) => {
-          if (body && typeof body === 'object' && !body.error) setState(body)
-        }, [])
+        React.useEffect(() => () => { setMenu(null) }, [sessionId, setMenu])
 
+        // Fallback for profiles without the model-directory projection: one
+        // read on mount. visibilitychange below is a best-effort fallback only.
         const refresh = React.useCallback(async () => {
           if (!sessionId) return null
           try {
             const response = await fetch(`${ROUTE_STATE}?session=${encodeURIComponent(sessionId)}`, { cache: 'no-store' })
             if (!response.ok) return null
             const body = await response.json()
-            adopt(body)
-            setNotice('')
-            return body
-          } catch {
-            return null
-          }
-        }, [adopt, sessionId])
+            if (body && typeof body === 'object' && !body.error) {
+              setHttpState(body)
+              return body
+            }
+          } catch { /* the chip keeps its last state */ }
+          return null
+        }, [sessionId])
+
+        React.useEffect(() => {
+          if (directory) return
+          void refresh()
+        }, [directory, refresh])
 
         React.useEffect(() => {
           if (!sessionId) return undefined
-          void refresh()
-          const timer = window.setInterval(() => void refresh(), POLL_MS)
           const onVisible = () => {
             if (document.visibilityState === 'visible') void refresh()
           }
           document.addEventListener('visibilitychange', onVisible)
-          return () => {
-            window.clearInterval(timer)
-            document.removeEventListener('visibilitychange', onVisible)
-          }
+          return () => document.removeEventListener('visibilitychange', onVisible)
         }, [refresh, sessionId])
 
-        const closeOverlay = React.useCallback(() => {
-          const teardown = closeRef.current
-          closeRef.current = null
-          if (typeof teardown === 'function') teardown()
-        }, [])
+        const state = directory && directoryState
+          ? stateFromDirectory(directoryState, sessionId)
+          : httpState
 
-        // Leaving this Session must not leave its overlay on the document body.
-        React.useEffect(() => () => {
-          const teardown = closeRef.current
-          closeRef.current = null
-          if (typeof teardown === 'function') teardown()
-        }, [sessionId])
-
-        const close = React.useCallback((restoreFocus) => {
-          closeOverlay()
-          setOpen(false)
+        const closeMenu = React.useCallback((restoreFocus) => {
+          setMenu(null)
           if (!restoreFocus) return
           const trigger = triggerRef.current
           if (trigger && typeof trigger.focus === 'function') trigger.focus({ preventScroll: true })
-        }, [closeOverlay])
+        }, [setMenu])
 
         const pick = React.useCallback(async (id) => {
-          closeOverlay()
-          setOpen(false)
+          closeMenu(false)
           setBusy(true)
           try {
             const response = await fetch(ROUTE_SET, {
@@ -471,54 +464,48 @@ window.__ModuleLoader__.load({
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ session: sessionId, effort: id === '' ? null : id }),
             })
-            const body = await response.json().catch(() => null)
-            if (response.ok) {
-              adopt(body)
-              setNotice('')
-            } else {
-              setNotice(localeText('changeFailed') + ((body && body.error) || `HTTP ${response.status}`))
+            await response.json().catch(() => null)
+            if (response.ok) setNotice('')
+            else {
+              setNotice(t('changeFailed'))
               void refresh()
             }
           } catch {
-            setNotice(localeText('changeFailed') + 'network')
+            setNotice(t('changeFailed'))
             void refresh()
           } finally {
             setBusy(false)
             const trigger = triggerRef.current
             if (trigger && typeof trigger.focus === 'function') trigger.focus({ preventScroll: true })
           }
-        }, [adopt, closeOverlay, refresh, sessionId])
+        }, [closeMenu, refresh, sessionId, t])
 
         const openMenu = React.useCallback(async () => {
           const anchor = triggerRef.current
-          if (!anchor || busy || openingRef.current) return
-          if (closeRef.current) {
-            closeOverlay()
-            setOpen(false)
-            return
-          }
-          openingRef.current = true
-          try {
-            const fresh = (await refresh()) || stateRef.current
-            if (!mountedRef.current || !anchor.isConnected) return
-            if (!fresh || !Array.isArray(fresh.efforts) || fresh.efforts.length === 0) return
-            const current = fresh.current === undefined || fresh.current === null ? '' : String(fresh.current)
-            const rows = [{ id: '', label: localeText('modelDefault'), selected: current === '' }].concat(
-              fresh.efforts.map((effort) => {
-                const id = String(effort.id)
-                return {
-                  id,
-                  label: levelName(id, effort.name),
-                  selected: current === id,
-                }
-              }),
-            )
-            closeRef.current = openOverlay(anchor, rows, (id) => void pick(id), (restoreFocus) => close(restoreFocus))
-            setOpen(true)
-          } finally {
+          if (!anchor || busy || openingRef.current || menuOpen) return
+          let source = state
+          if (!directory) {
+            openingRef.current = true
+            source = await refresh()
             openingRef.current = false
           }
-        }, [busy, close, closeOverlay, pick, refresh])
+          if (!mountedRef.current || !anchor.isConnected) return
+          if (!source || !Array.isArray(source.efforts) || source.efforts.length === 0) return
+          const current = source.current === undefined || source.current === null ? '' : String(source.current)
+          const rows = [{ id: '', label: t('modelDefault'), selected: current === '' }].concat(
+            source.efforts.map((effort) => {
+              const id = String(effort.id)
+              return { id, label: levelName(id, effort.name), selected: current === id }
+            }),
+          )
+          const rect = anchor.getBoundingClientRect()
+          setMenu({
+            rows,
+            anchorRect: { left: rect.left, top: rect.top, width: rect.width },
+            onPick: (id) => void pick(id),
+            close: closeMenu,
+          })
+        }, [busy, closeMenu, directory, menuOpen, pick, refresh, setMenu, state, t])
 
         if (!state || !sessionId) return null
 
@@ -526,53 +513,58 @@ window.__ModuleLoader__.load({
         const efforts = supported ? state.efforts : []
         const current = state.current === undefined || state.current === null ? '' : String(state.current)
         const currentLabel = current === ''
-          ? localeText('modelDefault')
+          ? t('modelDefault')
           : levelName(current, efforts.find((effort) => String(effort.id) === current)?.name)
         const levelList = efforts.map((effort) => levelName(String(effort.id), effort.name)).join(' / ')
         const title = notice
           ? notice
           : (supported
-            ? `${localeText('tip')}${levelList ? ` (${levelList})` : ''}`
-            : localeText('unsupported'))
+            ? `${t('tip')}${levelList ? ` (${levelList})` : ''}`
+            : t('unsupported'))
 
-        return h('button', {
-          ref: triggerRef,
-          type: 'button',
-          className: supported ? 'dre-chip' : 'dre-chip is-static',
-          title,
-          'aria-disabled': supported ? undefined : 'true',
-          'aria-haspopup': supported ? 'menu' : undefined,
-          'aria-expanded': supported ? (open ? 'true' : 'false') : undefined,
-          'aria-busy': busy ? 'true' : undefined,
-          onClick: () => {
-            if (supported) void openMenu()
-          },
-          onKeyDown: (event) => {
-            if (!supported) return
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              event.preventDefault()
-              void openMenu()
-            }
-          },
-        }, [
-          h('span', { key: 'label', className: 'dre-chip-label' }, localeText('label')),
-          h('span', { key: 'value', className: 'dre-chip-value' }, currentLabel),
-          h('span', { key: 'caret', className: 'dre-chip-caret', 'aria-hidden': true }, chevron()),
-        ])
+        return h(React.Fragment, null,
+          h('style', null, CSS),
+          h('button', {
+            ref: triggerRef,
+            type: 'button',
+            className: supported ? 'dre-chip' : 'dre-chip is-static',
+            title,
+            'aria-disabled': supported ? undefined : 'true',
+            'aria-haspopup': supported ? 'menu' : undefined,
+            'aria-expanded': supported ? (menuOpen ? 'true' : 'false') : undefined,
+            'aria-busy': busy ? 'true' : undefined,
+            onClick: () => {
+              if (supported) void openMenu()
+            },
+            onKeyDown: (event) => {
+              if (!supported) return
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault()
+                void openMenu()
+              }
+            },
+          }, [
+            h('span', { key: 'label', className: 'dre-chip-label' }, t('label')),
+            h('span', { key: 'value', className: 'dre-chip-value' }, currentLabel),
+            h('span', { key: 'caret', className: 'dre-chip-caret', 'aria-hidden': true }, chevron()),
+          ]),
+        )
       }
     }
 
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, 'en', DICT.en))
-        ctx.effect(() => ctx.locale.register(NS, 'zh', DICT.zh))
+        ctx.effect(() => ctx.locale.register(NS, { en: DICT.en, zh: DICT.zh }))
 
         const t = ctx.locale.bind(NS)
-        const resolve = () => resolveText(resolveLocaleId(ctx.locale.getLocale()), t)
-        resolve()
-        ctx.effect(() => ctx.locale.subscribe(resolve))
-        ctx.effect(() => ensureStyles())
+        const menuStore = createSnapshotStore(null)
+        const directoriesStore = createSnapshotStore(null)
+
+        ctx.inject(['modelDirectories'], (scope) => {
+          directoriesStore.set(scope.modelDirectories)
+          return () => directoriesStore.set(null)
+        })
 
         const Control = createControl()
 
@@ -580,8 +572,24 @@ window.__ModuleLoader__.load({
           name: 'conversation.input.left',
           id: 'reasoning-effort',
           order: 5,
-          label: () => t('label') === 'label' ? FALLBACK.label : t('label'),
+          label: () => t('label'),
+          locale: NS,
+          inject: (sessionId) => ({
+            sessionId: String(sessionId || ''),
+            getMenu: menuStore.getSnapshot,
+            subscribeMenu: menuStore.subscribe,
+            setMenu: menuStore.set,
+            getDirectories: directoriesStore.getSnapshot,
+            subscribeDirectories: directoriesStore.subscribe,
+          }),
         }, Control))
+
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'reasoning-effort.menu',
+          locale: NS,
+          inject: () => ({ getMenu: menuStore.getSnapshot, subscribeMenu: menuStore.subscribe }),
+        }, MenuOverlay))
       },
     }
   },

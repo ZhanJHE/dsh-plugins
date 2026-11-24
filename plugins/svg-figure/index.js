@@ -12,7 +12,7 @@
  */
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /** Section order sits between the subagent and report tool sections. */
 const SECTION_ORDER = 2960
@@ -80,6 +80,24 @@ function resolveCwd(ctx, exec) {
 }
 
 /**
+ * Resolve a path argument to an absolute file inside the working directory.
+ * Absolute paths and `..` traversal are rejected; `path.relative` is the
+ * final authority on containment.
+ * @param rawPath - the tool argument.
+ * @param cwd - the Session working directory.
+ * @returns an absolute path contained by `cwd`.
+ */
+function resolveWorkspacePath(rawPath, cwd) {
+  if (isAbsolute(rawPath)) throw new Error(`只接受工作区内的相对路径：${rawPath}`)
+  const absolute = resolve(cwd, rawPath)
+  const inside = relative(cwd, absolute)
+  if (inside === '' || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    throw new Error(`路径超出工作区：${rawPath}`)
+  }
+  return absolute
+}
+
+/**
  * Read the SVG markup for this call.
  * @param args - validated tool arguments.
  * @param cwd - the Session working directory.
@@ -98,7 +116,7 @@ async function loadSource(args, cwd) {
   const rawPath = typeof args.path === 'string' ? args.path.trim() : ''
   if (rawPath === '') throw new Error('需要给出 svg 源码或 path 路径，二者选一个。')
 
-  const absolute = isAbsolute(rawPath) ? rawPath : resolve(cwd, rawPath)
+  const absolute = resolveWorkspacePath(rawPath, cwd)
   let source
   try {
     source = await readFile(absolute, 'utf8')
@@ -114,13 +132,13 @@ async function loadSource(args, cwd) {
 }
 
 export function apply(ctx) {
-  ctx.systemPrompt.section({
+  ctx.effect(() => ctx.systemPrompt.section({
     name: 'svg-figure',
     order: SECTION_ORDER,
     text: PROMPT_TEXT,
-  })
+  }))
 
-  ctx.tools.register({
+  ctx.effect(() => ctx.tools.register({
     name: 'svg_figure',
     description: TOOL_DESCRIPTION,
     parameters: {
@@ -163,13 +181,13 @@ export function apply(ctx) {
       }
 
       const bytes = Buffer.byteLength(source, 'utf8')
-      const relative = `${FIGURES_DIR}/${fileName}`
-      const header = `图已渲染：${relative}（${formatSize(bytes)}）。`
+      const archiveRelative = `${FIGURES_DIR}/${fileName}`
+      const header = `图已渲染：${archiveRelative}（${formatSize(bytes)}）。`
       if (echoed !== '') return `${header}\n${echoed}`
       if (typeof args.path === 'string' && args.path.trim() !== '' && echoed === '') {
         return `${header}文件超过 ${formatSize(MAX_ECHO_BYTES)}，卡片里只显示路径，不内联渲染。`
       }
       return header
     },
-  })
+  }))
 }

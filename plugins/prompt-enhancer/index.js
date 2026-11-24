@@ -5,6 +5,8 @@
  * and one caller: the composer button, through this package's own authenticated route.
  */
 
+import { readJsonBody, registerSecureRoute } from '../../shared/http.js';
+
 /** Route the Client button posts to; the Web carrier matches it exactly. */
 const ROUTE_PATH = '/dsh-prompt-enhance';
 
@@ -63,24 +65,6 @@ function sendJson(res, status, body) {
     'content-length': String(Buffer.byteLength(text)),
   });
   res.end(text);
-}
-
-/** Collect a request body as UTF-8 text, bounded by `MAX_BODY_BYTES`. */
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on('data', (chunk) => {
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        reject(Object.assign(new Error('request body is too large'), { code: 'body-too-large' }));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
-  });
 }
 
 /** True when `value` looks like a provider/model pair. */
@@ -204,8 +188,8 @@ async function enhancePrompt(ctx, request) {
         message: timedOut ? 'The rewrite took too long and was cancelled.' : 'The rewrite was cancelled.',
       };
     }
-    const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, code: 'llm-failed', message };
+    console.error(`[${ROUTE_PATH}] llm`, error);
+    return { ok: false, code: 'llm-failed', message: 'The model service failed to produce a rewrite.' };
   }
   if (completion.truncated) {
     return {
@@ -234,17 +218,9 @@ async function handleRoute(ctx, req, res) {
       });
       return;
     }
-    const connection = ctx.get('connection');
-    if (connection && typeof connection.requestRejection === 'function') {
-      const rejection = connection.requestRejection({ headers: req.headers });
-      if (rejection !== undefined) {
-        sendJson(res, rejection, { ok: false, code: 'unauthorized', message: 'This request is not authenticated.' });
-        return;
-      }
-    }
     let body;
     try {
-      body = JSON.parse(await readBody(req));
+      body = await readJsonBody(req, MAX_BODY_BYTES);
     } catch (error) {
       const code = error && error.code === 'body-too-large' ? 'body-too-large' : 'bad-request';
       sendJson(res, STATUS_BY_CODE[code], { ok: false, code, message: 'Unreadable request body.' });
@@ -270,18 +246,22 @@ async function handleRoute(ctx, req, res) {
     }
     sendJson(res, result.ok ? 200 : (STATUS_BY_CODE[result.code] ?? 500), result);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    sendJson(res, STATUS_BY_CODE.internal, { ok: false, code: 'internal', message });
+    console.error(`[${ROUTE_PATH}]`, error);
+    sendJson(res, STATUS_BY_CODE.internal, {
+      ok: false,
+      code: 'internal',
+      message: 'An internal error occurred while enhancing the prompt.',
+    });
   }
 }
 
 export function apply(ctx) {
-  ctx.inject(['webServer'], (child) => {
-    child.effect(() => child.webServer.register({
+  ctx.inject(['webServer', 'connection'], (child) => {
+    registerSecureRoute(child, {
       kind: 'exact',
       path: ROUTE_PATH,
       handler: (req, res) => handleRoute(ctx, req, res),
-    }), 'prompt-enhancer: route');
+    }, { label: 'prompt-enhancer: route' });
   });
 }
 

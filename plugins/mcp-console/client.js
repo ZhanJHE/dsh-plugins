@@ -62,6 +62,9 @@ window.__ModuleLoader__.load({
         profileRow: 'profile row',
         plugin: 'plugin-registered',
         nameRequired: 'Enter a server name first',
+        loadFailed: 'The server list could not be loaded. Please retry.',
+        operationFailed: 'The operation failed. Please retry.',
+        probeFailed: 'The probe failed. Please retry.',
       },
       zh: {
         panelTitle: 'MCP 管理',
@@ -108,9 +111,11 @@ window.__ModuleLoader__.load({
         profileRow: 'profile 静态行',
         plugin: '插件注册',
         nameRequired: '请先填写服务器名称',
+        loadFailed: '无法读取服务器列表，请重试。',
+        operationFailed: '操作失败，请重试。',
+        probeFailed: '探测失败，请重试。',
       },
     }
-    const FALLBACK = DICT.zh
 
     const S = {
       root: {
@@ -207,10 +212,6 @@ window.__ModuleLoader__.load({
       },
     }
 
-    function messageOf(cause) {
-      return cause instanceof Error ? cause.message : String(cause)
-    }
-
     function transportOf(row) {
       if (row?.transport === 'stdio' || row?.transport === 'streamable-http') return row.transport
       if (typeof row?.url === 'string' && row.url) return 'streamable-http'
@@ -285,12 +286,12 @@ window.__ModuleLoader__.load({
         setError('')
         try {
           await fetchRows()
-        } catch (cause) {
-          setError(messageOf(cause))
+        } catch {
+          setError(t('loadFailed'))
         } finally {
           setLoading(false)
         }
-      }, [fetchRows])
+      }, [fetchRows, t])
 
       useEffect(() => { void load() }, [load])
 
@@ -324,8 +325,8 @@ window.__ModuleLoader__.load({
               if (timer) clearTimeout(timer)
               timer = setTimeout(() => { void fetchRows() }, 200)
             }
-          } catch (cause) {
-            if (!controller.signal.aborted) setError(`${t('streamFailed')}: ${messageOf(cause)}`)
+          } catch {
+            if (!controller.signal.aborted) setError(t('streamFailed'))
           }
         })()
         return () => {
@@ -355,12 +356,12 @@ window.__ModuleLoader__.load({
           await post(body)
           if (successText) setNotice(successText)
           await fetchRows()
-        } catch (cause) {
-          setError(messageOf(cause))
+        } catch {
+          setError(t('operationFailed'))
         } finally {
           setBusy('')
         }
-      }, [post, fetchRows])
+      }, [post, fetchRows, t])
 
       const toggle = useCallback(async (row) => {
         const next = !row.enabled
@@ -377,22 +378,22 @@ window.__ModuleLoader__.load({
           }
           setNotice(`${row.name} ${next ? t('on') : t('off')}`)
           await fetchRows()
-        } catch (cause) {
+        } catch {
           setRows(previous)
-          setError(messageOf(cause))
+          setError(t('operationFailed'))
         } finally {
           setBusy('')
         }
       }, [rows, post, fetchRows, t])
 
       const remove = useCallback(async (row) => {
-        if (!window.confirm(`${FALLBACK.confirmDelete}\n${row.name}`)) return
-        await run(`delete:${row.name}`, { action: 'delete', name: row.name }, `${row.name} ${FALLBACK.deleted}`)
-      }, [run])
+        if (!window.confirm(`${t('confirmDelete')}\n${row.name}`)) return
+        await run(`delete:${row.name}`, { action: 'delete', name: row.name }, `${row.name} ${t('deleted')}`)
+      }, [run, t])
 
       const restart = useCallback((row) => {
-        void run(`restart:${row.name}`, { action: 'restart', name: row.name }, `${row.name} ${FALLBACK.restarted}`)
-      }, [run])
+        void run(`restart:${row.name}`, { action: 'restart', name: row.name }, `${row.name} ${t('restarted')}`)
+      }, [run, t])
 
       const probe = useCallback(async (row) => {
         setBusy(`probe:${row.name}`)
@@ -403,13 +404,13 @@ window.__ModuleLoader__.load({
           const result = data.result
           setProbeResult(typeof result === 'string' ? result : (result === undefined ? '' : JSON.stringify(result, null, 2)))
           setShowForm(true)
-        } catch (cause) {
+        } catch {
           setProbeResult('')
-          setError(messageOf(cause))
+          setError(t('probeFailed'))
         } finally {
           setBusy('')
         }
-      }, [post])
+      }, [post, t])
 
       const setField = useCallback((key, value) => {
         setForm(previous => ({ ...previous, [key]: value }))
@@ -457,7 +458,7 @@ window.__ModuleLoader__.load({
       const save = useCallback(async () => {
         const name = typeof form.name === 'string' ? form.name.trim() : ''
         if (!name) {
-          setError(FALLBACK.nameRequired)
+          setError(t('nameRequired'))
           return
         }
         const body = {
@@ -486,14 +487,14 @@ window.__ModuleLoader__.load({
           setShowForm(false)
           setEditing(null)
           setForm(emptyForm())
-          setNotice(`${name} ${FALLBACK.saved}`)
+          setNotice(`${name} ${t('saved')}`)
           await fetchRows()
-        } catch (cause) {
-          setError(messageOf(cause))
+        } catch {
+          setError(t('operationFailed'))
         } finally {
           setBusy('')
         }
-      }, [form, post, fetchRows])
+      }, [form, post, fetchRows, t])
 
       const field = (key, label, control, full) => h('div', {
         key,
@@ -659,17 +660,16 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'remote'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, 'en', DICT.en))
-        ctx.effect(() => ctx.locale.register(NS, 'zh', DICT.zh))
-        ctx.effect(() => ctx.locale.register(NS, 'zh-CN', DICT.zh))
+        ctx.effect(() => ctx.locale.register(NS, { en: DICT.en, zh: DICT.zh }))
 
         const t = ctx.locale.bind(NS)
-        const label = () => (t('panelTitle') === 'panelTitle' ? FALLBACK.panelTitle : t('panelTitle'))
+        const label = () => t('panelTitle')
         const PanelView = () => h(Panel, { t, ctx })
 
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_KEY,
+          locale: NS,
         }, PanelView))
 
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
@@ -677,6 +677,7 @@ window.__ModuleLoader__.load({
           id: PANEL_KEY,
           order: 23,
           label,
+          locale: NS,
         }, PanelIcon))
       },
     }

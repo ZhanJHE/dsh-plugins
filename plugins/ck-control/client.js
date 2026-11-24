@@ -4,6 +4,9 @@
  * Registers a sidebar entry at `sidebar.panellist` and its view at the `main`
  * keyed slot. The view is hierarchical: one section per subpackage, with that
  * package's own options nested underneath its switch.
+ *
+ * All visible copy is owned by the Client locale namespace; errors shown in
+ * the panel are generic localized messages, never internal error text.
  */
 window.__ModuleLoader__.load({
   id: '@local/ck-control',
@@ -12,8 +15,44 @@ window.__ModuleLoader__.load({
     const { useEffect, useState, useCallback } = React
     const h = React.createElement
 
+    const NS = 'ck-control'
     const PANEL_KEY = 'ck-control'
     const API = '/ck-suite/modules'
+
+    const DICT = {
+      en: {
+        title: 'ZhanJH plugin suite',
+        hint: 'Each subpackage is its own group. Expand one to set its own options. Switches and settings are written to the current profile and survive a restart.',
+        loadFailed: 'Subpackage status could not be loaded. Please retry.',
+        applyFailed: 'The change was not applied. Please retry.',
+        saveFailed: 'The setting was not saved. Please retry.',
+        saved: '{name} saved',
+        loading: 'Loading subpackage status…',
+        collapse: 'Collapse',
+        expand: 'Expand',
+        disable: 'Turn off {name}',
+        enable: 'Turn on {name}',
+        noOptions: 'This subpackage has no independent settings.',
+        saving: 'Saving',
+        save: 'Save',
+      },
+      zh: {
+        title: 'ZhanJH的插件包',
+        hint: '每个子包独立成组。展开后设置该子包自己的选项。开关与设置都会写入当前 profile，重启后保留。',
+        loadFailed: '无法读取子包状态，请重试。',
+        applyFailed: '开关未生效，请重试。',
+        saveFailed: '设置未保存，请重试。',
+        saved: '{name} 已保存',
+        loading: '正在读取子包状态…',
+        collapse: '收起',
+        expand: '展开',
+        disable: '关闭{name}',
+        enable: '启用{name}',
+        noOptions: '这个子包没有独立设置项。',
+        saving: '保存中',
+        save: '保存',
+      },
+    }
 
     const CSS = `
 .ckctl-root{display:flex;flex-direction:column;gap:14px;padding:20px 22px 32px;height:100%;box-sizing:border-box;overflow:auto;color:var(--dsw-alias-label-primary,#e6e6e6)}
@@ -70,7 +109,7 @@ window.__ModuleLoader__.load({
       ])
     }
 
-    function Panel() {
+    function Panel({ t }) {
       const [modules, setModules] = useState([])
       const [loading, setLoading] = useState(true)
       const [error, setError] = useState('')
@@ -85,7 +124,7 @@ window.__ModuleLoader__.load({
         try {
           const response = await fetch(API, { credentials: 'same-origin' })
           const data = await response.json()
-          if (!data.ok) throw new Error(data.error || 'Failed to load modules')
+          if (!data.ok) throw new Error('request rejected')
           const list = Array.isArray(data.modules) ? data.modules : []
           setModules(list)
           const next = {}
@@ -93,12 +132,12 @@ window.__ModuleLoader__.load({
             for (const option of module.options ?? []) next[`${module.id}:${option.key}`] = String(option.value ?? option.default ?? '')
           }
           setDrafts(next)
-        } catch (cause) {
-          setError(cause instanceof Error ? cause.message : String(cause))
+        } catch {
+          setError(t('loadFailed'))
         } finally {
           setLoading(false)
         }
-      }, [])
+      }, [t])
 
       useEffect(() => { void load() }, [load])
 
@@ -116,14 +155,14 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ id: module.id, enabled: next }),
           })
           const data = await response.json()
-          if (!data.ok) throw new Error(data.error || `Apply returned ${data.application || 'failed'}`)
-        } catch (cause) {
+          if (!data.ok) throw new Error('request rejected')
+        } catch {
           setModules(previous)
-          setError(cause instanceof Error ? cause.message : String(cause))
+          setError(t('applyFailed'))
         } finally {
           setBusy('')
         }
-      }, [modules])
+      }, [modules, t])
 
       const saveOption = useCallback(async (module, option) => {
         const key = `${module.id}:${option.key}`
@@ -139,28 +178,28 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ id: module.id, option: option.key, value: option.type === 'number' ? Number(raw) : raw }),
           })
           const data = await response.json()
-          if (!data.ok) throw new Error(data.error || 'Option was not saved')
+          if (!data.ok) throw new Error('request rejected')
           setModules(items => items.map(item => item.id === module.id
             ? { ...item, options: (item.options ?? []).map(o => o.key === option.key ? { ...o, value: data.value } : o) }
             : item))
-          setNotice(`${option.label} 已保存`)
-        } catch (cause) {
-          setError(cause instanceof Error ? cause.message : String(cause))
+          setNotice(t('saved', { name: option.label }))
+        } catch {
+          setError(t('saveFailed'))
         } finally {
           setBusy('')
         }
-      }, [drafts])
+      }, [drafts, t])
 
       return h('div', { className: 'ckctl-root' }, [
         h('style', { key: 'css', dangerouslySetInnerHTML: { __html: CSS } }),
         h('header', { key: 'head', className: 'ckctl-head' }, [
-          h('h1', { key: 'title' }, 'ZhanJH的插件包'),
-          h('p', { key: 'hint' }, '每个子包独立成组。展开后设置该子包自己的选项。开关与设置都会写入当前 profile，重启后保留。'),
+          h('h1', { key: 'title' }, t('title')),
+          h('p', { key: 'hint' }, t('hint')),
         ]),
         error ? h('p', { key: 'error', className: 'ckctl-status', role: 'alert' }, error) : null,
         notice ? h('p', { key: 'notice', className: 'ckctl-ok', role: 'status' }, notice) : null,
         loading
-          ? h('p', { key: 'loading', className: 'ckctl-empty' }, '正在读取子包状态…')
+          ? h('p', { key: 'loading', className: 'ckctl-empty' }, t('loading'))
           : h('div', { key: 'list', className: 'ckctl-list' }, modules.map(module => {
             const isOpen = expanded === module.id
             const options = module.options ?? []
@@ -171,7 +210,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'ckctl-caret',
                   'aria-expanded': isOpen ? 'true' : 'false',
-                  'aria-label': isOpen ? '收起' : '展开',
+                  'aria-label': isOpen ? t('collapse') : t('expand'),
                   onClick: () => setExpanded(isOpen ? null : module.id),
                 }, isOpen ? '▾' : '▸'),
                 h('div', { key: 'meta', className: 'ckctl-meta' }, [
@@ -182,13 +221,13 @@ window.__ModuleLoader__.load({
                   key: 'switch',
                   checked: !!module.enabled,
                   disabled: busy === module.id || !!module.readOnlyReason,
-                  label: `${module.enabled ? '关闭' : '启用'}${module.name}`,
+                  label: t(module.enabled ? 'disable' : 'enable', { name: module.name }),
                   onChange: () => { void toggle(module, !module.enabled) },
                 }),
               ]),
               isOpen
                 ? h('div', { key: 'options', className: 'ckctl-options' }, options.length === 0
-                  ? h('div', { key: 'none', className: 'ckctl-none' }, '这个子包没有独立设置项。')
+                  ? h('div', { key: 'none', className: 'ckctl-none' }, t('noOptions'))
                   : options.map(option => {
                     const draftKey = `${module.id}:${option.key}`
                     return h('div', { key: option.key, className: 'ckctl-option' }, [
@@ -212,7 +251,7 @@ window.__ModuleLoader__.load({
                           className: 'ckctl-save',
                           disabled: busy === draftKey,
                           onClick: () => { void saveOption(module, option) },
-                        }, busy === draftKey ? '保存中' : '保存'),
+                        }, busy === draftKey ? t('saving') : t('save')),
                       ]),
                     ])
                   }))
@@ -223,17 +262,25 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'layout'],
+      inject: ['slots', 'layout', 'locale'],
       apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { en: DICT.en, zh: DICT.zh }))
+
+        const t = ctx.locale.bind(NS)
+        const PanelView = () => h(Panel, { t })
+        const label = () => t('title')
+
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_KEY,
-        }, Panel))
+          locale: NS,
+        }, PanelView))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_KEY,
           order: 25,
-          label: 'ZhanJH的插件包',
+          label,
+          locale: NS,
         }, PanelIcon))
       },
     }

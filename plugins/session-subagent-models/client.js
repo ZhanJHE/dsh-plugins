@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({
   id: '@local/dsh-session-subagent-models',
   factory(require) {
     const React = require('react')
-    const ReactDOM = require('react-dom')
     const h = React.createElement
     const { useEffect, useState } = React
 
@@ -78,6 +77,24 @@ window.__ModuleLoader__.load({
           'subagent models locale',
         )
 
+        // The dialog lives in the shell.overlay slot, not in document.body.
+        let overlay = { open: false, sessionId: null }
+        const overlayListeners = new Set()
+        const publishOverlay = (patch) => {
+          overlay = { ...overlay, ...patch }
+          for (const listener of overlayListeners) listener(overlay)
+        }
+        const subscribeOverlay = (listener) => {
+          overlayListeners.add(listener)
+          return () => overlayListeners.delete(listener)
+        }
+        const closeOverlay = () => publishOverlay({ open: false })
+
+        ctx.effect(() => () => {
+          overlayListeners.clear()
+          overlay = { open: false, sessionId: null }
+        }, 'subagent models overlay cleanup')
+
         function Panel({ sessionId, close }) {
           const t = translate()
           const [checked, setChecked] = useState({})
@@ -87,6 +104,41 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = useState(false)
           const [notice, setNotice] = useState('')
           const [error, setError] = useState('')
+          const dialogRef = React.useRef(null)
+
+          // Modal behaviour: focus the dialog, trap Tab, close on Escape,
+          // and restore focus to the opener on unmount.
+          useEffect(() => {
+            const previousFocus = document.activeElement
+            const node = dialogRef.current
+            if (node && typeof node.focus === 'function') node.focus()
+            const onKey = (event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                closeOverlay()
+                return
+              }
+              if (event.key !== 'Tab' || node === null) return
+              const focusable = Array.from(node.querySelectorAll(
+                'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+              ))
+              if (focusable.length === 0) return
+              const first = focusable[0]
+              const last = focusable[focusable.length - 1]
+              if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault()
+                last.focus()
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault()
+                first.focus()
+              }
+            }
+            window.addEventListener('keydown', onKey)
+            return () => {
+              window.removeEventListener('keydown', onKey)
+              if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus()
+            }
+          }, [])
 
           useEffect(() => {
             let live = true
@@ -168,95 +220,97 @@ window.__ModuleLoader__.load({
             }
           }
 
-          return ReactDOM.createPortal(
+          return h('div', {
+            role: 'presentation',
+            onMouseDown: event => { if (event.target === event.currentTarget) close() },
+            style: {
+              position: 'fixed', inset: 0, zIndex: 4000,
+              background: 'var(--dsw-alias-bg-mask-1)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            },
+          },
             h('div', {
-              role: 'presentation',
-              onMouseDown: event => { if (event.target === event.currentTarget) close() },
+              ref: dialogRef,
+              tabIndex: -1,
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': t.title,
               style: {
-                position: 'fixed', inset: 0, zIndex: 4000,
-                background: 'var(--dsw-alias-bg-mask-1)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                width: 'min(440px, calc(100vw - 32px))',
+                maxHeight: '70vh',
+                overflowY: 'auto',
+                padding: 16,
+                borderRadius: 12,
+                background: 'var(--dsw-alias-bg-layer-1)',
+                color: 'var(--dsw-alias-label-primary)',
+                border: '1px solid var(--dsw-alias-border-l2)',
               },
             },
-              h('div', {
-                role: 'dialog',
-                'aria-modal': 'true',
-                'aria-label': t.title,
-                style: {
-                  width: 'min(440px, calc(100vw - 32px))',
-                  maxHeight: '70vh',
-                  overflowY: 'auto',
-                  padding: 16,
-                  borderRadius: 12,
-                  background: 'var(--dsw-alias-bg-layer-1)',
-                  color: 'var(--dsw-alias-label-primary)',
-                  border: '1px solid var(--dsw-alias-border-l2)',
-                },
-              },
-                h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 } },
-                  h('strong', null, t.title),
-                  h('button', { type: 'button', onClick: close, 'aria-label': t.close, style: { background: 'transparent', border: 0, color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' } }, '×'),
-                ),
-                h('p', { style: { margin: '0 0 12px', fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, locked ? t.lockedIntro : t.intro),
-                locked ? h('div', { style: { fontWeight: 600, marginBottom: 8 } }, t.chosen) : null,
-                policyError ? h('p', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 } }, t.policyFailed) : null,
-                groups.length === 0 && !locked
-                  ? h('p', { style: { color: 'var(--dsw-alias-label-secondary)' } }, catalog && catalog.ok === false ? t.catalogFailed : t.noModels)
-                  : groups.map(group => h('div', { key: group.id || 'provider', style: { marginBottom: 12 } },
-                      h('div', { style: { fontWeight: 600, marginBottom: 4 } }, group.name || group.id || 'Provider'),
-                      (group.models || []).map(model => {
-                        const key = routeKey({ provider: group.id, model: model.id })
-                        return h('label', {
-                          key: model.id || key,
-                          style: {
-                            display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0',
-                            cursor: locked ? 'default' : 'pointer',
-                            opacity: locked ? 0.55 : 1,
-                          },
+              h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 } },
+                h('strong', null, t.title),
+                h('button', { type: 'button', onClick: close, 'aria-label': t.close, style: { background: 'transparent', border: 0, color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' } }, '×'),
+              ),
+              h('p', { style: { margin: '0 0 12px', fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, locked ? t.lockedIntro : t.intro),
+              locked ? h('div', { style: { fontWeight: 600, marginBottom: 8 } }, t.chosen) : null,
+              policyError ? h('p', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 } }, t.policyFailed) : null,
+              groups.length === 0 && !locked
+                ? h('p', { style: { color: 'var(--dsw-alias-label-secondary)' } }, catalog && catalog.ok === false ? t.catalogFailed : t.noModels)
+                : groups.map(group => h('div', { key: group.id || 'provider', style: { marginBottom: 12 } },
+                    h('div', { style: { fontWeight: 600, marginBottom: 4 } }, group.name || group.id || 'Provider'),
+                    (group.models || []).map(model => {
+                      const key = routeKey({ provider: group.id, model: model.id })
+                      return h('label', {
+                        key: model.id || key,
+                        style: {
+                          display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0',
+                          cursor: locked ? 'default' : 'pointer',
+                          opacity: locked ? 0.55 : 1,
                         },
-                          h('input', {
-                            type: 'checkbox',
-                            checked: locked ? true : Boolean(checked[key]),
-                            disabled: locked,
-                            onChange: () => toggle(key),
-                          }),
-                          h('span', null, model.name || model.id),
-                          h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, model.id),
-                        )
-                      }),
-                    )),
-                error ? h('p', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 } }, error) : null,
-                notice ? h('p', { style: { color: 'var(--dsw-alias-state-success-primary)', fontSize: 12 } }, notice) : null,
-                h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 } },
-                  h('button', { type: 'button', onClick: close, style: { padding: '6px 12px', borderRadius: 8, border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'var(--dsw-alias-label-primary)', cursor: 'pointer' } }, t.close),
-                  locked ? null : h('button', {
-                    type: 'button', onClick: onApply, disabled: busy,
-                    style: { padding: '6px 12px', borderRadius: 8, border: '1px solid var(--dsw-alias-brand-primary)', background: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-bg-base)', cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 },
-                  }, busy ? t.applying : t.apply),
-                ),
+                      },
+                        h('input', {
+                          type: 'checkbox',
+                          checked: locked ? true : Boolean(checked[key]),
+                          disabled: locked,
+                          onChange: () => toggle(key),
+                        }),
+                        h('span', null, model.name || model.id),
+                        h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, model.id),
+                      )
+                    }),
+                  )),
+              error ? h('p', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 } }, error) : null,
+              notice ? h('p', { style: { color: 'var(--dsw-alias-state-success-primary)', fontSize: 12 } }, notice) : null,
+              h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 } },
+                h('button', { type: 'button', onClick: close, style: { padding: '6px 12px', borderRadius: 8, border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'var(--dsw-alias-label-primary)', cursor: 'pointer' } }, t.close),
+                locked ? null : h('button', {
+                  type: 'button', onClick: onApply, disabled: busy,
+                  style: { padding: '6px 12px', borderRadius: 8, border: '1px solid var(--dsw-alias-brand-primary)', background: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-bg-base)', cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 },
+                }, busy ? t.applying : t.apply),
               ),
             ),
-            document.body,
           )
         }
 
         function Picker({ sessionId }) {
           const t = translate()
-          const [open, setOpen] = useState(false)
-          return h(React.Fragment, null,
-            h('button', {
-              type: 'button',
-              title: t.title,
-              onClick: () => setOpen(value => !value),
-              style: {
-                padding: '4px 8px', fontSize: 12, borderRadius: 8,
-                border: '1px solid var(--dsw-alias-border-l1)',
-                background: 'var(--dsw-alias-bg-layer-2)',
-                color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer',
-              },
-            }, t.button),
-            open ? h(Panel, { sessionId: sessionId, close: () => setOpen(false) }) : null,
-          )
+          return h('button', {
+            type: 'button',
+            title: t.title,
+            onClick: () => publishOverlay({ open: true, sessionId }),
+            style: {
+              padding: '4px 8px', fontSize: 12, borderRadius: 8,
+              border: '1px solid var(--dsw-alias-border-l1)',
+              background: 'var(--dsw-alias-bg-layer-2)',
+              color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer',
+            },
+          }, t.button)
+        }
+
+        function Overlay() {
+          const [snapshot, setSnapshot] = useState(overlay)
+          useEffect(() => subscribeOverlay(setSnapshot), [])
+          if (!snapshot.open) return null
+          return h(Panel, { sessionId: snapshot.sessionId, close: closeOverlay })
         }
 
         ctx.effect(
@@ -266,6 +320,14 @@ window.__ModuleLoader__.load({
             order: 90,
           }, Picker)),
           'subagent models picker slot',
+        )
+        ctx.effect(
+          () => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+            name: 'shell.overlay',
+            id: 'session-subagent-models',
+            order: 90,
+          }, Overlay)),
+          'subagent models overlay slot',
         )
       },
     }

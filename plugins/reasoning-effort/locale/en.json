@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Reasoning Effort",
+    "title": "Reasoning effort",
     "description": "Adds a quick thinking-level switcher to the composer that changes the current Session's reasoning effort for any provider that declares effort levels."
   }
 }

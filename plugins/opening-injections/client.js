@@ -17,22 +17,54 @@ window.__ModuleLoader__.load({
     const AGENTS_ROUTE = '/dsh-opening-injections/agent-instructions'
     const NS = 'opening-injections'
 
-    /** Shared open/session state between the header control and the overlay card. */
-    let shared = { open: false, sessionId: null }
-    const listeners = new Set()
-
-    function publish(patch) {
-      shared = { ...shared, ...patch }
-      for (const listener of listeners) listener(shared)
+    /**
+     * Bounded LRU map. A long-lived page may inspect many Sessions; keep only
+     * the most recent reports instead of retaining every one forever.
+     */
+    function createBoundedMap(limit) {
+      const map = new Map()
+      return {
+        get(key) {
+          if (!map.has(key)) return undefined
+          const value = map.get(key)
+          map.delete(key)
+          map.set(key, value)
+          return value
+        },
+        set(key, value) {
+          map.delete(key)
+          map.set(key, value)
+          while (map.size > limit) map.delete(map.keys().next().value)
+        },
+        delete(key) { map.delete(key) },
+        clear() { map.clear() },
+      }
     }
 
-    function subscribe(listener) {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    }
+    const REPORT_LIMIT = 50
 
-    /** Reports already fetched for a Session; opening injections never change. */
-    const reports = new Map()
+    /**
+     * A settled opening needs a first request/header. Until that event exists
+     * the Session keeps changing: no report may be cached and the UI must show
+     * the "no request yet" empty state.
+     */
+    function hasOpeningBoundary(data) {
+      if (!data || typeof data !== 'object') return false
+      for (const key of ['hasBoundary', 'hasOpeningBoundary']) {
+        if (typeof data[key] === 'boolean') return data[key]
+      }
+      for (const key of ['boundary', 'openingBoundary']) {
+        if (Object.prototype.hasOwnProperty.call(data, key)) {
+          const value = data[key]
+          if (value === null || value === false || value === '') return false
+          if (typeof value === 'number') return Number.isFinite(value)
+          return true
+        }
+      }
+      if (data.session && data.session.events === 0) return false
+      // The first request/header is what produces the model record.
+      return data.model !== undefined && data.model !== null
+    }
 
     /**
      * How each message source is named for the user. Order: zh label, en label,
@@ -655,9 +687,10 @@ window.__ModuleLoader__.load({
     }
 
     /** Panel shown from the Session header; reads one Session report per click. */
-    function makePanel(ctx, t) {
+    function makePanel(ctx, t, store) {
+      const { get, subscribe, publish, reports } = store
       return function Panel() {
-        const [snapshot, setSnapshot] = React.useState(shared)
+        const [snapshot, setSnapshot] = React.useState(get())
         const [state, setState] = React.useState({ status: 'idle' })
         const [nonce, setNonce] = React.useState(0)
         const [notice, setNotice] = React.useState('')
@@ -687,9 +720,11 @@ window.__ModuleLoader__.load({
                 setState({ status: 'error', message: (body && body.error) || response.statusText })
                 return
               }
-              // An opening that has not happened yet keeps changing; only cache a settled report.
-              if (body && body.systemPrompt !== undefined) reports.set(sessionId, body)
-              setState({ status: 'ok', value: body })
+              // Without a first request/header the opening keeps changing:
+              // show the empty state and never cache that report.
+              const settled = hasOpeningBoundary(body)
+              if (settled) reports.set(sessionId, body)
+              setState({ status: settled ? 'ok' : 'empty', value: body })
             })
             .catch((error) => {
               if (error && error.name === 'AbortError') return
@@ -774,6 +809,24 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, 'en', DICT.en))
         const t = ctx.locale.bind(NS)
 
+        // Per-plugin state: no module-level shared object and no unbounded cache.
+        let shared = { open: false, sessionId: null }
+        const listeners = new Set()
+        const reports = createBoundedMap(REPORT_LIMIT)
+        const publish = (patch) => {
+          shared = { ...shared, ...patch }
+          for (const listener of listeners) listener(shared)
+        }
+        const subscribe = (listener) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        }
+        ctx.effect(() => () => {
+          listeners.clear()
+          reports.clear()
+          shared = { open: false, sessionId: null }
+        }, 'opening-injections: reset state')
+
         const Opener = (props) => {
           const sessionId = props && props.sessionId
           if (!sessionId) return null
@@ -789,7 +842,12 @@ window.__ModuleLoader__.load({
           ])
         }
 
-        const Panel = makePanel(ctx, t)
+        const Panel = makePanel(ctx, t, {
+          get: () => shared,
+          subscribe,
+          publish,
+          reports,
+        })
 
         ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
           name: 'conversation.session.header.utilities',

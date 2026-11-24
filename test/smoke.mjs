@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const failures = []
@@ -21,9 +21,9 @@ check(manifest.dsh?.bundle?.patch === './cordis.patch.yml', 'root bundle patch')
 check(manifest.dsh?.client === undefined, 'root must not declare dsh.client')
 
 // 2. Display metadata.
-for (const locale of ['en', 'zh']) {
+for (const [locale, title] of [['en', 'ZhanJH plugin suite'], ['zh', 'ZhanJH的插件包']]) {
   const meta = readJson(`locale/${locale}.json`).meta
-  check(meta?.title === 'ZhanJH的插件包', `locale/${locale}.json meta.title`)
+  check(meta?.title === title, `locale/${locale}.json meta.title`)
   check(typeof meta?.description === 'string' && meta.description.length > 0, `locale/${locale}.json meta.description`)
 }
 check(existsSync(join(root, 'icon.svg')), 'icon.svg exists')
@@ -108,11 +108,36 @@ check(policy.includes('dsh-subagent-models-policies.json'), 'session-subagent-mo
 check(policy.includes("'../../shared/compat.js'"), 'session-subagent-models imports compat')
 check(!existsSync(join(root, 'plugins', 'plugin-exporter')), 'plugin-exporter removed')
 
+// 6b. The control panel list and the patch rows must name the same togglable modules.
+const { MODULES, entryIdOf } = await import(pathToFileURL(join(root, 'shared', 'modules.js')).href)
+const moduleIds = MODULES.map(module => module.id).sort()
+const patchIds = rows.map(row => row.id).filter(id => id !== 'ck-control').sort()
+check(JSON.stringify(moduleIds) === JSON.stringify(patchIds), 'modules.js ids match patch rows')
+check(entryIdOf('turn-chime') === 'include:turn-chime', 'entryIdOf uses the include prefix')
+
+// 6c. Exact routes register through the shared authenticated helper only.
+const pluginJs = []
+const collectJs = dir => {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (['node_modules', '.git', '备份'].includes(entry.name)) continue
+    const target = join(dir, entry.name)
+    if (entry.isDirectory()) collectJs(target)
+    else if (entry.name.endsWith('.js')) pluginJs.push(target)
+  }
+}
+collectJs(join(root, 'plugins'))
+for (const file of pluginJs) {
+  check(!readFileSync(file, 'utf8').includes('webServer.register('),
+    `${file.replace(root, '.')} does not register exact routes directly`)
+}
+check(readText('shared/http.js').includes('connection.requestRejection'),
+  'shared/http.js owns connection authentication')
+
 // 7. Syntax check every JS file.
 const jsFiles = []
 const walk = dir => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', '.git'].includes(entry.name)) continue
+    if (['node_modules', '.git', '备份'].includes(entry.name)) continue
     const target = join(dir, entry.name)
     if (entry.isDirectory()) walk(target)
     else if (entry.name.endsWith('.js') || entry.name.endsWith('.mjs')) jsFiles.push(target)
