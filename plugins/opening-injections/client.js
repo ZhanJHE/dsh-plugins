@@ -802,7 +802,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote'],
+      inject: ['slots', 'locale', 'remote', 'remote.session'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'zh', DICT.zh))
         ctx.effect(() => ctx.locale.register(NS, 'zh-CN', DICT.zh))

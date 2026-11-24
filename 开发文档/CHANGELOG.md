@@ -1,5 +1,10 @@
 # 变更记录
 
+## 1.7.3 — 2026-11-24
+
+- 修复 MCP 管理面板空白：`client.js` 访问 `ctx.remote.mcpManager` 时必须在 `dsh.client.inject` 声明 `remote.mcpManager`，原先只写了 `remote`，导致 `slot entry crashed in 'main'`。
+- 同样修正 `skills-manager` 与 `opening-injections` 的 `remote.session` 注入；smoke 增加 remote 子命名空间声明检查。
+
 ## 1.7.2 — 2026-11-24
 
 - `skills-manager`：技能列表改为全局目录。`ctx.skills.list()` 不再传 cwd，只包含自定义目录、用户 DSH/agents 目录与运行时技能；移除 `sessions` / `workingDirectory` 注入与面板里的「工作目录」一行。
