@@ -26,17 +26,17 @@ POST `/mcp-console/api` 的 body 为 `{ action, ... }`：
 | `probe` | `name` | 调用 `ctx.mcpManager.probe(name)`，结果安全序列化并截断到 4000 字符。返回 `{ok:true,name,result}`。 |
 | `setRowEnabled` | `rowId`, `enabled:boolean` | 启停 profile 里的静态 `dsh-mcp-client` 行。返回 `{ok,rowId,enabled,application}`。 |
 
-静态行的 command / args / url / transport 从 profile 的 `cordis.patch.yml` 只读解析出来用于展示；插件不会改写该文件，也不会把 patch 里的密钥字段带进响应。
+静态行的 command / args / url / transport 来自 `settings.describe()` 与 `pluginManager.listPlugins()`；插件不读取也不改写 profile patch。
 
-GET 返回 `{ok:true, servers:[...], ns}`。`servers` 每行包含 `name`、`configured`、`status`、`statusDetail`、`transport`、`command`、`args`、`cwd`、`url`、`headers`、`env`、`startupTimeoutMs`、`toolCallTimeoutMs`、`closeTimeoutMs`、`reconnect`、`enabled`；配置里没有的字段留空。`ns` 是实际找到的设置命名空间。所有响应统一带 `ok` 字段；错误返回 400 或 500 的 `{ok:false,error}`。写操作会在更新前重新读取一次最新配置，避免覆盖并发修改。
+GET 返回 `{ok:true, servers:[...], ns}`。`servers` 每行包含 `name`、`configured`、`status`、`statusDetail`、`transport`、`command`、`args`、`cwd`、`url`、`headers`、`env`、`startupTimeoutMs`、`toolCallTimeoutMs`、`closeTimeoutMs`、`reconnect`、`enabled`；配置里没有的字段留空。`ns` 是实际找到的设置命名空间。`env` 与 `headers` 的值在响应中以 `${credential:REDACTED}` 占位。错误返回稳定错误码与 `{ok:false,code,error}`，内部异常不回显。写操作在更新前重新读取最新配置并带上 describe revision，冲突返回 409。
 
 ## 注意事项
 
-- 凭据请写成 `${credential:REF}` 引用，不要直接把密钥明文写进 `headers`、`env` 或 `command`。
+- 凭据请写成 `${credential:REF}` 引用，不要直接把密钥明文写进 `headers`、`env` 或 `command`。首次激活时，插件会把配置中形如 POSIX 标识符的明文 `env` / `headers` 值写进 DSH 凭据库，再替换为同名引用；成功标记写在 `$DSH_HOME/dsh-mcp-console-credentials-migrated.json`。任一环节失败则保留原配置，下次激活重试。
 - GET 会同时列出三类服务器：`mcp-manager` 配置来源、插件运行时注册、profile 里的静态 `dsh-mcp-client` 行（标注「profile 静态行」）。静态行只能启停，不能在这里编辑或删除，因为它们写在 profile patch 里。
 - 插件注册的服务器只显示状态，不可删除或启停，Host 也会拒绝对应的 `delete` / `toggle` 请求。
 - `save` 构造配置时只包含非空字段，并始终写入 `enabled` 布尔值（默认 `true`）。编辑已有服务器时名称只读。
-- 同源校验：`Origin` 头缺失或等于 `ctx.webServer.getOrigin()` 才允许访问，否则返回 403。
+- 路由鉴权：`ctx.connection.requestRejection()` 先做浏览器/API 信任判定，再校验严格同源与 JSON content-type。无会话凭证的请求返回 401 或 403。
 
 ## 文件
 

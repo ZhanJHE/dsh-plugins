@@ -8,9 +8,12 @@
  *                        row immediately before updating, so a concurrent
  *                        edit is not silently overwritten.
  */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { dshHome } from '../../shared/compat.js'
 import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
-export const inject = ['webServer', 'mcpManager', 'settings', 'pluginManager', 'connection']
+export const inject = ['webServer', 'mcpManager', 'settings', 'pluginManager', 'connection', 'credentials']
 
 const PATH = '/mcp-console/api'
 /**
@@ -22,6 +25,9 @@ const MCP_SETTINGS_NS = 'mcp-manager'
 /** Placeholder shown instead of credential-bearing env/header values. */
 const REDACTED_CREDENTIAL = '${credential:REDACTED}'
 const CONFLICT_MESSAGE = '配置已被其他窗口修改，请刷新后重试。'
+/** Credential references are POSIX identifiers; same grammar as DSH uses. */
+const REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
+const MIGRATION_FILE = join(dshHome(), 'dsh-mcp-console-credentials-migrated.json')
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -336,12 +342,58 @@ function safeString(value) {
   return text.length > 4000 ? `${text.slice(0, 4000)}\n… (truncated)` : text
 }
 
+/**
+ * One-time migration of literal secret values in the MCP table. A value is
+ * stored under the credential seam first, then replaced by a template only
+ * after that write succeeded. Any failure keeps the table untouched and leaves
+ * the marker absent, so a later activation retries.
+ */
+async function migrateCredentials(ctx) {
+  const credentials = ctx.get('credentials')
+  const settings = ctx.get('settings')
+  if (credentials === undefined || settings === undefined) return
+  if (typeof credentials.set !== 'function' || typeof credentials.describe !== 'function') return
+  if (existsSync(MIGRATION_FILE)) return
+
+  try {
+    const { ns, configured, revision } = configSource(ctx)
+    if (ns === null || revision === undefined) return
+    const next = configured && typeof configured === 'object' ? JSON.parse(JSON.stringify(configured)) : {}
+    let changed = false
+
+    for (const server of Object.values(next)) {
+      if (!server || typeof server !== 'object') continue
+      for (const field of ['env', 'headers']) {
+        const map = server[field]
+        if (!map || typeof map !== 'object' || Array.isArray(map)) continue
+        for (const [key, value] of Object.entries(map)) {
+          if (typeof value !== 'string' || value === '' || value.includes('${credential:')) continue
+          if (!REF_PATTERN.test(key)) continue
+          const info = await credentials.describe(key)
+          if (info?.configured !== true) await credentials.set(key, value)
+          map[key] = '${credential:' + key + '}'
+          changed = true
+        }
+      }
+    }
+
+    if (changed) await settings.update(ns, { servers: next }, revision)
+    mkdirSync(dshHome(), { recursive: true })
+    writeFileSync(MIGRATION_FILE, `${JSON.stringify({ version: 1, at: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 })
+    console.info(`[mcp-console] migrated ${changed ? 'literal secrets' : 'no secrets'} to the credential seam`)
+  } catch (error) {
+    console.error('[mcp-console] credential migration failed; table left unchanged:', error)
+  }
+}
+
 export function apply(ctx) {
+  const migrated = migrateCredentials(ctx)
   return registerSecureRoute(ctx, {
     path: PATH,
     handler: async (req, res) => {
       if (req.method === 'GET') {
         try {
+          await migrated
           const { rows, ns } = await listServers(ctx)
           sendJson(res, 200, { ok: true, servers: rows, ns })
         } catch (error) {

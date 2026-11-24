@@ -11,10 +11,11 @@
  * - `POST /local-cli/prompt`    admit one text prompt into a Session and wait
  *                              for the turn to settle, then return the answer.
  *
- * Both routes require the `x-local-cli-token` header, whose value this plugin
- * generates into `$DSH_HOME/.local-cli-token` on first activation. The token
- * keeps other local accounts out of the routes; the connection is the same
- * loopback listener the GUI already serves.
+ * Both routes require the `x-local-cli-token` header. The token lives in the
+ * credential store as record `local-cli-bridge/token`; a legacy
+ * `$DSH_HOME/.local-cli-token` is imported once and archived as `.imported`.
+ * The token keeps other local accounts out of the routes; the connection is
+ * the same loopback listener the GUI already serves.
  *
  * Nothing here is a second Agent: `prompt` and `wait` are the same Host
  * commands the browser client uses, so a message typed in a terminal appears
@@ -22,14 +23,14 @@
  */
 
 import { randomUUID, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { registerTokenRoute } from '../../shared/http.js'
 
 export const name = 'local-cli-bridge'
 
-export const inject = ['webServer', 'sessionController']
+export const inject = ['webServer', 'sessionController', 'credentials']
 
 const TOKEN_HEADER = 'x-local-cli-token'
 const MAX_BODY_BYTES = 64 * 1024
@@ -44,12 +45,8 @@ function dshHome() {
   return home
 }
 
-/** Absolute path of the token file: `$DSH_HOME/.local-cli-token` unless overridden. */
-function tokenFile() {
-  const override = process.env.DSH_LOCAL_CLI_TOKEN_FILE
-  if (typeof override === 'string' && override.trim() !== '') return override.trim()
-  return join(dshHome(), '.local-cli-token')
-}
+/** Credential record that owns this Host's bridge token. */
+const TOKEN_KEY = 'local-cli-bridge/token'
 
 /** Absolute path of the endpoint file, which carries this launch's listening origin. */
 function endpointFile() {
@@ -69,14 +66,43 @@ function publishEndpoint(webServer) {
   }
 }
 
-/** Read the token, creating a fresh one when the file is absent. */
-function ensureToken() {
-  const file = tokenFile()
-  if (!existsSync(file)) {
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, `${randomUUID().replaceAll('-', '')}${randomUUID().replaceAll('-', '')}\n`, { mode: 0o600 })
+/** Legacy token file path, read only once during migration. */
+function legacyTokenFile() {
+  const override = process.env.DSH_LOCAL_CLI_TOKEN_FILE
+  if (typeof override === 'string' && override.trim() !== '') return override.trim()
+  return join(dshHome(), '.local-cli-token')
+}
+
+/**
+ * Read the token from the credential store. The first activation imports a
+ * legacy token file, archives it, and generates a fresh token when neither
+ * source exists. The promise is cached per plugin activation.
+ */
+function resolveToken(ctx) {
+  const credentials = ctx.get('credentials')
+  if (credentials === undefined || typeof credentials.modifyRecord !== 'function') {
+    throw new Error('The local CLI bridge requires the credentials service')
   }
-  return readFileSync(file, 'utf8').trim()
+  return credentials.modifyRecord(TOKEN_KEY, async current => {
+    if (current?.kind === 'api-key' && typeof current.key === 'string' && current.key !== '') return current
+    const legacy = legacyTokenFile()
+    let value = ''
+    if (existsSync(legacy)) {
+      value = readFileSync(legacy, 'utf8').trim()
+      if (value === '') value = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')
+      const archive = `${legacy}.imported`
+      const final = existsSync(archive) ? `${archive}.${randomUUID()}` : archive
+      renameSync(legacy, final)
+    } else {
+      value = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '')
+    }
+    return { kind: 'api-key', key: value }
+  }).then(record => {
+    if (record?.kind !== 'api-key' || typeof record.key !== 'string' || record.key === '') {
+      throw new Error('Credentials service returned no bridge token')
+    }
+    return record.key
+  })
 }
 
 /** Whether one request reached this Host over a loopback address. */
@@ -88,11 +114,11 @@ function isLoopback(request) {
 }
 
 /** Timing-safe comparison so the header cannot be probed byte by byte. */
-function sameToken(provided) {
-  const expected = Buffer.from(ensureToken(), 'utf8')
-  const actual = Buffer.from(provided ?? '', 'utf8')
-  if (expected.length === 0 || actual.length !== expected.length) return false
-  return timingSafeEqual(expected, actual)
+function sameToken(expected, provided) {
+  const left = Buffer.from(expected, 'utf8')
+  const right = Buffer.from(provided ?? '', 'utf8')
+  if (left.length === 0 || right.length !== left.length) return false
+  return timingSafeEqual(left, right)
 }
 
 /** Answer one request with JSON, no caching. */
@@ -163,16 +189,20 @@ function guard(response, run) {
  */
 export function apply(ctx) {
   publishEndpoint(ctx.webServer)
-  // Create the secret now, so a command line can start using the bridge
-  // without first provoking a 401.
-  ensureToken()
+  // Publish the secret before the first request so a command line can start
+  // using the bridge without first provoking a 401.
+  const token = resolveToken(ctx).catch(error => {
+    console.error('[local-cli-bridge] cannot load the bridge token:', error)
+    return null
+  })
 
-  const authorize = (request, response) => {
+  const authorize = async (request, response) => {
     if (!isLoopback(request)) {
       sendJson(response, 403, { ok: false, error: 'the local CLI bridge only answers loopback clients' })
       return false
     }
-    if (!sameToken(request.headers[TOKEN_HEADER])) {
+    const expected = await token
+    if (expected === null || !sameToken(expected, request.headers[TOKEN_HEADER])) {
       sendJson(response, 401, { ok: false, error: `missing or wrong ${TOKEN_HEADER} header` })
       return false
     }
@@ -182,12 +212,12 @@ export function apply(ctx) {
   registerTokenRoute(ctx, {
     kind: 'exact',
     path: '/local-cli/sessions',
-    handler: (request, response) => {
+    handler: async (request, response) => {
       if (request.method !== 'GET') {
         sendJson(response, 405, { ok: false, error: 'use GET' })
         return
       }
-      if (!authorize(request, response)) return
+      if (!await authorize(request, response)) return
       guard(response, async () => {
         const listed = await ctx.sessionController.list({}, AbortSignal.timeout(30_000))
         const items = (listed?.items ?? [])
@@ -207,12 +237,12 @@ export function apply(ctx) {
   registerTokenRoute(ctx, {
     kind: 'exact',
     path: '/local-cli/prompt',
-    handler: (request, response) => {
+    handler: async (request, response) => {
       if (request.method !== 'POST') {
         sendJson(response, 405, { ok: false, error: 'use POST' })
         return
       }
-      if (!authorize(request, response)) return
+      if (!await authorize(request, response)) return
       guard(response, async () => {
         const body = await readBody(request)
         const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''

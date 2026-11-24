@@ -42,9 +42,9 @@
 - `cordis.patch.yml`：唯一 patch layer，13 条 `insert`。`name` 指向子包的 `index.js`，不能用目录路径，Node ESM 不支持目录导入。
 - `plugins/`：13 个子包，各自保留 `package.json`、locale、图标和源码。Client 模块 id 与子包名一致。
 - `备份/旧插件/`：迁移前的 11 份原始源码，未修改。只在本地保留，不随 packed bundle 发布。
-- `shared/`：Host 侧共享层。`http.js` 统一 Web 路由鉴权、输入校验与错误脱敏；`compat.js` 提供路径解析与旧 sidecar 一次性迁移；`catalog.js` 是升级检查用的字符串索引，不参与运行时。Client 不能 import 这里的模块。
+- `shared/`：Host 侧共享层，Client 模块图不能 import。`http.js` 统一 Web 路由鉴权、输入校验与错误脱敏；`compat.js` 提供路径解析与旧 sidecar 一次性迁移；`catalog.js` 是 DSH 版本敏感字符串的人工核对清单，不参与运行时，Host 尽量引用而不是复制字面量。
 - `开发文档/`：迁移方案、模块结构、升级检查表、变更记录。
-- `test/`：结构检查与控制 API mock。运行 `npm test`。
+- `test/`：结构检查、控制 API mock、目录漂移与凭据迁移检查。`npm test` 跑 smoke + control-api + catalog + credentials + branches；可选入口 `npm run test:smoke`、`npm run test:api`、`npm run test:catalog`、`npm run test:credentials`、`npm run test:parity`（parity 需要 DSH 提供 persistence 桥接，拿不到就报 UNVERIFIED）。
 
 根包没有 Loader 行，也没有 `dsh.client` 声明。它是容器，不是功能插件。
 
