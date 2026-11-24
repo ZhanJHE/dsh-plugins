@@ -658,7 +658,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote'],
+      inject: ['slots', 'locale', 'remote', 'remote.mcpManager'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en: DICT.en, zh: DICT.zh }))
 

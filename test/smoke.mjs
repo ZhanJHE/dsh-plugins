@@ -210,6 +210,20 @@ const skillsClient = stripComments(readText('plugins/skills-manager/client.js'))
 check(!skillsClient.includes('data.cwd') && !/\bcwd\s*:/u.test(skillsClient),
   'skills-manager Client does not render a working directory')
 
+// 6f. A Client proxy only exposes a remote namespace when it is injected by name.
+for (const file of pluginJs.filter(item => item.endsWith('client.js'))) {
+  const code = stripComments(readFileSync(file, 'utf8'))
+  const injected = new Set()
+  for (const match of code.matchAll(/inject\s*:\s*\[([^\]]*)\]/gu)) {
+    for (const token of match[1].match(/['"]([^'"]+)['"]/gu) ?? []) injected.add(token.slice(1, -1))
+  }
+  const used = new Set([...code.matchAll(/\bctx\.remote\.([A-Za-z0-9_]+)/gu)].map(match => match[1]))
+  for (const name of used) {
+    check(injected.has(`remote.${name}`),
+      `${file.replace(root, '.')} injects remote.${name} for ctx.remote.${name}`)
+  }
+}
+
 // 7. Syntax check every JS file.
 const jsFiles = []
 const walk = dir => {

@@ -766,7 +766,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote'],
+      inject: ['slots', 'locale', 'remote', 'remote.session'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', DICT.en))
         ctx.effect(() => ctx.locale.register(NS, 'zh', DICT.zh))
