@@ -137,7 +137,7 @@ window.__ModuleLoader__.load({
       primary: {
         padding: '5px 12px', border: '1px solid var(--dsw-alias-brand-primary, #4f7cff)',
         borderRadius: '6px', background: 'var(--dsw-alias-brand-primary, #4f7cff)',
-        color: '#fff', fontSize: '12px', cursor: 'pointer', fontFamily: 'inherit',
+        color: 'var(--dsw-alias-bg-base, #1f2024)', fontSize: '12px', cursor: 'pointer', fontFamily: 'inherit',
       },
       danger: {
         padding: '4px 8px', border: '1px solid var(--dsw-alias-state-error-primary, #ff8b8b)',
@@ -173,15 +173,22 @@ window.__ModuleLoader__.load({
       empty: { padding: '18px', textAlign: 'center', fontSize: '12px', color: 'var(--dsw-alias-label-secondary, #9aa0aa)' },
       toggle: {
         position: 'relative', flex: '0 0 auto', width: '34px', height: '20px',
-        border: 0, borderRadius: '999px', padding: 0,
-        background: 'var(--dsw-alias-border-l1, rgba(255,255,255,.2))', cursor: 'pointer',
+        boxSizing: 'border-box', border: '1px solid var(--dsw-alias-label-secondary, #9aa0aa)',
+        borderRadius: '999px', padding: 0,
+        background: 'var(--dsw-alias-bg-layer-2, rgba(128,128,128,.35))', cursor: 'pointer',
       },
-      toggleOn: { background: 'var(--dsw-alias-brand-primary, #4f7cff)' },
+      toggleOn: {
+        background: 'var(--dsw-alias-brand-primary, #4f7cff)',
+        borderColor: 'var(--dsw-alias-brand-primary, #4f7cff)',
+      },
       knob: {
         position: 'absolute', top: '3px', left: '3px', width: '14px', height: '14px',
-        borderRadius: '50%', background: '#fff',
+        borderRadius: '50%', background: 'var(--dsw-alias-label-secondary, #9aa0aa)',
       },
-      knobOn: { transform: 'translateX(14px)' },
+      knobOn: {
+        transform: 'translateX(14px)',
+        background: 'var(--dsw-alias-bg-base, #1f2024)',
+      },
       form: {
         display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px 14px',
         padding: '12px', border: '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,.12))',
@@ -541,8 +548,15 @@ window.__ModuleLoader__.load({
       return h('div', { style: S.root }, [
         header,
         h('p', { key: 'hint', style: S.hint }, hintText),
-        error ? h('p', { key: 'error', style: S.error, role: 'alert' }, error) : null,
-        notice ? h('p', { key: 'notice', style: S.notice, role: 'status' }, notice) : null,
+        h('p', {
+          key: 'status',
+          style: {
+            ...S.notice,
+            minHeight: '18px',
+            color: error ? 'var(--dsw-alias-state-error-primary, #ff8b8b)' : 'var(--dsw-alias-state-success-primary, #79d3a4)',
+          },
+          role: error ? 'alert' : 'status',
+        }, error || notice || ''),
         h('div', { key: 'toolbar', style: S.toolbar },
           h('button', { type: 'button', style: S.primary, onClick: startAdd }, t('add')),
         ),

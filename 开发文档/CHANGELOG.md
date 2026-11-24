@@ -1,5 +1,10 @@
 # 变更记录
 
+## 1.7.4 — 2026-11-24
+
+- 修复深色主题下开关变成白块：`--dsw-alias-brand-primary` 在深色主题解析为近白色，原先白色滑块/白色文字与它同色。滑块与按钮文字改用 `--dsw-alias-bg-base`，关闭态轨道改用 `--dsw-alias-bg-layer-2` 加 `--dsw-alias-label-secondary` 边框；涉及 `mcp-console`、`skills-manager`、`ck-control`。
+- 修复点击开关后页面抖动：错误与提示改为常驻同一行并保留 18px 高度，不再插入/删除节点改变布局。
+
 ## 1.7.3 — 2026-11-24
 
 - 修复 MCP 管理面板空白：`client.js` 访问 `ctx.remote.mcpManager` 时必须在 `dsh.client.inject` 声明 `remote.mcpManager`，原先只写了 `remote`，导致 `slot entry crashed in 'main'`。

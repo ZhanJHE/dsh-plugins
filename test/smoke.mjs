@@ -224,6 +224,18 @@ for (const file of pluginJs.filter(item => item.endsWith('client.js'))) {
   }
 }
 
+// 6g. Brand primary is near-white in the dark theme: never pair it with white text.
+for (const file of pluginJs.filter(item => item.endsWith('client.js'))) {
+  const code = stripComments(readFileSync(file, 'utf8'))
+  check(!/color\s*:\s*['"]#fff(?:f)?['"]/iu.test(code),
+    `${file.replace(root, '.')} has no white text on the brand button`)
+}
+for (const dir of ['mcp-console', 'skills-manager']) {
+  const code = stripComments(readText(`plugins/${dir}/client.js`))
+  check(code.includes("minHeight: '18px'"),
+    `${dir} keeps the status line height stable`)
+}
+
 // 7. Syntax check every JS file.
 const jsFiles = []
 const walk = dir => {
