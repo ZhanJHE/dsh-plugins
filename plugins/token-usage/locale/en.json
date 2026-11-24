@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Token Usage",
+    "title": "Token usage",
     "description": "Counts token consumption by API endpoint and model across every Session and subagent from the durable Session log: a status strip with today's uncached input, cached input, output, and total plus character counts, and a panel with a model ranking, a two-level endpoint to model table, daily history and a bar chart."
   }
 }

@@ -12,29 +12,31 @@ window.__ModuleLoader__.load({
       'notify.body': 'The turn has finished.',
     };
 
-    let audio = null;
-
-    /** Create or resume the page's AudioContext; browsers suspend it until a gesture. */
-    function unlockAudio() {
+    /**
+     * The AudioContext lives in the owning effect, never at module scope.
+     * `disposed` blocks any creation after that effect has been cleaned up.
+     */
+    function unlockAudio(audioRef) {
       try {
-        if (audio !== null) {
-          if (audio.state === 'suspended') audio.resume().catch(() => {});
-          return audio;
+        if (!audioRef || audioRef.disposed) return null;
+        if (audioRef.current !== null) {
+          if (audioRef.current.state === 'suspended') audioRef.current.resume().catch(() => {});
+          return audioRef.current;
         }
         const Ctor = window.AudioContext || window.webkitAudioContext;
-        if (!Ctor) return null;
-        audio = new Ctor();
-        if (audio.state === 'suspended') audio.resume().catch(() => {});
-        return audio;
+        if (!Ctor || audioRef.disposed) return null;
+        audioRef.current = new Ctor();
+        if (audioRef.current.state === 'suspended') audioRef.current.resume().catch(() => {});
+        return audioRef.current;
       } catch {
-        audio = null;
+        audioRef.current = null;
         return null;
       }
     }
 
     /** Two short sine tones, quiet enough to run beside other audio. */
-    function playChime() {
-      const context = unlockAudio();
+    function playChime(audioRef) {
+      const context = unlockAudio(audioRef);
       if (context === null) return;
       const play = () => {
         try {
@@ -125,7 +127,7 @@ window.__ModuleLoader__.load({
         previous.current = running;
         if (before !== true || running !== false) return;
         if (!isAway()) return;
-        playChime();
+        playChime(props.audioRef);
         showNotification(props.translate);
       }, [running, props.translate]);
       return null;
@@ -136,31 +138,36 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const translate = ctx.locale.bind('turn-chime');
         ctx.effect(() => ctx.locale.register('turn-chime', { zh, en }), 'turn-chime: dictionaries');
+        let audioRef = null;
         ctx.effect(() => {
+          const state = { current: null, disposed: false };
+          audioRef = state;
           const unlock = () => {
-            unlockAudio();
+            unlockAudio(state);
             requestPermission();
           };
           window.addEventListener('pointerdown', unlock, { once: true });
           window.addEventListener('keydown', unlock, { once: true });
           return () => {
+            state.disposed = true;
             window.removeEventListener('pointerdown', unlock);
             window.removeEventListener('keydown', unlock);
-            if (audio !== null) {
+            if (state.current !== null) {
               try {
-                audio.close();
+                state.current.close();
               } catch {
                 /* Already closed. */
               }
-              audio = null;
+              state.current = null;
             }
+            if (audioRef === state) audioRef = null;
           };
         }, 'turn-chime: gesture unlock');
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
           name: 'conversation.composer.dock',
           id: 'turn-chime',
           order: 90,
-          inject: () => ({ translate }),
+          inject: () => ({ translate, audioRef }),
         }, TurnChime));
       },
     };

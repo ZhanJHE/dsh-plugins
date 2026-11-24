@@ -1,9 +1,14 @@
 {
   "name": "@local/ck-plugin-suite",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
   "description": "ZhanJH的插件包 — 13 个本地 DSH 插件合并成的单个 bundle。",
+  "scripts": {
+    "test": "node test/smoke.mjs && node test/control-api.mjs && node plugins/prompt-enhancer/test/branches.mjs",
+    "test:smoke": "node test/smoke.mjs",
+    "test:api": "node test/control-api.mjs"
+  },
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",

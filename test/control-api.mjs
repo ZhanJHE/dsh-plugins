@@ -3,7 +3,7 @@
  * Run: node test/control-api.mjs
  */
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const asUrl = file => pathToFileURL(resolve(root, file)).href
@@ -14,20 +14,34 @@ const enabled = new Set(['turn-chime', 'token-usage'])
 const calls = []
 const settingCalls = []
 const settings = { subagent: { maxActiveSubagents: 8 } }
+let settingsRevision = 1
+let forceStale = false
+let restartResult = false
 let captured = null
 const ctx = {
   effect(fn) { return fn() },
+  get(name) {
+    if (name === 'connection') return { requestRejection: () => undefined }
+    if (name === 'webServer') return ctx.webServer
+    return undefined
+  },
   webServer: {
     getOrigin: () => 'http://127.0.0.1:20504',
     register(entry) { captured = entry; return () => {} },
   },
   settings: {
     describe() {
-      return [{ ns: 'subagent', value: { ...settings.subagent }, revision: 1 }]
+      return [{ ns: 'subagent', value: { ...settings.subagent }, revision: settingsRevision }]
     },
-    async update(ns, patch) {
-      settingCalls.push([ns, patch])
+    async update(ns, patch, revision) {
+      settingCalls.push([ns, patch, revision])
+      if (forceStale || revision !== settingsRevision) {
+        const error = new Error('stale revision')
+        error.code = 'SETTINGS_CONFLICT'
+        throw error
+      }
       settings[ns] = { ...(settings[ns] ?? {}), ...patch }
+      settingsRevision += 1
     },
   },
   pluginManager: {
@@ -41,7 +55,7 @@ const ctx = {
     async setPluginEnabled(id, value) {
       calls.push([id, value])
       enabled[value ? 'add' : 'delete'](id.slice('include:'.length))
-      return { application: 'applied' }
+      return { application: restartResult ? 'restart-required' : 'applied' }
     },
   },
 }
@@ -54,6 +68,9 @@ check(captured?.path === '/ck-suite/modules', 'route path')
 class MockReq {
   constructor(body, headers = {}, method = 'GET') {
     this.headers = headers
+    if (method === 'POST' && !Object.prototype.hasOwnProperty.call(headers, 'content-type')) {
+      headers['content-type'] = 'application/json'
+    }
     this.method = method
     this.body = body
     this.handlers = new Map()
@@ -87,7 +104,9 @@ async function call(req) {
 
 const list = await call(new MockReq(null))
 check(list.status === 200 && list.data.ok, 'GET returns ok')
-check(list.data.modules?.length === 10, `GET lists 10 modules (got ${list.data.modules?.length})`)
+const { MODULES } = await import(pathToFileURL(join(root, 'shared', 'modules.js')).href)
+check(list.data.modules?.length === MODULES.length,
+  `GET lists ${MODULES.length} modules (got ${list.data.modules?.length})`)
 check(list.data.modules?.find(m => m.id === 'turn-chime')?.enabled === true, 'GET reports enabled module')
 check(list.data.modules?.find(m => m.id === 'svg-figure')?.enabled === false, 'GET reports disabled module')
 const subagent = list.data.modules?.find(m => m.id === 'session-subagent-models-host')
@@ -132,6 +151,45 @@ check(foreignResult.status === 403, 'foreign origin rejected')
 
 const wrongMethod = new MockReq(null, {}, 'DELETE')
 check((await call(wrongMethod)).status === 405, 'unsupported method rejected')
+
+// Body validation: null is rejected as a 400 instead of throwing.
+const nullBody = new MockReq('null', {}, 'POST')
+const nullPending = call(nullBody)
+nullBody.emit('data', nullBody.body)
+nullBody.emit('end')
+check((await nullPending).status === 400, 'null body rejected')
+
+const unknownOption = new MockReq(JSON.stringify({ id: 'turn-chime', option: 'nope', value: 1 }), {}, 'POST')
+const unknownPending = call(unknownOption)
+unknownOption.emit('data', unknownOption.body)
+unknownOption.emit('end')
+check((await unknownPending).status === 400, 'unknown option rejected as bad request')
+
+const noContentType = new MockReq(JSON.stringify({ id: 'turn-chime', enabled: true }), { 'content-type': '' }, 'POST')
+check((await call(noContentType)).status === 415, 'non-JSON content type rejected')
+
+// Restart-required is an accepted write with an explicit notice.
+restartResult = true
+const restartReq = new MockReq(JSON.stringify({ id: 'turn-chime', enabled: false }), {}, 'POST')
+const restartPending = call(restartReq)
+restartReq.emit('data', restartReq.body)
+restartReq.emit('end')
+const restart = await restartPending
+check(restart.status === 200 && restart.data.ok === true && restart.data.needsRestart === true,
+  'restart-required is reported as accepted with needsRestart')
+restartResult = false
+
+// A stale settings revision must fail with 409, never silently overwrite.
+const staleBefore = settingCalls.length
+forceStale = true
+const staleReq = new MockReq(JSON.stringify({ id: 'session-subagent-models-host', option: 'maxActiveSubagents', value: 2 }), {}, 'POST')
+const stalePending = call(staleReq)
+staleReq.emit('data', staleReq.body)
+staleReq.emit('end')
+const stale = await stalePending
+forceStale = false
+check(stale.status === 409, 'stale settings revision rejected with 409')
+check(settingCalls.length === staleBefore + 1, 'stale write still records the attempted call')
 
 if (failures.length > 0) {
   console.error(`FAIL (${failures.length})`)

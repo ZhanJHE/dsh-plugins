@@ -98,25 +98,132 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Drop active content before the markup reaches an <img>: scripts, foreign
-     * objects, inline event handlers, and off-document links.
+     * Whitelist parser. A detached XML document cannot run scripts or load
+     * subresources; every element and attribute outside these lists is dropped,
+     * and CSS is reduced to fragment-only url() references.
      */
+    const ALLOWED_TAGS = new Set([
+      'svg', 'g', 'defs', 'title', 'desc',
+      'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path',
+      'text', 'tspan', 'textpath',
+      'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask',
+      'pattern', 'marker',
+    ]);
+    const ALLOWED_ATTRS = new Set([
+      'xmlns', 'xmlns:xlink', 'version', 'id', 'class', 'style', 'transform',
+      'viewbox', 'preserveaspectratio', 'width', 'height', 'x', 'y',
+      'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'd', 'points',
+      'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width',
+      'stroke-opacity', 'stroke-linecap', 'stroke-linejoin',
+      'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit', 'opacity',
+      'color', 'display', 'visibility', 'overflow',
+      'font-family', 'font-size', 'font-style', 'font-weight', 'font-stretch',
+      'text-anchor', 'dominant-baseline', 'baseline-shift', 'letter-spacing',
+      'word-spacing', 'text-decoration', 'direction', 'unicode-bidi', 'xml:space',
+      'clip-path', 'mask', 'gradientunits', 'gradienttransform', 'spreadmethod',
+      'offset', 'stop-color', 'stop-opacity', 'clippathunits', 'maskunits',
+      'maskcontentunits', 'patternunits', 'patterncontentunits', 'patterntransform',
+      'markerunits', 'markerwidth', 'markerheight', 'refx', 'refy', 'orient',
+      'startoffset', 'method', 'spacing',
+    ]);
+    const FRAGMENT = /^#[A-Za-z_][\w.:-]*$/;
+    const ACTIVE_CSS = /@import|url\s*\(|javascript\s*:|data\s*:|expression\s*\(/i;
+
+    /** Keep fragment-only url(...) references, drop every other target. */
+    function stripUrls(value) {
+      let out = '';
+      let cursor = 0;
+      while (cursor < value.length) {
+        const marker = /url\s*\(/gi;
+        marker.lastIndex = cursor;
+        const found = marker.exec(value);
+        if (found === null) {
+          out += value.slice(cursor);
+          break;
+        }
+        out += value.slice(cursor, found.index);
+        let depth = 1;
+        let end = marker.lastIndex;
+        while (end < value.length && depth > 0) {
+          if (value[end] === '(') depth += 1;
+          else if (value[end] === ')') depth -= 1;
+          end += 1;
+        }
+        const inner = value.slice(marker.lastIndex, end - 1).trim().replace(/^['"]|['"]$/g, '');
+        if (FRAGMENT.test(inner)) out += `url(${inner})`;
+        cursor = end;
+      }
+      return out;
+    }
+
+    /** Remove active CSS: imports, expressions, javascript/data targets. */
+    function safeValue(value) {
+      let out = stripUrls(String(value));
+      out = out.replace(/@import[^;]*(?:;|$)/gi, '');
+      out = out.replace(/expression\s*\([^)]*\)/gi, '');
+      out = out.replace(/javascript\s*:/gi, '');
+      out = out.replace(/data\s*:/gi, '');
+      return out.trim();
+    }
+
+    function cleanAttributes(node) {
+      const drop = [];
+      for (const attr of Array.from(node.attributes)) {
+        const name = attr.name.toLowerCase();
+        const value = attr.value;
+        if (name.indexOf('on') === 0) {
+          drop.push(attr.name);
+        } else if (name === 'href' || name === 'xlink:href') {
+          if (!FRAGMENT.test(value.trim())) drop.push(attr.name);
+        } else if (!ALLOWED_ATTRS.has(name)) {
+          drop.push(attr.name);
+        } else if (ACTIVE_CSS.test(value)) {
+          const next = safeValue(value);
+          if (next === '') drop.push(attr.name);
+          else node.setAttribute(attr.name, next);
+        }
+      }
+      for (const name of drop) node.removeAttribute(name);
+    }
+
     function sanitize(markup) {
-      let svg = String(markup);
-      svg = svg.replace(/<script[\s\S]*?<\/script\s*>/gi, '');
-      svg = svg.replace(/<foreignObject[\s\S]*?<\/foreignObject\s*>/gi, '');
-      svg = svg.replace(/\son[a-z]+\s*=\s*"[^"]*"/gi, '');
-      svg = svg.replace(/\son[a-z]+\s*=\s*'[^']*'/gi, '');
-      svg = svg.replace(/\son[a-z]+\s*=\s*[^\s>]+/gi, '');
-      svg = svg.replace(/\s(?:href|xlink:href)\s*=\s*"(?!\s*#)(?!\s*data:)[^"]*"/gi, '');
-      svg = svg.replace(/\s(?:href|xlink:href)\s*=\s*'(?!\s*#)(?!\s*data:)[^']*'/gi, '');
-      return svg;
+      if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') return '';
+      let parsed;
+      try {
+        parsed = new DOMParser().parseFromString(String(markup), 'image/svg+xml');
+      } catch {
+        return '';
+      }
+      if (parsed.getElementsByTagName('parsererror').length > 0) return '';
+      const root = parsed.documentElement;
+      if (!root || root.localName.toLowerCase() === 'parsererror') return '';
+      if (root.localName.toLowerCase() !== 'svg') return '';
+
+      const prune = (node) => {
+        cleanAttributes(node);
+        for (const child of Array.from(node.children)) {
+          if (!ALLOWED_TAGS.has(child.localName.toLowerCase())) {
+            node.removeChild(child);
+            continue;
+          }
+          prune(child);
+        }
+      };
+      prune(root);
+      try {
+        return new XMLSerializer().serializeToString(root);
+      } catch {
+        return '';
+      }
     }
 
     /** Inline data URI so the browser renders the markup as an image. */
     function dataUri(markup) {
       return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
     }
+
+    const MODE_INDEX = STORAGE_PREFIX + 'index';
+    const MODE_LIMIT = 50;
 
     function readMode(callId) {
       try {
@@ -127,9 +234,49 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** All mode keys currently in storage, including ones from an older build. */
+    function modeIds() {
+      const ids = [];
+      try {
+        for (let index = 0; index < window.localStorage.length; index += 1) {
+          const key = window.localStorage.key(index);
+          if (key && key.indexOf(STORAGE_PREFIX) === 0 && key !== MODE_INDEX) {
+            ids.push(key.slice(STORAGE_PREFIX.length));
+          }
+        }
+      } catch {
+        // Storage may be blocked; the in-memory index still limits new writes.
+      }
+      return ids;
+    }
+
+    /** Store one mode and keep only the 50 most recently chosen call ids. */
     function writeMode(callId, mode) {
+      if (typeof callId !== 'string' || callId === '') return;
       try {
         window.localStorage.setItem(STORAGE_PREFIX + callId, mode);
+        let known = [];
+        try {
+          const raw = window.localStorage.getItem(MODE_INDEX);
+          const parsed = raw === null ? [] : JSON.parse(raw);
+          if (Array.isArray(parsed)) known = parsed.filter(id => typeof id === 'string');
+        } catch {
+          known = [];
+        }
+        const ordered = [];
+        for (const id of known.concat(modeIds(), [callId])) {
+          if (id !== '' && ordered.indexOf(id) === -1) ordered.push(id);
+        }
+        const keep = ordered.slice(-MODE_LIMIT);
+        const drop = ordered.slice(0, Math.max(0, ordered.length - MODE_LIMIT));
+        for (const id of drop) {
+          try {
+            window.localStorage.removeItem(STORAGE_PREFIX + id);
+          } catch {
+            // Best effort.
+          }
+        }
+        window.localStorage.setItem(MODE_INDEX, JSON.stringify(keep));
       } catch {
         // A blocked storage must not break the card.
       }
@@ -161,6 +308,8 @@ window.__ModuleLoader__.load({
 
       const [mode, setMode] = React.useState(() => readMode(callId));
       const [copied, setCopied] = React.useState(false);
+      const [downloadUrl, setDownloadUrl] = React.useState('');
+      const downloadRef = React.useRef(null);
 
       const chooseMode = (next) => {
         setMode(next);
@@ -173,25 +322,29 @@ window.__ModuleLoader__.load({
         return () => window.clearTimeout(timer);
       }, [copied]);
 
+      React.useEffect(() => {
+        if (downloadUrl === '') return undefined;
+        const link = downloadRef.current;
+        if (link !== null) link.click();
+        const timer = window.setTimeout(() => setDownloadUrl(''), 1000);
+        return () => {
+          window.clearTimeout(timer);
+          if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(downloadUrl);
+        };
+      }, [downloadUrl]);
+
       const onCopy = () => {
-        if (source === '') return;
+        if (clean === '') return;
         const clipboard = typeof navigator === 'object' && navigator !== null ? navigator.clipboard : undefined;
         if (clipboard && typeof clipboard.writeText === 'function') {
-          clipboard.writeText(source).then(() => setCopied(true), () => setCopied(false));
+          clipboard.writeText(clean).then(() => setCopied(true), () => setCopied(false));
         }
       };
 
       const onDownload = () => {
-        if (clean === '') return;
-        const blob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'figure.svg';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (clean === '' || typeof URL.createObjectURL !== 'function') return;
+        const blob = new Blob([clean], { type: 'image/svg+xml;charset=utf-8' });
+        setDownloadUrl(URL.createObjectURL(blob));
       };
 
       const failed = isResult && block !== undefined && block !== null && block.isError === true;
@@ -248,7 +401,16 @@ window.__ModuleLoader__.load({
           mode === 'image'
             ? h('div', { className: 'sf-canvas' },
                 h('img', { className: 'sf-image', src: dataUri(clean), alt: title }))
-            : h('pre', { className: 'sf-source' }, source),
+            : h('pre', { className: 'sf-source' }, clean),
+          downloadUrl !== ''
+            ? h('a', {
+                key: 'download',
+                ref: downloadRef,
+                href: downloadUrl,
+                download: 'figure.svg',
+                style: { display: 'none' },
+              })
+            : null,
         ),
       );
     }

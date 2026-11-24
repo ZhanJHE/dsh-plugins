@@ -16,6 +16,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
+import { registerSecureRoute } from '../../shared/http.js'
 
 const ROUTE = '/dsh-opening-injections/inspect'
 const AGENTS_ROUTE = '/dsh-opening-injections/agent-instructions'
@@ -104,8 +105,8 @@ async function inspectSession(ctx, sessionId) {
 
   let turn = 0
   let step = 0
-  let openingBoundary = Number.POSITIVE_INFINITY
-  let sawAssistant = false
+  /** seq of the first request/header; null until this Session actually opens. */
+  let openingBoundary = null
   let systemPrompt
   let headerSeen = false
   let model
@@ -122,6 +123,7 @@ async function inspectSession(ctx, sessionId) {
     } else if (event.type === 'step/start') {
       step = Number(event.data && event.data.step) || step
     } else if (event.type === 'request/header') {
+      if (openingBoundary === null) openingBoundary = seq
       if (!headerSeen) {
         headerSeen = true
         const header = event.data && event.data.header
@@ -139,15 +141,6 @@ async function inspectSession(ctx, sessionId) {
       if (systemPrompt === undefined) {
         const text = textOfMessage(event.data && event.data.message)
         if (text.length > 0) systemPrompt = capText(text, SYSTEM_LIMIT)
-      }
-    } else if (event.type === 'assistant/message') {
-      if (!sawAssistant && seq < openingBoundary) {
-        sawAssistant = true
-        openingBoundary = seq
-      }
-    } else if (event.type === 'turn/end') {
-      if (Number(event.data && event.data.turn) === 1 && !sawAssistant && seq < openingBoundary) {
-        openingBoundary = seq
       }
     }
 
@@ -186,7 +179,10 @@ async function inspectSession(ctx, sessionId) {
       detail: instructionDetail(source),
     }
 
-    if (seq < openingBoundary) {
+    // Without a request/header there is no opening yet: never present current
+    // injections as opening injections. The explicit status below tells the
+    // client this Session has not opened, so its empty-state text applies.
+    if (openingBoundary !== null && seq < openingBoundary) {
       const capped = capText(text, INJECTION_LIMIT)
       injections.push({ ...record, text: capped.text, chars: capped.chars, truncated: capped.truncated })
     } else if (later.length < LATER_LIMIT) {
@@ -232,6 +228,9 @@ async function inspectSession(ctx, sessionId) {
         ? ctx.get('sessions').get(sessionId) !== undefined
         : false,
     },
+    /** 'pending' means no request/header exists yet, so there is no opening. */
+    openingState: openingBoundary === null ? 'pending' : 'captured',
+    openingBoundary,
     model,
     systemPrompt: systemPrompt === undefined
       ? undefined
@@ -268,8 +267,8 @@ async function handle(ctx, req, res) {
     }
     sendJson(res, 200, await inspectSession(ctx, sessionId))
   } catch (error) {
-    const message = error && typeof error.message === 'string' ? error.message : String(error)
-    sendJson(res, 500, { error: message })
+    console.error(`[${ROUTE}]`, error)
+    sendJson(res, 500, { error: 'Unable to inspect this Session.' })
   }
 }
 
@@ -286,33 +285,12 @@ function agentsFile() {
 }
 
 /**
- * Reject a browser request whose Origin names another site. A request without
- * an Origin header comes from a local process, not a page: the route is bound
- * to the loopback server, so it is allowed like the read-only inspection route.
- * @param req - Node request.
- * @returns whether the request may proceed.
- */
-function originAllowed(req) {
-  const origin = req.headers.origin
-  if (typeof origin !== 'string' || origin === '') return true
-  try {
-    return new URL(origin).host === req.headers.host
-  } catch {
-    return false
-  }
-}
-
-/**
  * Serve the user-global instruction file: `GET` reads it, `POST` replaces it.
  * @param req - Node request.
  * @param res - Node response.
  */
 async function handleAgents(req, res) {
   try {
-    if (!originAllowed(req)) {
-      sendJson(res, 403, { error: 'origin rejected' })
-      return
-    }
     const path = agentsFile()
     if (req.method === 'GET') {
       try {
@@ -328,26 +306,26 @@ async function handleAgents(req, res) {
     res.setHeader('allow', 'GET')
     res.end()
   } catch (error) {
-    const message = error && typeof error.message === 'string' ? error.message : String(error)
-    sendJson(res, 500, { error: message })
+    console.error(`[${AGENTS_ROUTE}]`, error)
+    sendJson(res, 500, { error: 'Unable to read the instruction file.' })
   }
 }
 
-export const inject = ['webServer', 'sessionQuery']
+export const inject = ['webServer', 'sessionQuery', 'connection']
 
 /**
  * Register the inspection and instruction-file routes on the composed web server.
  * @param ctx - plugin context.
  */
 export function apply(ctx) {
-  ctx.effect(() => ctx.webServer.register({
+  registerSecureRoute(ctx, {
     kind: 'exact',
     path: ROUTE,
     handler: (req, res) => handle(ctx, req, res),
-  }))
-  ctx.effect(() => ctx.webServer.register({
+  })
+  registerSecureRoute(ctx, {
     kind: 'exact',
     path: AGENTS_ROUTE,
     handler: (req, res) => handleAgents(req, res),
-  }))
+  }, { jsonMethods: [] })
 }

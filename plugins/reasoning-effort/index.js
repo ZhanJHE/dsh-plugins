@@ -15,7 +15,10 @@
  * An unsupported effort is rejected before anything is recorded, so a chip never
  * claims a level the next request would drop.
  */
-export const inject = ['webServer', 'llm']
+
+import { readJsonBody, registerSecureRoute } from '../../shared/http.js'
+
+export const inject = ['webServer', 'llm', 'connection']
 
 const ROUTE_STATE = '/dsh-reasoning/state'
 const ROUTE_SET = '/dsh-reasoning/set'
@@ -43,7 +46,7 @@ export function apply(ctx) {
       info = await ctx.llm.resolveModelInfo(provider, model)
     } catch (error) {
       info = undefined
-      failure = String((error && error.message) || error)
+      failure = typeof error?.publicMessage === 'string' ? error.publicMessage : 'Model info is unavailable.'
     }
     const reasoning = info && info.reasoning ? info.reasoning : undefined
     const efforts = reasoning && Array.isArray(reasoning.efforts) ? reasoning.efforts : []
@@ -91,7 +94,7 @@ export function apply(ctx) {
           }
         }
       } catch (error) {
-        diag.projectionError = String((error && error.message) || error)
+        diag.projectionError = typeof error?.publicMessage === 'string' ? error.publicMessage : 'Projection read failed.'
         // Fall through to the live-Agent and header reads.
       }
     }
@@ -180,7 +183,7 @@ export function apply(ctx) {
     res.end(JSON.stringify(body))
   }
 
-  ctx.effect(() => ctx.webServer.register({
+  registerSecureRoute(ctx, {
     kind: 'exact',
     path: ROUTE_STATE,
     handler: async (req, res) => {
@@ -201,76 +204,68 @@ export function apply(ctx) {
         const body = await describe(sessionId, diag)
         sendJson(res, 200, diag === undefined ? body : { ...body, diag })
       } catch (error) {
-        sendJson(res, 500, { error: String((error && error.message) || error) })
+        console.error(`[${ROUTE_STATE}]`, error)
+        sendJson(res, 500, { error: 'Unable to read the model state.' })
       }
     },
-  }))
+  })
 
-  ctx.effect(() => ctx.webServer.register({
+  registerSecureRoute(ctx, {
     kind: 'exact',
     path: ROUTE_SET,
-    handler: (req, res) => {
-      let body = ''
-      req.setEncoding('utf8')
-      req.on('data', (chunk) => {
-        if (body.length < 10000) body += chunk
-      })
-      req.on('end', () => {
-        void (async () => {
-          let parsed
-          try {
-            parsed = JSON.parse(body || '{}')
-          } catch {
-            sendJson(res, 400, { error: 'invalid request' })
-            return
-          }
-          const sessionId = typeof parsed.session === 'string' ? parsed.session : ''
-          const raw = parsed.effort
-          if (!sessionId) {
-            sendJson(res, 400, { error: 'missing session' })
-            return
-          }
-          if (raw !== null && raw !== undefined && typeof raw !== 'string') {
-            sendJson(res, 400, { error: 'invalid effort' })
-            return
-          }
-          const controller = ctx.get('sessionController')
-          if (!controller || typeof controller.selectModel !== 'function') {
-            sendJson(res, 503, { error: 'this deployment cannot change a Session model selection' })
-            return
-          }
-          try {
-            const selection = await selectionOf(sessionId)
-            if (!selection) {
-              sendJson(res, 409, { error: 'no model selection for this Session yet' })
-              return
-            }
-            const catalogue = await effortsOf(selection.provider, selection.model)
-            const effort = raw === undefined || raw === null || raw === '' ? undefined : raw
-            if (effort !== undefined && !catalogue.ids.has(effort)) {
-              sendJson(res, 400, { error: 'unsupported effort', efforts: [...catalogue.ids] })
-              return
-            }
-            // selectModel validates the effort against the adapter and records
-            // the durable `model/selection` event; it also refreshes the default.
-            await controller.selectModel({
-              sessionId,
-              provider: selection.provider,
-              model: selection.model,
-              ...effort === undefined ? {} : { reasoningEffort: effort },
-            })
-            pending.set(sessionId, { provider: selection.provider, model: selection.model, effort })
-            sendJson(res, 200, await describe(sessionId))
-          } catch (error) {
-            sendJson(res, 400, { error: String((error && error.message) || error) })
-          }
-        })()
-      })
-      req.on('error', () => sendJson(res, 400, { error: 'request failed' }))
+    handler: async (req, res) => {
+      let parsed
+      try {
+        parsed = await readJsonBody(req, 10000)
+      } catch {
+        sendJson(res, 400, { error: 'invalid request' })
+        return
+      }
+      const sessionId = typeof parsed.session === 'string' ? parsed.session : ''
+      const raw = parsed.effort
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'missing session' })
+        return
+      }
+      if (raw !== null && raw !== undefined && typeof raw !== 'string') {
+        sendJson(res, 400, { error: 'invalid effort' })
+        return
+      }
+      const controller = ctx.get('sessionController')
+      if (!controller || typeof controller.selectModel !== 'function') {
+        sendJson(res, 503, { error: 'this deployment cannot change a Session model selection' })
+        return
+      }
+      try {
+        const selection = await selectionOf(sessionId)
+        if (!selection) {
+          sendJson(res, 409, { error: 'no model selection for this Session yet' })
+          return
+        }
+        const catalogue = await effortsOf(selection.provider, selection.model)
+        const effort = raw === undefined || raw === null || raw === '' ? undefined : raw
+        if (effort !== undefined && !catalogue.ids.has(effort)) {
+          sendJson(res, 400, { error: 'unsupported effort', efforts: [...catalogue.ids] })
+          return
+        }
+        // selectModel validates the effort against the adapter and records
+        // the durable `model/selection` event; it also refreshes the default.
+        await controller.selectModel({
+          sessionId,
+          provider: selection.provider,
+          model: selection.model,
+          ...effort === undefined ? {} : { reasoningEffort: effort },
+        })
+        pending.set(sessionId, { provider: selection.provider, model: selection.model, effort })
+        sendJson(res, 200, await describe(sessionId))
+      } catch (error) {
+        console.error(`[${ROUTE_SET}]`, error)
+        sendJson(res, 400, { error: 'Could not change the reasoning effort.' })
+      }
     },
-  }))
+  })
 
-  ctx.effect(() => ctx.webServer.register({
+  registerSecureRoute(ctx, {
     kind: 'exact',
     path: ROUTE_PROBE,
     handler: async (req, res) => {
@@ -298,5 +293,5 @@ export function apply(ctx) {
         failure: catalogue.failure,
       })
     },
-  }))
+  })
 }

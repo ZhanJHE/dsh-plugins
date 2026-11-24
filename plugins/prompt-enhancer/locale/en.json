@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Prompt Enhancer",
+    "title": "Prompt enhancer",
     "description": "Adds an \"Enhance prompt\" button under the composer. It rewrites the current draft with the Session's own model and puts the result back into the input box."
   }
 }

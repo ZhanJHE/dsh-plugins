@@ -8,57 +8,52 @@
  *                        row immediately before updating, so a concurrent
  *                        edit is not silently overwritten.
  */
-import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
-export const inject = ['webServer', 'mcpManager', 'settings', 'pluginManager']
+export const inject = ['webServer', 'mcpManager', 'settings', 'pluginManager', 'connection']
 
 const PATH = '/mcp-console/api'
+/**
+ * Settings namespaces are profile entry ids. The active profile declares
+ * `- id: mcp-manager` for `@deepseek-ai/dsh-mcp-manager`, so that id is the
+ * stable owner of `servers`; no "any row with servers" inference is needed.
+ */
+const MCP_SETTINGS_NS = 'mcp-manager'
+/** Placeholder shown instead of credential-bearing env/header values. */
+const REDACTED_CREDENTIAL = '${credential:REDACTED}'
+const CONFLICT_MESSAGE = '配置已被其他窗口修改，请刷新后重试。'
 
 class HttpError extends Error {
   constructor(status, message) {
     super(message)
     this.status = status
+    this.code = status === STATUS_BY_CODE.badRequest ? 'badRequest' : 'internal'
+    this.publicMessage = message
   }
 }
 
 function bad(message) {
-  throw new HttpError(400, message)
+  throw new HttpError(STATUS_BY_CODE.badRequest, message)
 }
 
-function messageOf(error) {
-  return error instanceof Error ? error.message : String(error)
+/** DSH settings rejects a stale describe revision with SettingsConflictError. */
+function isSettingsConflict(error) {
+  return error?.code === 'SETTINGS_CONFLICT'
+    || error?.name === 'SettingsConflictError'
+    || error?.status === STATUS_BY_CODE.conflict
 }
 
-function sendJson(res, status, body) {
-  res.statusCode = status
-  res.setHeader('content-type', 'application/json; charset=utf-8')
-  res.setHeader('cache-control', 'no-store')
-  res.end(JSON.stringify(body))
-}
-
-function sameOrigin(req, ctx) {
-  const origin = req.headers.origin
-  return origin === undefined || origin === ctx.webServer.getOrigin()
-}
-
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let text = ''
-    req.on('data', chunk => {
-      text += chunk
-      if (text.length > 65536) reject(new Error('Request body too large'))
-    })
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(text || '{}'))
-      } catch {
-        reject(new Error('Invalid JSON body'))
-      }
-    })
-    req.on('error', reject)
-    req.on('aborted', () => reject(new Error('Request aborted')))
+/** Only publicMessage may reach the browser; the original error is logged. */
+function fail(res, error, fallback) {
+  if (isSettingsConflict(error)) {
+    console.warn('[mcp-console] settings revision conflict')
+    sendJson(res, STATUS_BY_CODE.conflict, { ok: false, error: CONFLICT_MESSAGE })
+    return
+  }
+  console.error('[mcp-console]', error)
+  sendJson(res, Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.internal, {
+    ok: false,
+    error: typeof error?.publicMessage === 'string' ? error.publicMessage : fallback,
   })
 }
 
@@ -66,35 +61,49 @@ function hasOwn(object, key) {
   return !!object && Object.prototype.hasOwnProperty.call(object, key)
 }
 
-/** Row of settings.describe() that owns the MCP `servers` table. */
-function configSource(ctx) {
-  let rows = []
+function describedRows(ctx) {
   try {
     const described = ctx.settings?.describe?.()
-    if (described && typeof described[Symbol.iterator] === 'function') rows = [...described]
+    return described && typeof described[Symbol.iterator] === 'function' ? [...described] : []
   } catch {
     // The live status view still works when settings are unavailable.
+    return []
   }
+}
 
-  const serversOf = row => {
-    const value = row?.value
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-    const servers = value.servers
-    if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return null
-    return servers
-  }
-  const isMcp = row => typeof row?.ns === 'string' && row.ns.toLowerCase().includes('mcp')
-  const withServers = rows.filter(row => serversOf(row))
-  const source = withServers.find(isMcp)
-    ?? withServers[0]
-    ?? rows.find(row => isMcp(row) && typeof row.ns === 'string' && row.ns.includes('mcp-manager'))
-    ?? rows.find(isMcp)
-    ?? null
+/** Exact row of settings.describe() that owns the MCP `servers` table. */
+function configSource(ctx, rows = describedRows(ctx)) {
+  const source = rows.find(row => row && row.ns === MCP_SETTINGS_NS)
+  if (!source) return { ns: null, configured: {}, revision: undefined }
+  const value = source.value && typeof source.value === 'object' && !Array.isArray(source.value) ? source.value : {}
+  const servers = value.servers && typeof value.servers === 'object' && !Array.isArray(value.servers) ? value.servers : {}
+  return { ns: MCP_SETTINGS_NS, configured: servers, revision: source.revision }
+}
 
-  return {
-    ns: typeof source?.ns === 'string' ? source.ns : null,
-    configured: source ? (serversOf(source) ?? {}) : {},
+/** Keep only key names for credential-bearing values on the wire. */
+function redactCredentialValues(map) {
+  const result = {}
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return result
+  for (const key of Object.keys(map)) result[key] = REDACTED_CREDENTIAL
+  return result
+}
+
+/**
+ * An edited form echoes REDACTED_CREDENTIAL for unchanged secrets. Preserve the
+ * stored value for that key, or omit the key when there is no stored value; a
+ * fresh `${credential:REF}` template is written verbatim.
+ */
+function mergeCredentialValues(incoming, previous) {
+  const old = previous && typeof previous === 'object' && !Array.isArray(previous) ? previous : {}
+  const merged = {}
+  for (const [key, value] of Object.entries(incoming)) {
+    if (value === REDACTED_CREDENTIAL) {
+      if (hasOwn(old, key)) merged[key] = old[key]
+      continue
+    }
+    merged[key] = value
   }
+  return merged
 }
 
 function statusText(status) {
@@ -116,60 +125,9 @@ function statusDetail(status) {
   return parts.join('; ')
 }
 
-/**
- * Static mcp-client rows keep their config in the profile patch, which Settings
- * does not project. Read that one file directly for display only; the manager
- * never writes it.
- */
-function staticPatchConfig(name) {
-  try {
-    const profileDir = process.env.DSH_PROFILE_DIR
-      || join(homedir(), '.dsh', 'profiles', process.env.DSH_PROFILE || 'desktop')
-    const lines = readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8').split(/\r?\n/u)
-    let start = -1
-    let indent = 0
-    for (let index = 0; index < lines.length; index += 1) {
-      const match = /^(\s*)- id:\s*(\S+)\s*$/u.exec(lines[index])
-      if (match && match[2] === name) {
-        start = index
-        indent = match[1].length
-        break
-      }
-    }
-    if (start < 0) return null
-    let end = lines.length
-    for (let index = start + 1; index < lines.length; index += 1) {
-      const line = lines[index]
-      const leading = line.length - line.trimStart().length
-      if (leading <= indent && /^\s*-\s/u.test(line)) { end = index; break }
-    }
-    const block = lines.slice(start, end)
-    const field = key => {
-      const pattern = new RegExp(`^\\s+${key}:\\s*(.*?)\\s*$`, 'u')
-      const line = block.find(item => pattern.test(item))
-      if (!line) return ''
-      return line.slice(line.indexOf(':') + 1).trim().replace(/^['"]|['"]$/gu, '')
-    }
-    const args = []
-    let inArgs = false
-    for (const item of block) {
-      if (/^\s+args:\s*$/u.test(item)) { inArgs = true; continue }
-      if (!inArgs) continue
-      const entry = /^\s+- (.*?)\s*$/u.exec(item)
-      if (entry) {
-        args.push(entry[1].replace(/^['"]|['"]$/gu, ''))
-        continue
-      }
-      if (/^\s+\S/u.test(item)) inArgs = false
-    }
-    return { transport: field('transport'), command: field('command'), url: field('url'), cwd: field('cwd'), args }
-  } catch {
-    return null
-  }
-}
-
 async function listServers(ctx) {
-  const { ns, configured } = configSource(ctx)
+  const described = describedRows(ctx)
+  const { ns, configured } = configSource(ctx, described)
   let live = []
   try {
     const listed = await ctx.mcpManager.list()
@@ -196,8 +154,8 @@ async function listServers(ctx) {
       args: Array.isArray(entry.args) ? entry.args.map(item => String(item)) : [],
       cwd: typeof entry.cwd === 'string' ? entry.cwd : '',
       url: typeof entry.url === 'string' ? entry.url : '',
-      headers: entry.headers && typeof entry.headers === 'object' && !Array.isArray(entry.headers) ? entry.headers : {},
-      env: entry.env && typeof entry.env === 'object' && !Array.isArray(entry.env) ? entry.env : {},
+      headers: redactCredentialValues(entry.headers),
+      env: redactCredentialValues(entry.env),
       startupTimeoutMs: timeoutOf(entry.startupTimeoutMs),
       toolCallTimeoutMs: timeoutOf(entry.toolCallTimeoutMs),
       closeTimeoutMs: timeoutOf(entry.closeTimeoutMs),
@@ -207,17 +165,10 @@ async function listServers(ctx) {
         : false,
     }
   })
-  // Static dsh-mcp-client rows in the profile patch are outside the manager's
-  // configured table, but they are still the user's MCP servers. List them so
-  // the panel can show and enable/disable them through plugin-manager.
-  const described = (() => {
-    try {
-      const rows = ctx.settings?.describe?.()
-      return rows && typeof rows[Symbol.iterator] === 'function' ? [...rows] : []
-    } catch {
-      return []
-    }
-  })()
+  // Static dsh-mcp-client rows are outside the manager's configured table, but
+  // they are still the user's MCP servers. List them from plugin-manager so the
+  // panel can show and enable/disable them; display fields come from the same
+  // settings.describe() rows, never from the profile patch file.
   let plugins = []
   try {
     const listed = await ctx.pluginManager?.listPlugins?.()
@@ -237,14 +188,13 @@ async function listServers(ctx) {
       || item.ns === String(row.entryId || '').replace(/^include:/u, '')
       || item.ns === name
     ))
-    const value = setting && setting.value && typeof setting.value === 'object' ? setting.value : {}
-    const patch = staticPatchConfig(name)
+    const value = setting && setting.value && typeof setting.value === 'object' && !Array.isArray(setting.value) ? setting.value : {}
     const config = {
-      transport: patch && patch.transport ? patch.transport : (typeof value.transport === 'string' ? value.transport : ''),
-      command: patch && patch.command ? patch.command : (typeof value.command === 'string' ? value.command : ''),
-      args: patch && patch.args.length ? patch.args : (Array.isArray(value.args) ? value.args.map(item => String(item)) : []),
-      cwd: patch && patch.cwd ? patch.cwd : (typeof value.cwd === 'string' ? value.cwd : ''),
-      url: patch && patch.url ? patch.url : (typeof value.url === 'string' ? value.url : ''),
+      transport: typeof value.transport === 'string' ? value.transport : '',
+      command: typeof value.command === 'string' ? value.command : '',
+      args: Array.isArray(value.args) ? value.args.map(item => String(item)) : [],
+      cwd: typeof value.cwd === 'string' ? value.cwd : '',
+      url: typeof value.url === 'string' ? value.url : '',
       startupTimeoutMs: timeoutOf(value.startupTimeoutMs),
       toolCallTimeoutMs: timeoutOf(value.toolCallTimeoutMs),
       closeTimeoutMs: timeoutOf(value.closeTimeoutMs),
@@ -262,8 +212,8 @@ async function listServers(ctx) {
       args: config.args,
       cwd: config.cwd,
       url: config.url,
-      headers: value.headers && typeof value.headers === 'object' && !Array.isArray(value.headers) ? value.headers : {},
-      env: value.env && typeof value.env === 'object' && !Array.isArray(value.env) ? value.env : {},
+      headers: redactCredentialValues(value.headers),
+      env: redactCredentialValues(value.env),
       startupTimeoutMs: config.startupTimeoutMs,
       toolCallTimeoutMs: config.toolCallTimeoutMs,
       closeTimeoutMs: config.closeTimeoutMs,
@@ -340,7 +290,14 @@ async function saveServer(ctx, body) {
 
   const latest = configSource(ctx)
   if (!latest.ns) throw new HttpError(500, 'MCP settings namespace not found')
-  await ctx.settings.update(latest.ns, { servers: { ...latest.configured, [name]: entry } })
+  const previous = latest.configured[name] && typeof latest.configured[name] === 'object' && !Array.isArray(latest.configured[name])
+    ? latest.configured[name] : {}
+  for (const field of ['headers', 'env']) {
+    if (!entry[field]) continue
+    entry[field] = mergeCredentialValues(entry[field], previous[field])
+    if (Object.keys(entry[field]).length === 0) delete entry[field]
+  }
+  await ctx.settings.update(latest.ns, { servers: { ...latest.configured, [name]: entry } }, latest.revision)
   return name
 }
 
@@ -351,7 +308,7 @@ async function deleteServer(ctx, body) {
   if (!latest.ns) throw new HttpError(500, 'MCP settings namespace not found')
   const servers = { ...latest.configured }
   delete servers[name]
-  await ctx.settings.update(latest.ns, { servers })
+  await ctx.settings.update(latest.ns, { servers }, latest.revision)
   return name
 }
 
@@ -364,7 +321,7 @@ async function toggleServer(ctx, body) {
   const servers = { ...latest.configured }
   const current = servers[name] && typeof servers[name] === 'object' ? servers[name] : {}
   servers[name] = { ...current, enabled: body.enabled }
-  await ctx.settings.update(latest.ns, { servers })
+  await ctx.settings.update(latest.ns, { servers }, latest.revision)
   return { name, enabled: body.enabled }
 }
 
@@ -380,39 +337,37 @@ function safeString(value) {
 }
 
 export function apply(ctx) {
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
+  return registerSecureRoute(ctx, {
     path: PATH,
     handler: async (req, res) => {
-      if (!sameOrigin(req, ctx)) {
-        sendJson(res, 403, { ok: false, error: 'Origin mismatch' })
-        return
-      }
-
       if (req.method === 'GET') {
         try {
           const { rows, ns } = await listServers(ctx)
           sendJson(res, 200, { ok: true, servers: rows, ns })
         } catch (error) {
-          sendJson(res, 500, { ok: false, error: messageOf(error) })
+          fail(res, error, 'Internal error.')
         }
         return
       }
 
       if (req.method !== 'POST') {
-        sendJson(res, 405, { ok: false, error: 'Method not allowed' })
+        sendJson(res, STATUS_BY_CODE.methodNotAllowed, { ok: false, error: 'Method not allowed' })
         return
       }
 
       let body
       try {
-        body = await readBody(req)
+        body = await readJsonBody(req)
       } catch (error) {
-        sendJson(res, 400, { ok: false, error: messageOf(error) })
+        console.error('[mcp-console] body read failed', error)
+        sendJson(res, Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest, {
+          ok: false,
+          error: typeof error?.publicMessage === 'string' ? error.publicMessage : 'Invalid JSON body',
+        })
         return
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        sendJson(res, 400, { ok: false, error: 'Invalid body' })
+        sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: 'Invalid body' })
         return
       }
 
@@ -441,7 +396,22 @@ export function apply(ctx) {
             if (!rowId.startsWith('include:')) bad('Invalid rowId')
             if (typeof body.enabled !== 'boolean') bad('enabled must be a boolean')
             const result = await ctx.pluginManager.setPluginEnabled(rowId, body.enabled)
-            sendJson(res, 200, { ok: result.application === 'applied', rowId, enabled: body.enabled, application: result.application })
+            const application = result?.application
+            const needsRestart = application === 'restart-required'
+            if (application === 'applied' || needsRestart) {
+              sendJson(res, 200, { ok: true, needsRestart, rowId, enabled: body.enabled, application })
+              return
+            }
+            sendJson(res, 200, {
+              ok: false,
+              needsRestart: false,
+              rowId,
+              enabled: body.enabled,
+              application,
+              error: application === 'overridden'
+                ? '该静态行被更高优先级的配置覆盖，本次修改未生效。'
+                : '静态行修改未生效，请查看插件管理页的状态。',
+            })
             return
           }
           case 'restart': {
@@ -460,9 +430,8 @@ export function apply(ctx) {
             bad(`Unknown action: ${typeof body.action === 'string' ? body.action : ''}`)
         }
       } catch (error) {
-        const status = error instanceof HttpError ? error.status : 500
-        sendJson(res, status, { ok: false, error: messageOf(error) })
+        fail(res, error, 'Internal error.')
       }
     },
-  }))
+  })
 }

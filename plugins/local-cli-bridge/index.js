@@ -25,6 +25,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { registerTokenRoute } from '../../shared/http.js'
 
 export const name = 'local-cli-bridge'
 
@@ -178,7 +179,7 @@ export function apply(ctx) {
     return true
   }
 
-  ctx.webServer.register({
+  registerTokenRoute(ctx, {
     kind: 'exact',
     path: '/local-cli/sessions',
     handler: (request, response) => {
@@ -203,7 +204,7 @@ export function apply(ctx) {
     },
   })
 
-  ctx.webServer.register({
+  registerTokenRoute(ctx, {
     kind: 'exact',
     path: '/local-cli/prompt',
     handler: (request, response) => {

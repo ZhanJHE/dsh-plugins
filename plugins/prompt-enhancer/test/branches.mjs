@@ -48,12 +48,19 @@ function ctxOf({ session, script = [], defaultModel, hasLlm = true, connection, 
       return undefined;
     },
     inject(_services, run) {
+      const webServer = {
+        getOrigin: () => 'http://127.0.0.1:2360',
+        register(route) {
+          if (routes) routes.push(route);
+          return () => {};
+        },
+      };
       run({
-        webServer: {
-          register(route) {
-            if (routes) routes.push(route);
-            return () => {};
-          },
+        webServer,
+        get(name) {
+          if (name === 'webServer') return webServer;
+          if (name === 'connection') return connection ?? { requestRejection: () => undefined };
+          return undefined;
         },
         effect: (factory) => factory(),
       });
@@ -137,9 +144,9 @@ check('enhance: empty result without failure',
     await enhancePrompt(ctxOf({ session: sessionWithContext, script: [new Error('aborted')] }), { sessionId: 's1', text: 'fix', signal: controller.signal }),
     { ok: false, code: 'aborted', message: 'The rewrite was cancelled.' });
 }
-check('enhance: throw without abort keeps the message',
+check('enhance: provider error is redacted',
   await enhancePrompt(ctxOf({ session: sessionWithContext, script: [new Error('socket hang up')] }), { sessionId: 's1', text: 'fix' }),
-  { ok: false, code: 'llm-failed', message: 'socket hang up' });
+  { ok: false, code: 'llm-failed', message: 'The model service failed to produce a rewrite.' });
 
 // ------------------------------------------------------------------ status table
 for (const code of ['empty', 'unauthorized', 'no-model', 'llm-unavailable', 'llm-failed', 'timeout', 'aborted', 'truncated', 'empty-result', 'bad-request', 'body-too-large', 'method-not-allowed', 'internal']) {
@@ -153,6 +160,7 @@ function fakeRes() {
     headers: undefined,
     body: '',
     writableEnded: false,
+    setHeader(key, value) { this.headers = { ...(this.headers ?? {}), [key]: value }; },
     writeHead(code, headers) { this.statusCode = code; this.headers = headers; },
     end(text) { this.body = text ?? ''; this.writableEnded = true; },
     on() {},
@@ -162,6 +170,7 @@ function fakeReq(method, headers, body) {
   const req = new EventEmitter();
   req.method = method;
   req.headers = headers ?? {};
+  if (method === 'POST' && !req.headers['content-type']) req.headers['content-type'] = 'application/json';
   setImmediate(() => {
     if (body !== undefined) req.emit('data', Buffer.from(body));
     req.emit('end');

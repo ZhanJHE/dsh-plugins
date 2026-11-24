@@ -3,14 +3,66 @@
  * provider-organized browser window. Uses the shared per-session model
  * directory owned by dsh-client-ui-model-selection, so switching here is
  * reflected by /model and the host's other consumers.
+ *
+ * The browser renders in the root `shell.overlay` slot. The composer seat owns
+ * only the trigger; both share one small snapshot store, so no DOM is written
+ * outside a component and the shell owns the stacking order.
  */
 window.__ModuleLoader__.load({
   id: '@local/model-selector-bigger',
   factory(require) {
     const React = require('react')
-    const ReactDOM = require('react-dom')
     const { useState, useEffect, useMemo, useCallback, useRef, useSyncExternalStore } = React
     const h = React.createElement
+
+    const NS = 'model-selector-bigger'
+
+    const DICT = {
+      en: {
+        loadingModels: 'Loading models…',
+        selectModel: 'Select model',
+        switchFailed: 'The model could not be changed. Please retry.',
+        browser: 'Model browser',
+        current: 'Current: ',
+        noneSelected: 'None selected',
+        close: 'Close',
+        search: 'Search model name, ID or description…',
+        gotIt: 'Got it',
+        loadFailed: 'The model catalog could not be loaded. Please retry.',
+        reload: 'Reload',
+        providersFailed: 'Some providers failed to load: ',
+        retry: 'Retry',
+        providers: 'Providers',
+        allModels: 'All models',
+        loadingDirectory: 'Loading the model catalog…',
+        noMatch: 'No matching models.',
+        noModels: 'No models available.',
+        modelCount: '{count} models',
+        openBrowser: 'Open model browser, current {current}',
+      },
+      zh: {
+        loadingModels: '加载模型…',
+        selectModel: '选择模型',
+        switchFailed: '切换失败，请重试。',
+        browser: '模型浏览器',
+        current: '当前：',
+        noneSelected: '未选择',
+        close: '关闭',
+        search: '搜索模型名称、ID 或描述…',
+        gotIt: '知道了',
+        loadFailed: '模型目录加载失败，请重试。',
+        reload: '重新加载',
+        providersFailed: '部分提供商加载失败：',
+        retry: '重试',
+        providers: '提供商',
+        allModels: '全部模型',
+        loadingDirectory: '正在加载模型目录…',
+        noMatch: '没有匹配的模型。',
+        noModels: '暂无可用模型。',
+        modelCount: '{count} 个模型',
+        openBrowser: '打开模型浏览器，当前 {current}',
+      },
+    }
 
     const CSS = `
       .msb-trigger {
@@ -32,7 +84,7 @@ window.__ModuleLoader__.load({
       .msb-caret { flex: none; color: var(--dsw-alias-label-caption); }
 
       .msb-overlay {
-        position: fixed; inset: var(--dsh-frame-chrome-top, 0px) 0 0; z-index: 1000; display: flex;
+        position: absolute; inset: 0; display: flex;
         align-items: center; justify-content: center; padding: 24px;
         background: var(--dsw-alias-bg-mask-1); backdrop-filter: var(--dsw-mask-blur);
       }
@@ -161,6 +213,25 @@ window.__ModuleLoader__.load({
       }
     `
 
+    const NOOP_SUBSCRIBE = () => () => {}
+    const EMPTY_DIRECTORY = { current: null, groups: [], failures: [], status: 'idle', pending: null, error: null, retainedEffort: undefined }
+
+    function createOverlayStore() {
+      let snapshot = null
+      const listeners = new Set()
+      return {
+        getSnapshot: () => snapshot,
+        subscribe(fn) {
+          listeners.add(fn)
+          return () => { listeners.delete(fn) }
+        },
+        set(next) {
+          snapshot = next
+          for (const fn of [...listeners]) fn()
+        },
+      }
+    }
+
     function orderProviders(groups) {
       const rank = id => id === 'deepseek-account' ? 0 : id === 'deepseek-official' ? 1 : 2
       return groups.slice().sort((a, b) => rank(a.id) - rank(b.id))
@@ -170,40 +241,28 @@ window.__ModuleLoader__.load({
       return h('span', { className: 'msb-caret', 'aria-hidden': 'true' }, open ? '▴' : '▾')
     }
 
+    function Styles() {
+      return h('style', null, CSS)
+    }
+
+    /** Composer seat: trigger only. The browser itself lives in shell.overlay. */
     function ModelBrowser(props) {
-      const { available, directory, load, select, resolveText, renderSlot, t } = props
+      const {
+        sessionId, available, directory, t, renderSlot,
+        subscribeBrowser, getBrowser, isBrowserOpen, openBrowser, closeBrowser,
+      } = props
       const state = useSyncExternalStore(
         useCallback(fn => directory.subscribe(fn), [directory]),
         useCallback(() => directory.getSnapshot(), [directory]),
       )
-      const [open, setOpen] = useState(false)
-      const [query, setQuery] = useState('')
-      const [activeProvider, setActiveProvider] = useState(null)
-      const [notice, setNotice] = useState(null)
-      const searchRef = useRef(null)
+      const isOpen = useSyncExternalStore(subscribeBrowser, isBrowserOpen)
       const triggerRef = useRef(null)
 
-      // Load on first open; keep the shared directory fresh on every open.
-      useEffect(() => {
-        if (open) load()
-      }, [open, load])
-
-      // Move focus into the dialog on open, restore it to the trigger on close.
-      useEffect(() => {
-        if (open) {
-          const id = setTimeout(() => searchRef.current?.focus(), 0)
-          return () => clearTimeout(id)
-        }
-        return undefined
-      }, [open])
-
-      // Escape closes the browser.
-      useEffect(() => {
-        if (!open) return undefined
-        const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); queueMicrotask(() => triggerRef.current?.focus()) } }
-        document.addEventListener('keydown', onKey)
-        return () => document.removeEventListener('keydown', onKey)
-      }, [open])
+      // Leaving this Session must not leave its browser open over the next one.
+      useEffect(() => () => {
+        const value = getBrowser()
+        if (value && value.sessionId === sessionId) closeBrowser(false)
+      }, [getBrowser, closeBrowser, sessionId])
 
       const current = state.current
       const currentModel = useMemo(() => {
@@ -228,7 +287,85 @@ window.__ModuleLoader__.load({
 
       const triggerText = currentModel
         ? currentModel.model.name + (effortName ? ' · ' + effortName : '')
-        : state.status === 'loading' ? '加载模型…' : '选择模型'
+        : state.status === 'loading' ? t('loadingModels') : t('selectModel')
+
+      return h(React.Fragment, null,
+        h(Styles),
+        h('button', {
+          ref: triggerRef, type: 'button', className: 'msb-trigger',
+          onClick: () => {
+            if (!available || isOpen) return
+            openBrowser({ renderSlot, restoreFocus: () => triggerRef.current?.focus() })
+          },
+          disabled: !available,
+          'aria-haspopup': 'dialog', 'aria-expanded': isOpen,
+          title: triggerText, 'aria-label': t('openBrowser', { current: triggerText }),
+        },
+          h('span', { className: 'msb-trigger-name' }, triggerText),
+          caret(isOpen),
+        ),
+      )
+    }
+
+    /** Root overlay entry: the browser, rendered only while a seat opened it. */
+    function ModelOverlay(props) {
+      const { getBrowser, subscribeBrowser, resolveText, t } = props
+      const browser = useSyncExternalStore(subscribeBrowser, getBrowser)
+      const subscribeDirectory = useCallback(
+        fn => browser ? browser.directory.subscribe(fn) : NOOP_SUBSCRIBE,
+        [browser],
+      )
+      const getDirectory = useCallback(
+        () => browser ? browser.directory.getSnapshot() : EMPTY_DIRECTORY,
+        [browser],
+      )
+      const state = useSyncExternalStore(subscribeDirectory, getDirectory)
+      const [query, setQuery] = useState('')
+      const [activeProvider, setActiveProvider] = useState(null)
+      const [notice, setNotice] = useState(null)
+      const searchRef = useRef(null)
+      const renderSlot = browser && browser.renderSlot
+
+      // Move focus into the dialog on open; a new browser starts from a clean view.
+      useEffect(() => {
+        if (!browser) return undefined
+        setQuery('')
+        setActiveProvider(null)
+        setNotice(null)
+        const id = setTimeout(() => searchRef.current?.focus(), 0)
+        return () => clearTimeout(id)
+      }, [browser])
+
+      // Escape closes the browser and returns focus to the composer seat.
+      useEffect(() => {
+        if (!browser) return undefined
+        const onKey = (e) => {
+          if (e.key === 'Escape') { e.preventDefault(); browser.close() }
+        }
+        document.addEventListener('keydown', onKey)
+        return () => document.removeEventListener('keydown', onKey)
+      }, [browser])
+
+      const current = state.current
+      const selectedModel = useMemo(() => {
+        if (!current) return null
+        for (const group of state.groups) {
+          for (const model of group.models) {
+            if (group.id === current.provider && model.id === current.model) return { group, model }
+          }
+        }
+        return null
+      }, [current, state.groups])
+
+      const choose = useCallback((selection) => {
+        if (!browser || !browser.available) return
+        setNotice(null)
+        void browser.select(selection).then((result) => {
+          if (!result) return
+          if (result.ok) browser.close()
+          else setNotice(t('switchFailed'))
+        }, () => setNotice(t('switchFailed')))
+      }, [browser, t])
 
       const filtered = useMemo(() => {
         const q = query.trim().toLowerCase()
@@ -241,20 +378,9 @@ window.__ModuleLoader__.load({
         })).filter(group => group.models.length > 0)
       }, [state.groups, query])
 
-      const close = useCallback(() => {
-        setOpen(false)
-        queueMicrotask(() => triggerRef.current?.focus())
-      }, [])
-
-      const choose = useCallback((selection) => {
-        if (!available) return
-        setNotice(null)
-        void select(selection).then((result) => {
-          if (!result) return
-          if (result.ok) close()
-          else setNotice('切换失败：' + (result.error.message || result.error.code || '未知错误'))
-        })
-      }, [available, select, close])
+      const visibleGroups = activeProvider
+        ? filtered.filter(g => g.id === activeProvider)
+        : filtered
 
       const chooseModel = (group, model) => {
         const effort = model.reasoning?.defaultEffort
@@ -269,47 +395,46 @@ window.__ModuleLoader__.load({
         choose({ provider: group.id, model: model.id, reasoningEffort: effortId })
       }
 
-      const visibleGroups = activeProvider
-        ? filtered.filter(g => g.id === activeProvider)
-        : filtered
+      if (!browser) return null
 
-      const browser = open && ReactDOM.createPortal(
+      return h(React.Fragment, null,
+        h(Styles),
         h('div', {
           className: 'msb-overlay',
-          onMouseDown: (e) => { if (e.target === e.currentTarget) close() },
+          onMouseDown: (e) => { if (e.target === e.currentTarget) browser.close() },
         },
-          h('div', { className: 'msb-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': '模型浏览器' },
+          h('div', { className: 'msb-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('browser') },
             h('div', { className: 'msb-header' },
-              h('h2', { className: 'msb-title' }, '模型浏览器'),
+              h('h2', { className: 'msb-title' }, t('browser')),
               h('span', { className: 'msb-sub' },
-                '当前：', currentModel ? currentModel.group.name + ' / ' + currentModel.model.name : '未选择',
+                t('current'), selectedModel ? selectedModel.group.name + ' / ' + selectedModel.model.name : t('noneSelected'),
               ),
-              h('button', { className: 'msb-close', onClick: close, 'aria-label': '关闭' }, '×'),
+              h('button', { className: 'msb-close', onClick: () => browser.close(), 'aria-label': t('close') }, '×'),
             ),
             h('div', { className: 'msb-toolbar' },
               h('input', {
                 ref: searchRef, className: 'msb-search', type: 'search',
-                placeholder: '搜索模型名称、ID 或描述…', value: query,
+                placeholder: t('search'), value: query,
                 onChange: e => setQuery(e.target.value),
               }),
             ),
             notice && h('div', { className: 'msb-error' }, notice,
-              h('button', { className: 'msb-reload', onClick: () => setNotice(null) }, '知道了'),
+              h('button', { className: 'msb-reload', onClick: () => setNotice(null) }, t('gotIt')),
             ),
             state.error && h('div', { className: 'msb-error' },
-              state.error, h('button', { className: 'msb-reload', onClick: load }, '重新加载'),
+              t('loadFailed'), h('button', { className: 'msb-reload', onClick: browser.load }, t('reload')),
             ),
             state.failures && state.failures.length > 0 && h('div', { className: 'msb-error' },
-              '部分提供商加载失败：' + state.failures.map(f => f.name || f.id).join('、'),
-              h('button', { className: 'msb-reload', onClick: load }, '重试'),
+              t('providersFailed') + state.failures.map(f => f.name || f.id).join('、'),
+              h('button', { className: 'msb-reload', onClick: browser.load }, t('retry')),
             ),
             h('div', { className: 'msb-body' },
               h('div', { className: 'msb-nav' },
-                h('div', { className: 'msb-nav-title' }, '提供商'),
+                h('div', { className: 'msb-nav-title' }, t('providers')),
                 h('button', {
                   className: 'msb-nav-item', 'data-active': activeProvider === null ? '1' : '0',
                   onClick: () => setActiveProvider(null),
-                }, h('span', null, '全部模型'), h('span', { className: 'msb-nav-count' },
+                }, h('span', null, t('allModels')), h('span', { className: 'msb-nav-count' },
                   filtered.reduce((n, g) => n + g.models.length, 0))),
                 filtered.map(g => h('button', {
                   key: g.id, className: 'msb-nav-item',
@@ -319,22 +444,22 @@ window.__ModuleLoader__.load({
               ),
               h('div', { className: 'msb-main' },
                 state.status === 'loading' && state.groups.length === 0
-                  ? h('div', { className: 'msb-status' }, '正在加载模型目录…')
+                  ? h('div', { className: 'msb-status' }, t('loadingDirectory'))
                   : visibleGroups.length === 0
-                    ? h('div', { className: 'msb-empty' }, query ? '没有匹配的模型。' : '暂无可用模型。')
+                    ? h('div', { className: 'msb-empty' }, query ? t('noMatch') : t('noModels'))
                     : visibleGroups.map(g => h('section', { key: g.id, className: 'msb-section' },
                       h('div', { className: 'msb-section-head' },
                         h('span', { className: 'msb-section-name' }, g.name),
-                        h('span', { className: 'msb-section-count' }, g.models.length + ' 个模型'),
+                        h('span', { className: 'msb-section-count' }, t('modelCount', { count: String(g.models.length) })),
                       ),
                       h('div', { className: 'msb-grid' }, g.models.map(m => {
-                        const selected = current && current.provider === g.id && current.model === m.id
+                        const isSelected = current && current.provider === g.id && current.model === m.id
                         const busy = state.pending && state.pending.provider === g.id && state.pending.model === m.id
                         const levels = m.reasoning?.efforts || []
-                        const activeEffort = selected && current ? current.reasoningEffort ?? m.reasoning?.defaultEffort : null
+                        const activeEffort = isSelected && current ? current.reasoningEffort ?? m.reasoning?.defaultEffort : null
                         return h('div', {
                           key: m.id, className: 'msb-card',
-                          'data-selected': selected ? '1' : '0',
+                          'data-selected': isSelected ? '1' : '0',
                           'data-busy': busy ? '1' : '0',
                         },
                           h('button', {
@@ -352,16 +477,16 @@ window.__ModuleLoader__.load({
                               renderSlot
                                 ? renderSlot('conversation.input.model.label', {
                                     provider: { id: g.id, name: g.name }, model: m,
-                                    placement: 'option', selected: !!selected,
+                                    placement: 'option', selected: !!isSelected,
                                   }, { fallback: m.name })
                                 : m.name),
                             m.badge && h('span', { className: 'msb-badge' }, resolveText(m.badge.text)),
-                            selected && h('span', { className: 'msb-check' }, busy ? '◌' : '✓'),
+                            isSelected && h('span', { className: 'msb-check' }, busy ? '◌' : '✓'),
                           )),
                           m.description && h('p', { className: 'msb-desc' }, m.description),
                           levels.length > 0 && h('div', { className: 'msb-efforts' }, levels.map(level => h('button', {
                             key: level.id, className: 'msb-effort',
-                            'data-active': selected && activeEffort === level.id ? '1' : '0',
+                            'data-active': isSelected && activeEffort === level.id ? '1' : '0',
                             onClick: (e) => { e.stopPropagation(); if (!busy) chooseEffort(g, m, level.id) },
                           }, level.name))),
                         )
@@ -372,41 +497,49 @@ window.__ModuleLoader__.load({
             renderSlot
               ? h('div', { className: 'msb-toolbar', style: { borderTop: '0.5px solid var(--dsw-alias-border-l1)', borderBottom: '0' } },
                   renderSlot('conversation.input.model.options', {
-                    locked: !available || !!state.pending,
-                    dismiss: close,
-                    reportFailure: (message) => setNotice(message),
+                    locked: !browser.available || !!state.pending,
+                    dismiss: () => browser.close(),
+                    reportFailure: () => setNotice(t('switchFailed')),
                   }))
               : null,
           ),
         ),
-        document.body,
-      )
-
-      return h(React.Fragment, null,
-        h('style', {}, CSS),
-        h('button', {
-          ref: triggerRef, type: 'button', className: 'msb-trigger',
-          onClick: () => { if (!open) setOpen(true) },
-          disabled: !available,
-          'aria-haspopup': 'dialog', 'aria-expanded': open,
-          title: triggerText, 'aria-label': '打开模型浏览器，当前 ' + triggerText,
-        },
-          h('span', { className: 'msb-trigger-name' }, triggerText),
-          caret(open),
-        ),
-        browser,
       )
     }
 
     return {
-      inject: ['slots', 'sessions'],
+      inject: ['slots', 'sessions', 'locale'],
       apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { en: DICT.en, zh: DICT.zh }))
+
+        const overlayStore = createOverlayStore()
+        const getBrowser = overlayStore.getSnapshot
+        const subscribeBrowser = overlayStore.subscribe
+        const closeBrowser = (restoreFocus) => {
+          const value = overlayStore.getSnapshot()
+          if (!value) return
+          overlayStore.set(null)
+          if (restoreFocus && typeof value.restoreFocus === 'function') {
+            queueMicrotask(value.restoreFocus)
+          }
+        }
+
+        // One root-scoped overlay entry serves every session's composer seat.
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'model-selector-bigger.browser',
+          locale: NS,
+          inject: () => ({ getBrowser, subscribeBrowser, resolveText: text => ctx.locale.resolveText(text) }),
+        }, ModelOverlay))
+
         ctx.inject(['modelDirectories'], (scope) => {
           const models = scope.modelDirectories
           const sessions = scope.sessions
-          ctx.slots.inject('conversation.input.model', () => ctx.slots.register({
+
+          scope.slots.inject('conversation.input.model', () => scope.slots.register({
             name: 'conversation.input.model',
             id: 'model-selector-bigger-browser',
+            locale: NS,
             children: {
               'conversation.input.model.label': { kind: 'single', scope: 'session', inline: true },
               'conversation.input.model.options': { kind: 'list', scope: 'session' },
@@ -414,22 +547,36 @@ window.__ModuleLoader__.load({
             inject: (sessionId) => {
               const directory = models.directoryFor(sessionId)
               const available = sessions.subagentAddress(sessionId) === undefined
+              const load = () => {
+                if (available) directory.load().catch(() => { /* surfaced on the store */ })
+              }
               return {
+                sessionId,
                 available,
                 directory: directory.store,
-                load: () => {
-                  if (available) directory.load().catch(() => { /* surfaced on the store */ })
+                load,
+                resolveText: text => ctx.locale.resolveText(text),
+                getBrowser,
+                subscribeBrowser,
+                isBrowserOpen: () => {
+                  const value = overlayStore.getSnapshot()
+                  return !!value && value.sessionId === sessionId
                 },
-                resolveText: text => {
-                  if (typeof text === 'string') return text
-                  if (text && typeof text === 'object') {
-                    return text.zh ?? text.en ?? Object.values(text)[0] ?? ''
+                openBrowser: (extra) => {
+                  const value = {
+                    sessionId,
+                    directory: directory.store,
+                    available,
+                    load,
+                    select: selection => available
+                      ? directory.select(selection)
+                      : Promise.resolve(undefined),
+                    ...extra,
                   }
-                  return ''
+                  value.close = () => closeBrowser(true)
+                  overlayStore.set(value)
                 },
-                select: (selection) => available
-                  ? directory.select(selection)
-                  : Promise.resolve(undefined),
+                closeBrowser,
               }
             },
           }, ModelBrowser))

@@ -53,11 +53,11 @@ is missing.
 provider id otherwise. The resolution order is:
 
 1. `$DSH_HOME/dsh-token-usage-endpoints.json` (operator pins): `key`, `label`, `address`.
-2. The profile configuration layers: `settings.yaml`, the live `cordis.patch.yml`,
-   then dated backups (`.bak-*`, `.manual-backup-*`), read for `providers.<id>.baseURL`.
-3. The built-in table for routes no configuration file ever recorded
-   (`deepseek-official`, `deepseek-account`, and the retired 火山方舟 / Z.ai routes).
-4. The provider id itself.
+2. The built-in table for routes no pin exists for (`deepseek-official`,
+   `deepseek-account`, and the retired 火山方舟 / Z.ai routes).
+3. The provider id itself.
+
+The plugin never reads profile configuration files or their backups.
 
 Grouping by address means renaming a provider route in the configuration does not
 split its history. A retired route whose address was never recorded shows its
@@ -72,8 +72,9 @@ failure code if a failure count per endpoint is wanted later.
 
 `GET /dsh-token-usage/audit?verify=1` returns the per-Session breakdown plus a
 cross-path re-count: for the five largest Sessions it counts `assistant/message`
-events through `sessionQuery.listEvents()` and compares that with the folded
-request count.
+events that carry `data.usage` through `sessionQuery.listEvents()` and compares
+that with the folded request count. The response also reports how many
+`assistant/message` events had no usage.
 
 `GET /dsh-token-usage/sources?days=N` returns the aggregate daily series, the
 global `models` ranking, and `endpoints` rows each carrying a nested `models`
@@ -84,13 +85,12 @@ also returns a top-N `models` array.
 
 - **Current generation** is folded through `sessionPersistence` (live snapshots,
   then read handles for closed Sessions).
-- **Historical generations** (`formatStatus` other than `current`) are decoded by
-  `rawlog.js` directly from the selected `.jsonl[.zstd]` file, because the
-  persistence seam would have to migrate them. On this machine that adds 69
-  Sessions and about 0.38B tokens over the seam-only fold.
+- **Historical generations** are decoded and migrated by
+  `sessionPersistence.open(id, 'read')`. The plugin no longer reads physical
+  `.jsonl[.zstd]` files or implements a decoder itself.
 - **Inherited prefixes** of forked, seeded and subagent Sessions are excluded: the
   daily buckets start after the Session's inherited cut (`inheritedEventCount`
-  from the seam, last `session/end-seed` seq for a raw log).
+  from the persistence seam).
 - **Day boundaries** are local midnight; events are bucketed by their own
   commit time.
 - **Failed attempts** that never produced a `TokenUsage` are not visible to the
@@ -100,8 +100,8 @@ also returns a top-N `models` array.
 
 `$DSH_HOME/cache/dsh-token-usage.json` stores, per Session, the day × endpoint ×
 model buckets, the persisted `sizeBytes` change token, and the endpoint registry
-(`label`, `address`, provider ids). Cache version is `7`; upgrading from 6 triggers
-one full rescan.
+(`label`, `address`, provider ids). Cache version is `8`; a version-7 file is read
+once and rewritten, older files trigger a full rescan.
 
 Restart cost: `sessionPersistence.list()` answers every Session's `sizeBytes` in
 one call, so a start with an unchanged log reads no Session at all. On this
@@ -113,8 +113,11 @@ than 400 days and idle Sessions older than 90 days are pruned.
 
 | File | Role |
 |---|---|
-| `index.js` | Host half: fold, endpoint resolution, cache, `/today`, `/history`, `/sources`, `/audit` routes |
-| `rawlog.js` | Raw decoder for historical Session generations the seam would migrate |
+| `index.js` | Host assembly: projection registration, session subscriptions, module wiring |
+| `scan.js` | Pure fold shared by the live projection and the historical read path |
+| `cache.js` | Versioned cache, serialized atomic saves and disposable timers |
+| `endpoints.js` | Endpoint registry from the user-maintained pins file |
+| `routes.js` | Five authenticated Web routes |
 | `client.js` | Client half: strip, panel, model ranking, two-level endpoint/model table, chart, sidebar icon |
 | `cordis.patch.yml` | Bundle patch inserting the `token-usage` row |
 | `locale/*.json` | Plugin Manager title and description |

@@ -14,8 +14,9 @@
  */
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
+import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
-export const inject = ['webServer', 'skills', 'settings', 'sessions', 'workingDirectory']
+export const inject = ['webServer', 'skills', 'settings', 'sessions', 'workingDirectory', 'connection']
 
 const ROUTE = '/skills-manager/api'
 const MAX_BODY = 1_000_000
@@ -24,56 +25,35 @@ class HttpError extends Error {
   constructor(status, message) {
     super(message)
     this.status = status
+    this.code = status === STATUS_BY_CODE.badRequest ? 'badRequest' : 'internal'
+    this.publicMessage = message
   }
 }
 
 function badRequest(message) {
-  return new HttpError(400, message)
+  return new HttpError(STATUS_BY_CODE.badRequest, message)
 }
 
-function messageOf(error) {
-  return error instanceof Error ? error.message : String(error)
+const CONFLICT_MESSAGE = '设置已被其他窗口修改，请刷新后重试。'
+
+/** DSH settings rejects a stale describe revision with SettingsConflictError. */
+function isSettingsConflict(error) {
+  return error?.code === 'SETTINGS_CONFLICT'
+    || error?.name === 'SettingsConflictError'
+    || error?.status === STATUS_BY_CODE.conflict
 }
 
-function sendJson(res, status, body) {
-  res.statusCode = status
-  res.setHeader('content-type', 'application/json; charset=utf-8')
-  res.setHeader('cache-control', 'no-store')
-  res.end(JSON.stringify(body))
-}
-
-function sameOrigin(req, ctx) {
-  const origin = req.headers.origin
-  return origin === undefined || origin === ctx.webServer.getOrigin()
-}
-
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let text = ''
-    let oversized = false
-    req.on('data', chunk => {
-      if (oversized) return
-      text += chunk
-      if (text.length > MAX_BODY) {
-        oversized = true
-        reject(new HttpError(400, 'Request body too large'))
-      }
-    })
-    req.on('end', () => {
-      if (oversized) return
-      try {
-        const parsed = JSON.parse(text || '{}')
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          reject(new HttpError(400, 'Invalid JSON body'))
-          return
-        }
-        resolve(parsed)
-      } catch {
-        reject(new HttpError(400, 'Invalid JSON body'))
-      }
-    })
-    req.on('error', reject)
-    req.on('aborted', () => reject(new HttpError(400, 'Request aborted')))
+/** Only publicMessage may reach the browser; the original error is logged. */
+function fail(res, error, fallback) {
+  if (isSettingsConflict(error)) {
+    console.warn('[skills-manager] settings revision conflict')
+    sendJson(res, STATUS_BY_CODE.conflict, { ok: false, error: CONFLICT_MESSAGE })
+    return
+  }
+  console.error('[skills-manager]', error)
+  sendJson(res, Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.internal, {
+    ok: false,
+    error: typeof error?.publicMessage === 'string' ? error.publicMessage : fallback,
   })
 }
 
@@ -136,10 +116,10 @@ function readRoots(ctx) {
       const dirs = hasKey && Array.isArray(value.customSkillDirs)
         ? value.customSkillDirs.filter(item => typeof item === 'string')
         : []
-      return { ns, customSkillDirs: dirs }
+      return { ns, customSkillDirs: dirs, revision: row.revision }
     }
   }
-  return { ns: '', customSkillDirs: [] }
+  return { ns: '', customSkillDirs: [], revision: undefined }
 }
 
 /** Replace one boolean key in YAML frontmatter; every other line stays verbatim. */
@@ -204,9 +184,9 @@ async function setRoots(ctx, body) {
       throw badRequest('每个自定义 Skill 目录都必须是非空绝对路径')
     }
   }
-  const { ns } = readRoots(ctx)
+  const { ns, revision } = readRoots(ctx)
   if (ns.length === 0) throw badRequest('找不到 skill-filesystem 设置命名空间')
-  await ctx.settings.update(ns, { customSkillDirs: body.roots })
+  await ctx.settings.update(ns, { customSkillDirs: body.roots }, revision)
   return { ok: true }
 }
 
@@ -259,22 +239,16 @@ async function openSkill(ctx, body) {
 }
 
 export function apply(ctx) {
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
+  return registerSecureRoute(ctx, {
     path: ROUTE,
     handler: async (req, res) => {
-      if (!sameOrigin(req, ctx)) {
-        sendJson(res, 403, { ok: false, error: 'Origin mismatch' })
-        return
-      }
-
       if (req.method === 'GET') {
         try {
           const cwd = resolveCwd(ctx)
           const skills = await listSkills(ctx, cwd)
           sendJson(res, 200, { ok: true, cwd, skills, roots: readRoots(ctx) })
         } catch (error) {
-          sendJson(res, 500, { ok: false, error: messageOf(error) })
+          fail(res, error, 'Internal error.')
         }
         return
       }
@@ -282,11 +256,12 @@ export function apply(ctx) {
       if (req.method === 'POST') {
         let body
         try {
-          body = await readBody(req)
+          body = await readJsonBody(req, MAX_BODY)
         } catch (error) {
-          sendJson(res, error instanceof HttpError ? error.status : 400, {
+          console.error('[skills-manager] body read failed', error)
+          sendJson(res, Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest, {
             ok: false,
-            error: messageOf(error),
+            error: typeof error?.publicMessage === 'string' ? error.publicMessage : 'Invalid JSON body',
           })
           return
         }
@@ -313,15 +288,12 @@ export function apply(ctx) {
           }
           sendJson(res, 200, result)
         } catch (error) {
-          sendJson(res, error instanceof HttpError ? error.status : 500, {
-            ok: false,
-            error: messageOf(error),
-          })
+          fail(res, error, 'Internal error.')
         }
         return
       }
 
-      sendJson(res, 405, { ok: false, error: 'Method not allowed' })
+      sendJson(res, STATUS_BY_CODE.methodNotAllowed, { ok: false, error: 'Method not allowed' })
     },
-  }))
+  })
 }

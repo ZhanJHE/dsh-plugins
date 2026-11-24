@@ -2,26 +2,41 @@
  * Host half: a human command and a model tool that both read/write this
  * session's allowed child LLM routes.
  *
- * MIGRATION NOTE (ZhanJH的插件包):
- * The original plugin appended a custom session event type
- * `subagent/model-selection-policy`. DSH does not accept new event types from
- * plugins: an unknown stored event is only tolerated when its envelope carries
- * `ignorable: true`, and Session.append() cannot set that marker. A session
- * containing such an event can refuse to reopen after an upgrade.
- *
- * The policy now lives in a private JSON sidecar under DSH_HOME, keyed by
- * session id. The command and tool surface is unchanged, so client.js needs no
- * edits. The tradeoff is that a policy no longer travels with a session fork;
- * that is documented in 开发文档/迁移方案.md.
+ * The policy lives in a schema-validated storageDomain table keyed by session
+ * id. The former JSON sidecar under DSH_HOME is imported once at startup and
+ * archived as `.imported`; the command and tool surfaces are unchanged, so
+ * client.js needs no edits.
  */
 
-import { dshHome, readJson, writeJsonAtomic } from '../../shared/compat.js'
+import { dshHome, importLegacySidecar } from '../../shared/compat.js'
 
 export const name = 'session-subagent-models-host'
-export const inject = ['commands', 'tools']
+export const inject = ['commands', 'tools', 'storageDomain']
 
-const POLICY_FILE = `${dshHome()}/dsh-subagent-models-policies.json`
+const LEGACY_POLICY_FILE = `${dshHome()}/dsh-subagent-models-policies.json`
 const USAGE = 'Usage: /subagent-models [--json] [provider/model ...]'
+const DOMAIN_NAME = 'subagent_model_policies'
+const TABLE_NAME = 'policies'
+
+/**
+ * The domain layer calls `valueSchema.parse` on stored records when it opens.
+ * Strict field validation happens in `isPolicyRecord` instead, so a bad legacy
+ * record is skipped with a log instead of failing the whole open. Keeping this
+ * schema duck-typed avoids a hard plugin-local import of zod/schemastery, which
+ * is not resolvable from a subpackage directory.
+ */
+const POLICY_SPEC = {
+  name: DOMAIN_NAME,
+  version: 1,
+  tables: {
+    [TABLE_NAME]: {
+      valueSchema: {
+        parse: value => value,
+        safeParse: value => ({ success: true, data: value }),
+      },
+    },
+  },
+}
 
 class PolicyError extends Error {
   constructor(code, message) {
@@ -30,17 +45,51 @@ class PolicyError extends Error {
   }
 }
 
+function isRoute(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && typeof value.provider === 'string' && value.provider !== ''
+    && typeof value.model === 'string' && value.model !== ''
+}
+
+function isPolicyRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && Array.isArray(value.allowedModels)
+    && value.allowedModels.every(isRoute)
+    && (value.writtenAt === undefined || typeof value.writtenAt === 'string')
+}
+
+function optionalSessionKey(session) {
+  const id = session?.id ?? session?.sessionId
+  return typeof id === 'string' && id !== '' ? id : undefined
+}
+
 function sessionKey(session) {
-  return String(session?.id ?? session?.sessionId ?? 'unknown')
+  const key = optionalSessionKey(session)
+  if (key === undefined) {
+    throw new PolicyError('missing_session', 'A session id is required to record a subagent model policy.')
+  }
+  return key
 }
 
-function readPolicies() {
-  return readJson(POLICY_FILE)
+let domainPromise
+let domainReady
+
+async function getTable() {
+  if (domainReady === undefined) throw new Error('session-subagent-models: policy domain is not available')
+  const domain = await domainReady
+  return domain.table(TABLE_NAME)
 }
 
-function readPolicy(session) {
-  const record = readPolicies()[sessionKey(session)]
-  return record && Array.isArray(record.allowedModels) ? record.allowedModels : undefined
+async function readPolicy(session) {
+  const key = optionalSessionKey(session)
+  if (key === undefined) return undefined
+  const record = (await getTable()).get(key)
+  if (record === undefined) return undefined
+  if (!isPolicyRecord(record)) {
+    console.error(`[session-subagent-models] invalid stored policy for session ${key}; ignored`)
+    return undefined
+  }
+  return record.allowedModels
 }
 
 function parseRoutes(text) {
@@ -81,19 +130,19 @@ async function validateRoutes(ctx, routes, signal) {
 
 async function writePolicy(ctx, session, routes, signal) {
   const key = sessionKey(session)
-  if (readPolicies()[key] !== undefined) {
-    const existing = readPolicy(session) ?? []
-    throw new PolicyError('already_set', `This session already records a subagent model policy: ${formatRoutes(existing)}. The policy is fixed for the session; start a new session to choose different models.`)
+  const table = await getTable()
+  const existing = table.get(key)
+  if (existing !== undefined) {
+    const allowedModels = isPolicyRecord(existing) ? existing.allowedModels : []
+    throw new PolicyError('already_set', `This session already records a subagent model policy: ${formatRoutes(allowedModels)}. The policy is fixed for the session; start a new session to choose different models.`)
   }
   if (routes.length === 0) throw new PolicyError('no_routes', `No routes supplied. ${USAGE}`)
   await validateRoutes(ctx, routes, signal)
   // Re-check after the async validation: two callers may have raced.
-  const policies = readPolicies()
-  if (policies[key] !== undefined) {
+  if (table.get(key) !== undefined) {
     throw new PolicyError('already_set', 'A subagent model policy was set concurrently for this session.')
   }
-  policies[key] = { allowedModels: routes, writtenAt: new Date().toISOString() }
-  writeJsonAtomic(POLICY_FILE, policies)
+  await table.put(key, { allowedModels: routes, writtenAt: new Date().toISOString() })
   return routes
 }
 
@@ -121,14 +170,42 @@ function writeResult(routes, json) {
 }
 
 function errorResult(error, json) {
-  const code = error instanceof PolicyError ? error.code : 'internal'
-  const message = error instanceof Error ? error.message : String(error)
+  const known = error instanceof PolicyError
+  const code = known ? error.code : 'internal'
+  const message = known ? error.message : 'Internal error.'
+  if (!known) console.error('[session-subagent-models]', error)
   if (json) return { kind: 'error', text: JSON.stringify({ ok: false, code, message }) }
   return { kind: 'error', text: message }
 }
 
 export function apply(ctx) {
-  ctx.commands.register({
+  domainPromise = ctx.storageDomain.open(POLICY_SPEC)
+  domainReady = (async () => {
+    const domain = await domainPromise
+    try {
+      await importLegacySidecar({
+        file: LEGACY_POLICY_FILE,
+        domain,
+        table: TABLE_NAME,
+        isValid: isPolicyRecord,
+        label: 'dsh-subagent-models-policies.json',
+      })
+    } catch (error) {
+      console.error('[session-subagent-models] legacy policy import failed:', error)
+    }
+    return domain
+  })()
+
+  ctx.effect(() => {
+    const opened = domainPromise
+    return () => {
+      void opened.then(domain => domain.close()).catch(error => {
+        console.error('[session-subagent-models] domain close failed:', error)
+      })
+    }
+  })
+
+  ctx.effect(() => ctx.commands.register({
     definitionId: 'session-subagent-models.command',
     name: 'subagent-models',
     description: 'View or set the LLM routes this session may use for subagents',
@@ -139,7 +216,7 @@ export function apply(ctx) {
       const tokens = rawInput.trim().split(/\s+/u).filter(Boolean)
       const json = tokens[0] === '--json'
       const rest = json ? tokens.slice(1) : tokens
-      const existing = readPolicy(session)
+      const existing = await readPolicy(session)
 
       if (rest.length === 0) return readResult(existing, json)
 
@@ -150,9 +227,9 @@ export function apply(ctx) {
         return errorResult(error, json)
       }
     },
-  })
+  }))
 
-  ctx.tools.register({
+  ctx.effect(() => ctx.tools.register({
     name: 'subagent_models',
     description: 'Read or set the LLM routes this session may use for explicit subagent model selection. Set once per session; later changes are rejected. Provide either routes or no field to read.',
     parameters: {
@@ -191,7 +268,7 @@ export function apply(ctx) {
       const session = exec.agent.session
       const supplied = args.routes
       if (supplied === undefined) {
-        const existing = readPolicy(session)
+        const existing = await readPolicy(session)
         return {
           action: 'read',
           allowedModels: existing ?? [],
@@ -212,5 +289,5 @@ export function apply(ctx) {
     // Host-registered tools reach every preset, including delegated children.
     // Keep this policy control out of subagents; they cannot widen their scope.
     when: context => context.agent?.session?.header?.origin !== 'subagent',
-  })
+  }))
 }

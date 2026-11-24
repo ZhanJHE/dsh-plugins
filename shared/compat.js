@@ -2,14 +2,15 @@
  * ZhanJH的插件包 — Host-side compatibility helpers.
  *
  * Import with a relative path from a subpackage, e.g.
- *   import { dshHome, readJson, writeJsonAtomic } from '../../shared/compat.js'
+ *   import { dshHome, readJson } from '../../shared/compat.js'
  *
  * Do NOT import this from a client.js bundle: the browser module graph only
  * allows `react` and externals declared in the subpackage manifest.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 /** Resolve DSH home without walking up from the package directory. */
 export function dshHome() {
@@ -27,23 +28,69 @@ export function readJson(file, fallback = {}) {
   }
 }
 
-/** Durable write via temp file + rename, with private permissions. */
-export function writeJsonAtomic(file, value) {
-  mkdirSync(dirname(file), { recursive: true })
-  const temp = `${file}.${process.pid}.tmp`
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-  renameSync(temp, file)
+/**
+ * Read a legacy policy sidecar as a map of session key to record object.
+ * Array/primitive entries are dropped; the file itself is never mutated here.
+ */
+export function readPolicyRecords(file) {
+  const raw = readJson(file)
+  const records = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      records[key] = value
+    }
+  }
+  return records
 }
 
 /**
- * Register an exact webServer route inside the caller's effect so unmounting
- * the plugin removes it. Throws a clear error when the optional service is not
- * mounted in this profile.
+ * One-time migration of a legacy JSON sidecar into a declared storageDomain
+ * table. It only runs when the sidecar exists and the table has no records.
+ * Records failing `isValid` are skipped with a console.error. A successful
+ * import archives the sidecar by renaming it to `<file>.imported`; the old
+ * file is kept, never deleted. The rename goes through a randomUUID temp name
+ * so concurrent or repeated starts cannot collide.
+ *
+ * @returns {{ imported: number, skipped: number, archived: boolean }}
  */
-export function registerExactRoute(ctx, path, handler) {
-  const webServer = ctx.get('webServer')
-  if (webServer === undefined) throw new Error(`webServer is required for route ${path}`)
-  return ctx.effect(() => webServer.register({ kind: 'exact', path, handler }))
+export async function importLegacySidecar({ file, domain, table, isValid = () => true, label = file }) {
+  const target = domain.table(table)
+  if (!existsSync(file)) return { imported: 0, skipped: 0, archived: false }
+  if (target.size > 0) return { imported: 0, skipped: 0, archived: false }
+
+  let imported = 0
+  let skipped = 0
+  let failed = 0
+  for (const [key, value] of Object.entries(readPolicyRecords(file))) {
+    if (!isValid(value)) {
+      skipped += 1
+      console.error(`[compat] ${label}: skipped invalid record "${key}" during domain import`)
+      continue
+    }
+    try {
+      await target.put(key, value)
+      imported += 1
+    } catch (error) {
+      failed += 1
+      console.error(`[compat] ${label}: failed to import record "${key}":`, error)
+    }
+  }
+
+  // Keep the legacy file for audit; do not delete it. If a write failed or a
+  // record was skipped, leave the sidecar in place so a later start can retry.
+  if (failed > 0) return { imported, skipped, archived: false }
+
+  const archive = `${file}.imported`
+  const final = existsSync(archive) ? `${archive}.${randomUUID()}` : archive
+  const temp = `${final}.${randomUUID()}.tmp`
+  try {
+    renameSync(file, temp)
+    renameSync(temp, final)
+  } catch (error) {
+    console.error(`[compat] ${label}: failed to archive sidecar:`, error)
+    return { imported, skipped, archived: false }
+  }
+  return { imported, skipped, archived: true }
 }
 
 /** Optional service lookup with a message that names the missing capability. */

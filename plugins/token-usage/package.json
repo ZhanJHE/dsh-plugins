@@ -6,14 +6,16 @@
   "description": "Counts token consumption by API endpoint and model, across every Session and subagent: a bottom status strip for today plus a panel with a model ranking, a two-level endpoint table and daily history.",
   "exports": {
     ".": "./index.js",
-    "./rawlog": "./rawlog.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
-    "rawlog.js",
+    "scan.js",
+    "cache.js",
+    "endpoints.js",
+    "routes.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
