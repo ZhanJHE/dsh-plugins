@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Opening injections",
+    "description": "Adds an \"Opening injections\" control to the Session header. It opens a card listing what the model received before this Session's first request: the rendered system prompt, the runtime-context snapshot with its named parts, the AGENTS.md instruction baseline, every other injected message with its source and purpose, and the model-visible tool schemas. Works for open, archived, and historical Sessions because it reads the persisted Session log; the data stays local."
+  }
+}

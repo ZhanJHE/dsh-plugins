@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Model browser",
+    "description": "Replaces the composer model menu with a large provider-grouped browser: provider navigation, a model card grid, search, and quick reasoning-effort selection.",
+    "detail": "docs/DETAIL.md"
+  }
+}

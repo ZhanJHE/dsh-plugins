@@ -1,0 +1,3 @@
+- insert:
+    - id: session-subagent-models-host
+      name: '@local/dsh-session-subagent-models'

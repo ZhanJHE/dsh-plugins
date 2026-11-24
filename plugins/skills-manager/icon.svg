@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Skills manager">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#101a30" stroke="#4f7cff" stroke-width="2"/>
+  <path d="M14 14h21l12 12v24a4 4 0 0 1-4 4H14a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4z" fill="none" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M35 14v12h12" fill="none" stroke="#7ee0c0" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M21 38h19M21 46h12" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+</svg>

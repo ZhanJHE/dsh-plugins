@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "MCP manager",
+    "description": "MCP server manager panel: view server status, add, edit and remove server configurations, toggle, restart and probe servers."
+  }
+}

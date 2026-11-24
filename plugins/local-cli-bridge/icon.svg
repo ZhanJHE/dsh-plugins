@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Local CLI bridge">
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="#eef1fb"/>
+  <rect x="28" y="52" width="200" height="152" rx="22" fill="#ffffff" stroke="#3f5ae6" stroke-width="6"/>
+  <path d="M62 92l34 30-34 30" fill="none" stroke="#3f5ae6" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="112" y="146" width="72" height="12" rx="6" fill="#3f5ae6" opacity="0.85"/>
+  <path d="M176 72c22 0 38 14 38 32s-16 32-38 32" fill="none" stroke="#7b8bf0" stroke-width="9" stroke-linecap="round"/>
+  <path d="M204 126l14 10-14 10" fill="none" stroke="#7b8bf0" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
