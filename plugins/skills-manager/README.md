@@ -19,7 +19,7 @@
 
 Host 注册精确路由 `GET/POST /skills-manager/api`。同源校验：`Origin` 头缺失或等于 `ctx.webServer.getOrigin()`，否则返回 403。所有响应体都是 `{ ok: ... }`。
 
-GET 返回 `{ ok:true, cwd, skills, roots }`。`cwd` 取第一个 live session 的工作目录，取不到用 `process.cwd()`。`skills` 由 `ctx.skills.list({ cwd })` 映射得到；`roots` 从 `ctx.settings.describe()` 中含 `skill-filesystem` 或带 `customSkillDirs` 的行读取。
+GET 返回 `{ ok:true, skills, roots }`。`skills` 由 `ctx.skills.list()` 映射得到，不传 cwd，因此只包含自定义目录、用户 DSH/agents 目录与运行时注册的全局技能，不含任何项目或会话专属目录。`roots` 从 `ctx.settings.describe()` 中含 `skill-filesystem` 或带 `customSkillDirs` 的行读取。
 
 POST 的 body 为 `{ action, ... }`，支持五个 action：
 
