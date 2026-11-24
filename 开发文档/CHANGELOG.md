@@ -1,5 +1,12 @@
 # 变更记录
 
+## 1.7.1 — 2026-11-24
+
+- `mcp-console`：首次激活时把配置里的明文 `env` / `headers` 值写入 DSH 凭据库并替换为 `${credential:REF}`；失败保留原配置并重试。GET 对敏感字段脱敏。
+- `local-cli-bridge`：令牌改存凭据记录 `local-cli-bridge/token`，旧 `.local-cli-token` 一次性导入并归档；配套 PowerShell 脚本从凭据文件读取令牌，并断言端点主机为回环地址。
+- `token-usage`：Host `inject` 增加 `connection`，路由鉴权不再依赖动态服务发现。
+- 测试：`npm test` 增加目录漂移与凭据迁移检查；新增 `test/catalog.mjs`、`test/credentials.mjs`、`开发文档/测试基线.md`。parity 仍需在宿主提供 persistence 桥接的环境下执行。
+
 ## 1.7.0 — 2026-11-24
 
 - 新增 `shared/http.js`：所有 exact Web 路由统一走 `connection.requestRejection` 鉴权、严格 Origin、JSON content-type、按 UTF-8 字节计的 body 上限、错误脱敏与 `ctx.effect` 清理。8 个 Host 插件完成接入；命令行桥保留原 token + loopback 协议。

@@ -4,7 +4,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -101,11 +101,16 @@ check(controlClient.includes("'sidebar.panellist'"), 'control Client sidebar slo
 check(controlClient.includes("key: PANEL_KEY"), 'control Client main panel slot')
 check(controlClient.includes("fetch(API"), 'control Client calls the Host API')
 
-// 6. The two migration fixes.
+// 6. session-subagent-models: storageDomain policy + one-time legacy sidecar import.
 const policy = readText('plugins/session-subagent-models/index.js')
 check(!policy.includes('session.append('), 'session-subagent-models no longer appends session events')
-check(policy.includes('dsh-subagent-models-policies.json'), 'session-subagent-models uses sidecar')
-check(policy.includes("'../../shared/compat.js'"), 'session-subagent-models imports compat')
+check(policy.includes('ctx.storageDomain.open(POLICY_SPEC)'), 'session-subagent-models opens the policy storageDomain')
+check(policy.includes('const POLICY_SPEC') && policy.includes('tables:') && policy.includes("TABLE_NAME = 'policies'"),
+  'session-subagent-models declares POLICY_SPEC with the policies table')
+check(policy.includes("import { dshHome, importLegacySidecar } from '../../shared/compat.js'"),
+  'session-subagent-models imports importLegacySidecar from shared/compat.js')
+check(policy.includes('await importLegacySidecar({'), 'session-subagent-models runs the one-time sidecar import')
+check(policy.includes("'dsh-subagent-models-policies.json'"), 'legacy sidecar path is kept for migration')
 check(!existsSync(join(root, 'plugins', 'plugin-exporter')), 'plugin-exporter removed')
 
 // 6b. The control panel list and the patch rows must name the same togglable modules.
@@ -114,6 +119,41 @@ const moduleIds = MODULES.map(module => module.id).sort()
 const patchIds = rows.map(row => row.id).filter(id => id !== 'ck-control').sort()
 check(JSON.stringify(moduleIds) === JSON.stringify(patchIds), 'modules.js ids match patch rows')
 check(entryIdOf('turn-chime') === 'include:turn-chime', 'entryIdOf uses the include prefix')
+
+// Strip // and /* */ comments without touching string literals, so a mention in a
+// comment can never satisfy a source assertion.
+const stripComments = source => {
+  let out = ''
+  let state = 'code'
+  for (let i = 0; i < source.length;) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (state === 'code') {
+      if (ch === '/' && next === '*') { state = 'block'; out += '  '; i += 2; continue }
+      if (ch === '/' && next === '/') { state = 'line'; out += '  '; i += 2; continue }
+      if (ch === "'" || ch === '"' || ch === '`') { state = ch; out += ch; i += 1; continue }
+      out += ch
+      i += 1
+      continue
+    }
+    if (state === 'line') {
+      if (ch === '\n') { state = 'code'; out += ch } else out += ' '
+      i += 1
+      continue
+    }
+    if (state === 'block') {
+      if (ch === '*' && next === '/') { state = 'code'; out += '  '; i += 2; continue }
+      out += ch === '\n' ? '\n' : ' '
+      i += 1
+      continue
+    }
+    if (ch === '\\') { out += ch + (next ?? ''); i += 2; continue }
+    if (ch === state) { state = 'code'; out += ch; i += 1; continue }
+    out += ch
+    i += 1
+  }
+  return out
+}
 
 // 6c. Exact routes register through the shared authenticated helper only.
 const pluginJs = []
@@ -127,11 +167,39 @@ const collectJs = dir => {
 }
 collectJs(join(root, 'plugins'))
 for (const file of pluginJs) {
-  check(!readFileSync(file, 'utf8').includes('webServer.register('),
+  const code = stripComments(readFileSync(file, 'utf8'))
+  check(!code.includes('webServer.register('),
     `${file.replace(root, '.')} does not register exact routes directly`)
+  if (/register(?:Secure|Token)Route\s*\(/u.test(code)) {
+    check(readFileSync(file, 'utf8').includes("from '../../shared/http.js'"),
+      `${file.replace(root, '.')} imports route helpers from shared/http.js`)
+  }
 }
 check(readText('shared/http.js').includes('connection.requestRejection'),
   'shared/http.js owns connection authentication')
+
+// 6d. A Host plugin that declares `kind: 'exact'` must declare the auth inputs in
+//     its inject array: 'connection', or 'webServer' + 'credentials' for token routes.
+const exactRoutePlugins = []
+for (const dir of pluginDirs) {
+  const prefix = join(root, 'plugins', dir) + sep
+  const code = pluginJs.filter(file => file.startsWith(prefix))
+    .map(file => stripComments(readFileSync(file, 'utf8'))).join('\n')
+  if (!/\bkind\s*:\s*['"]exact['"]/u.test(code)) continue
+  exactRoutePlugins.push(dir)
+  const injected = new Set()
+  for (const match of code.matchAll(/(?:export const inject\s*=\s*|\.inject\s*\()\s*\[([^\]]*)\]/gu)) {
+    for (const token of match[1].match(/['"]([^'"]+)['"]/gu) ?? []) injected.add(token.slice(1, -1))
+  }
+  check(injected.has('connection') || (injected.has('webServer') && injected.has('credentials')),
+    `${dir} exact-route inject declares connection or webServer+credentials (got ${[...injected].join(',') || 'none'})`)
+  if (dir === 'local-cli-bridge') {
+    check(code.includes('registerTokenRoute('), 'local-cli-bridge uses the token route helper')
+  }
+}
+for (const dir of ['local-cli-bridge', 'opening-injections', 'prompt-enhancer', 'reasoning-effort']) {
+  check(exactRoutePlugins.includes(dir), `${dir} is covered by the exact-route inject check`)
+}
 
 // 7. Syntax check every JS file.
 const jsFiles = []

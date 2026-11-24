@@ -15,14 +15,14 @@
 
 ## 鉴权与文件
 
-插件激活时在两个文件里落地状态，都在 `$DSH_HOME` 下：
+插件激活时把令牌写进 DSH 凭据库，把监听地址写进 `$DSH_HOME`：
 
-| 文件 | 内容 | 说明 |
+| 位置 | 内容 | 说明 |
 |---|---|---|
-| `.local-cli-token` | 随机令牌 | 请求必须带 `x-local-cli-token` 头；缺失或不等返回 401。首次激活时生成，删除后下次激活会重新生成。 |
-| `.local-cli-endpoint` | 本次监听的 origin，例如 `http://127.0.0.1:47111` | 监听端口每次启动可能不同，命令行靠它找端口；每次激活重写。 |
+| 凭据记录 `local-cli-bridge/token` | 随机令牌 | 请求必须带 `x-local-cli-token` 头；缺失或不等返回 401。首次激活时生成。 |
+| `$DSH_HOME/.local-cli-endpoint` | 本次监听的 origin，例如 `http://127.0.0.1:47111` | 监听端口每次启动可能不同，命令行靠它找端口；每次激活重写。 |
 
-路由只接受回环地址来的请求，非回环一律 403。
+旧版 `$DSH_HOME/.local-cli-token` 会在首次激活时导入凭据库，并改名为 `.local-cli-token.imported` 留档。路由只接受回环地址来的请求，非回环一律 403。配套脚本还会校验端点主机只能是 `127.0.0.1`、`::1` 或 `localhost`。
 
 ## 用法
 
@@ -41,13 +41,19 @@
 
 也可以直接用 `curl`：
 
+从凭据文件取令牌需要按记录名解析 `.credentials.yaml`：
+
 ```powershell
-$token = Get-Content "$env:USERPROFILE\.dsh\.local-cli-token" -Raw
+$cred = Get-Content "$env:USERPROFILE\.dsh\.credentials.yaml"
+$record = $cred | Select-String -Pattern '^\s{2}local-cli-bridge/token:\s*$' -Context 0,3
+$token = ($record.Context.PostContext | Select-String -Pattern '^\s{4}key:\s*(.+)$').Matches[0].Groups[1].Value.Trim('"', "'")
 $endpoint = Get-Content "$env:USERPROFILE\.dsh\.local-cli-endpoint" -Raw
 Invoke-RestMethod -Method Post -Uri "$($endpoint.Trim().TrimEnd('/'))/local-cli/prompt" `
-  -Headers @{ 'x-local-cli-token' = $token.Trim() } -ContentType 'application/json' `
+  -Headers @{ 'x-local-cli-token' = $token } -ContentType 'application/json' `
   -Body (@{ sessionId = 'session-xxxx'; text = '继续' } | ConvertTo-Json)
 ```
+
+直接用 `bin/local-cli.ps1` 不需要手工取令牌。
 
 ## 边界
 
@@ -55,4 +61,4 @@ Invoke-RestMethod -Method Post -Uri "$($endpoint.Trim().TrimEnd('/'))/local-cli/
 - `wait` 有超时，默认 180 秒、上限 600 秒。超时返回已拿到的部分，`reason` 为 `timeout`。
 - 回答从 `assistant/message` 事件里折叠，取自这次投递之后的事件，不会回放历史。
 - 会话忙时按 `queue` 排队；传 `mode: 'steer'` 走引导。
-- 令牌是明文文件，落在你自己的 profile 目录里。等于你自己的进程读得到它。它的作用是挡住其他账户的进程。
+- 令牌存在 DSH 凭据库里，权限由凭据提供方管理。它挡住其他账户的进程，不隔离同一账户下的进程。

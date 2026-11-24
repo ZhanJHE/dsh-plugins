@@ -9,8 +9,9 @@
     .\local-cli.ps1 send -Last "继续"
 
   The bridge plugin publishes $DSH_HOME\.local-cli-endpoint (this launch's
-  origin) and $DSH_HOME\.local-cli-token (the shared secret). Both are read
-  here, so no port or token needs to be typed.
+  origin) and stores the shared secret as credential record
+  local-cli-bridge/token in $DSH_HOME\.credentials.yaml. Both are read here,
+  so no port or token needs to be typed.
 #>
 param(
   [Parameter(Position = 0)]
@@ -31,23 +32,58 @@ $ErrorActionPreference = 'Stop'
 
 $dshHome = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFILE '.dsh' }
 
-function Resolve-Endpoint {
-  if ($env:DSH_WEB_URL) { return $env:DSH_WEB_URL.TrimEnd('/') }
-  $file = Join-Path $dshHome '.local-cli-endpoint'
-  if (Test-Path -LiteralPath $file) {
-    $value = (Get-Content -LiteralPath $file -Raw).Trim()
-    if ($value -ne '') { return $value.TrimEnd('/') }
+function Assert-Loopback {
+  param([string]$Endpoint)
+  $uri = [Uri]$Endpoint
+  $hostName = $uri.Host.ToLowerInvariant()
+  if ($hostName -notin @('127.0.0.1', '::1', 'localhost')) {
+    throw "命令行桥只接受回环地址，当前端点为 $Endpoint。"
   }
-  return 'http://127.0.0.1:47111'
+}
+
+function Resolve-Endpoint {
+  $value = ''
+  if ($env:DSH_WEB_URL) { $value = $env:DSH_WEB_URL.Trim() }
+  if (-not $value) {
+    $file = Join-Path $dshHome '.local-cli-endpoint'
+    if (Test-Path -LiteralPath $file) { $value = (Get-Content -LiteralPath $file -Raw).Trim() }
+  }
+  if (-not $value) { $value = 'http://127.0.0.1:47111' }
+  $value = $value.TrimEnd('/')
+  Assert-Loopback $value
+  return $value
 }
 
 function Resolve-Token {
-  $file = Join-Path $dshHome '.local-cli-token'
-  if (-not (Test-Path -LiteralPath $file)) {
-    throw "找不到令牌文件 $file。先在桌面端启用命令行桥接插件，让它生成一次。"
+  $override = $env:DSH_LOCAL_CLI_TOKEN_FILE
+  if ($override -and (Test-Path -LiteralPath $override)) {
+    $value = (Get-Content -LiteralPath $override -Raw).Trim()
+    if ($value -ne '') { return $value }
+    throw "令牌文件 $override 是空的。"
   }
-  $value = (Get-Content -LiteralPath $file -Raw).Trim()
-  if ($value -eq '') { throw "令牌文件 $file 是空的，删掉它再让插件重新生成。" }
+
+  $file = Join-Path $dshHome '.credentials.yaml'
+  if (-not (Test-Path -LiteralPath $file)) {
+    throw "找不到凭据文件 $file。先在桌面端启用命令行桥接插件，让它生成一次令牌。"
+  }
+  $lines = Get-Content -LiteralPath $file
+  $inRecord = $false
+  $value = ''
+  foreach ($line in $lines) {
+    if ($line -match '^\s{2}(.+):\s*$') {
+      $inRecord = ($matches[1] -eq 'local-cli-bridge/token')
+      continue
+    }
+    if (-not $inRecord) { continue }
+    if ($line -match '^\s{2}\S') { $inRecord = $false; continue }
+    if ($line -match '^\s{4}key:\s*(.+?)\s*$') {
+      $value = $matches[1].Trim('"', "'")
+      break
+    }
+  }
+  if ($value -eq '') {
+    throw "凭据文件里没有 local-cli-bridge/token。启用一次命令行桥接插件后重试。"
+  }
   return $value
 }
 

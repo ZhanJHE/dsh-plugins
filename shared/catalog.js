@@ -1,13 +1,13 @@
 /**
- * ZhanJH的插件包 — DSH version-sensitive surface catalog.
+ * ZhanJH的插件包 — DSH 版本敏感字符串的人工核对清单（human-maintained checklist）。
  *
- * Everything in this file is a string the DSH runtime owns. When DSH is
- * upgraded, check these values against docs/upgrade-guide/ first. The upgrade
- * checklist in 开发文档/升级检查表.md explains the procedure.
+ * 这里的值都由 DSH 运行时定义，不是运行时逻辑。升级后必须按
+ * docs/upgrade-guide/ 与 开发文档/升级检查表.md 逐项人工核对；
+ * test/catalog.mjs 只检查字符串是否仍被源码引用，不能替代人工核对。
  *
- * This module has no imports and no side effects, so Host plugins can import it
- * with a relative path. Client bundles must NOT import it: their module loader
- * only allows `react` and declared externals.
+ * Client 不能 import 本模块：浏览器模块图只允许 react 与子包声明的 external。
+ * Host 插件尽量用相对路径引用本清单，不要在源码里复制这些字面量。
+ * 本模块无 import、无副作用，引用不会改变运行时行为。
  */
 
 export const DSH_VERSION_AT_CREATION = '0.2.2-rc.5'
