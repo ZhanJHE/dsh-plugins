@@ -59,7 +59,8 @@ window.__ModuleLoader__.load({
         noPreview: 'This skill has no readable body',
         truncated: 'Truncated at 8000 characters',
         closePreview: 'Close',
-        cwd: 'Working directory',
+        scope: 'Scope',
+        scopeGlobal: 'Global: custom roots and user roots',
       },
       zh: {
         panelTitle: 'Skills 管理',
@@ -101,7 +102,8 @@ window.__ModuleLoader__.load({
         noPreview: '该技能没有可读取的正文',
         truncated: '已截断到 8000 字符',
         closePreview: '关闭',
-        cwd: '工作目录',
+        scope: '范围',
+        scopeGlobal: '全局：自定义目录与用户目录',
       },
     }
     const FALLBACK = DICT.zh
@@ -631,11 +633,7 @@ window.__ModuleLoader__.load({
           ]) : h('div', { key: 'rootsUnsupported', style: S.note }, label('rootsUnsupported')),
           h('section', { key: 'skills', style: S.card }, [
             h('div', { key: 'title', style: S.cardTitle }, label('skillsTitle')),
-            h('div', {
-              key: 'cwd',
-              style: S.cardHint,
-              title: data && typeof data.cwd === 'string' ? data.cwd : undefined,
-            }, `${label('cwd')}: ${data && typeof data.cwd === 'string' && data.cwd ? data.cwd : '—'}`),
+            h('div', { key: 'scope', style: S.cardHint }, `${label('scope')}: ${label('scopeGlobal')}`),
             h('div', {
               key: 'filters',
               style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' },

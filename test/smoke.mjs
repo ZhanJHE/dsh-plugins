@@ -201,6 +201,15 @@ for (const dir of ['local-cli-bridge', 'opening-injections', 'prompt-enhancer', 
   check(exactRoutePlugins.includes(dir), `${dir} is covered by the exact-route inject check`)
 }
 
+// 6e. The Skills panel lists the global catalog, never a session cwd.
+const skillsHost = stripComments(readText('plugins/skills-manager/index.js'))
+check(skillsHost.includes('await ctx.skills.list()'), 'skills-manager lists skills without a cwd')
+check(!skillsHost.includes('resolveCwd') && !skillsHost.includes('workingDirectory'),
+  'skills-manager has no working-directory scope')
+const skillsClient = stripComments(readText('plugins/skills-manager/client.js'))
+check(!skillsClient.includes('data.cwd') && !/\bcwd\s*:/u.test(skillsClient),
+  'skills-manager Client does not render a working directory')
+
 // 7. Syntax check every JS file.
 const jsFiles = []
 const walk = dir => {

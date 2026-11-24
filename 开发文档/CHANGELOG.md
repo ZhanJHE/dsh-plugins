@@ -1,5 +1,9 @@
 # 变更记录
 
+## 1.7.2 — 2026-11-24
+
+- `skills-manager`：技能列表改为全局目录。`ctx.skills.list()` 不再传 cwd，只包含自定义目录、用户 DSH/agents 目录与运行时技能；移除 `sessions` / `workingDirectory` 注入与面板里的「工作目录」一行。
+
 ## 1.7.1 — 2026-11-24
 
 - `mcp-console`：首次激活时把配置里的明文 `env` / `headers` 值写入 DSH 凭据库并替换为 `${credential:REF}`；失败保留原配置并重试。GET 对敏感字段脱敏。

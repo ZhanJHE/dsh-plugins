@@ -2,9 +2,10 @@
  * Host half of `@local/skills-manager`.
  *
  * One exact route, `GET/POST /skills-manager/api`, backed by DSH's own
- * `skills`, `settings`, `sessions` and `workingDirectory` services:
- * - GET lists the skills visible from the first live Session's cwd, plus the
- *   `customSkillDirs` roots owned by the skill-filesystem settings namespace.
+ * `skills` and `settings` services:
+ * - GET lists the global skill catalog: custom `customSkillDirs` roots plus
+ *   the user DSH/agents roots. It deliberately passes no cwd, so no project
+ *   or session-specific root is included.
  * - POST performs one of five actions: `refresh`, `setRoots`,
  *   `toggleInvocation`, `open`, `read`.
  *
@@ -16,7 +17,7 @@ import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
-export const inject = ['webServer', 'skills', 'settings', 'sessions', 'workingDirectory', 'connection']
+export const inject = ['webServer', 'skills', 'settings', 'connection']
 
 const ROUTE = '/skills-manager/api'
 const MAX_BODY = 1_000_000
@@ -57,27 +58,13 @@ function fail(res, error, fallback) {
   })
 }
 
-/** cwd of the first live Session that has one; otherwise the process cwd. */
-function resolveCwd(ctx) {
-  try {
-    const sessions = ctx.sessions?.list?.() ?? []
-    for (const session of sessions) {
-      try {
-        const cwd = ctx.workingDirectory?.get?.(session)
-        if (typeof cwd === 'string' && cwd.length > 0) return cwd
-      } catch {
-        // This Session has no directory; try the next one.
-      }
-    }
-  } catch {
-    // No sessions service: fall through to the process directory.
-  }
-  return process.cwd()
-}
-
-async function listSkills(ctx, cwd) {
+/**
+ * Global skill catalog. With no cwd, dsh-skill-filesystem skips project roots
+ * and returns only custom, user DSH, user agents and runtime skills.
+ */
+async function listSkills(ctx) {
   if (typeof ctx.skills?.list !== 'function') throw new Error('Skills service is unavailable')
-  const rows = await ctx.skills.list({ cwd })
+  const rows = await ctx.skills.list()
   const list = Array.isArray(rows) ? rows : []
   return list.filter(skill => skill && typeof skill === 'object').map(skill => {
     const invocation = skill.invocation && typeof skill.invocation === 'object' ? skill.invocation : {}
@@ -199,7 +186,7 @@ async function toggleInvocation(ctx, body) {
   }
   if (typeof body.value !== 'boolean') throw badRequest('value 必须是布尔值')
 
-  const skills = await listSkills(ctx, resolveCwd(ctx))
+  const skills = await listSkills(ctx)
   const skill = skills.find(item => item.name === body.name)
   if (!skill) throw badRequest(`找不到技能：${body.name}`)
   if (skill.path.length === 0) throw badRequest('该技能没有文件路径，无法切换调用方式')
@@ -215,10 +202,9 @@ async function readSkill(ctx, body) {
   if (typeof body.name !== 'string' || body.name.trim().length === 0) {
     throw badRequest('缺少技能名称')
   }
-  const cwd = resolveCwd(ctx)
-  const skills = await listSkills(ctx, cwd)
+  const skills = await listSkills(ctx)
   if (!skills.some(item => item.name === body.name)) throw badRequest(`找不到技能：${body.name}`)
-  const definition = await ctx.skills.get(body.name, { cwd })
+  const definition = await ctx.skills.get(body.name)
   if (!definition || typeof definition.content !== 'string') throw badRequest('该技能没有可预览的正文')
   const MAX = 8000
   return {
@@ -231,7 +217,7 @@ async function readSkill(ctx, body) {
 
 async function openSkill(ctx, body) {
   if (typeof body.path !== 'string' || body.path.length === 0) throw badRequest('缺少文件路径')
-  const skills = await listSkills(ctx, resolveCwd(ctx))
+  const skills = await listSkills(ctx)
   if (!skills.some(item => item.path === body.path)) {
     throw badRequest('该路径不是当前列出的技能文件')
   }
@@ -244,9 +230,8 @@ export function apply(ctx) {
     handler: async (req, res) => {
       if (req.method === 'GET') {
         try {
-          const cwd = resolveCwd(ctx)
-          const skills = await listSkills(ctx, cwd)
-          sendJson(res, 200, { ok: true, cwd, skills, roots: readRoots(ctx) })
+          const skills = await listSkills(ctx)
+          sendJson(res, 200, { ok: true, skills, roots: readRoots(ctx) })
         } catch (error) {
           fail(res, error, 'Internal error.')
         }
