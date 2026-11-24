@@ -1,0 +1,29 @@
+{
+  "name": "@local/mcp-console",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ZhanJH的插件包 MCP 服务器管理面板：查看状态、增删改配置、启停、重启与探测。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

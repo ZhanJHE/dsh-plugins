@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Turn Chime",
+    "description": "Plays a chime and shows a desktop notification when a turn finishes while the app sits in the background."
+  }
+}

@@ -1,0 +1,99 @@
+/**
+ * The togglable feature subpackages of ZhanJH的插件包.
+ *
+ * `id` is the Loader row id; the plugin-manager entry id is `include:<id>`.
+ * `name` and `description` are shown in the control panel. `options` are the
+ * per-subpackage settings rendered under that subpackage's section.
+ *
+ * This module is Host-side only: a Client bundle cannot import shared modules.
+ */
+export const MODULES = Object.freeze([
+  {
+    id: 'turn-chime',
+    name: '回合提示音',
+    description: '后台回合结束时响铃并弹出系统通知。',
+    options: [],
+  },
+  {
+    id: 'prompt-enhancer',
+    name: '提示词增强',
+    description: '输入框下方的「优化提示词」按钮。',
+    options: [],
+  },
+  {
+    id: 'svg-figure',
+    name: 'SVG 图形',
+    description: '注册 svg_figure 工具，在对话中渲染 SVG 卡片。',
+    options: [],
+  },
+  {
+    id: 'token-usage',
+    name: 'Token 用量',
+    description: '按接入点 + 模型二级统计 token，底部状态条与侧栏面板。',
+    options: [],
+  },
+  {
+    id: 'skills-manager',
+    name: 'Skills 管理',
+    description: '浏览、切换、打开本地 Skill，并管理自定义 Skill 根目录。',
+    options: [],
+  },
+  {
+    id: 'mcp-console',
+    name: 'MCP 管理',
+    description: '查看 MCP 服务器状态，增删改配置，重启与探测连接。',
+    options: [],
+  },
+  {
+    id: 'opening-injections',
+    name: '查看开局注入',
+    description: '会话标题栏入口，查看首请求前的全部注入；可用默认应用打开 AGENTS.md。',
+    options: [],
+  },
+  {
+    id: 'model-selector-bigger',
+    name: '大模型选择器',
+    description: '按提供商分组的模型浏览器，替换紧凑菜单。',
+    options: [],
+  },
+  {
+    id: 'session-subagent-models-host',
+    name: '会话子代理功能增强',
+    description: '按会话选择子代理可用模型路由，并提供并发子代理上限设置。',
+    options: [
+      {
+        key: 'maxActiveSubagents',
+        namespace: 'subagent',
+        label: '并发子代理上限',
+        type: 'number',
+        min: 1,
+        max: 64,
+        step: 1,
+        default: 8,
+        description: '全局生效。修改后下一次委派起生效，不需要重启。已运行的子代理不会被强制结束。',
+      },
+    ],
+  },
+  {
+    id: 'reasoning-effort',
+    name: '推理强度切换',
+    description: 'composer 内快速切换当前会话的 reasoning effort。',
+    options: [],
+  },
+  {
+    id: 'llm-ollama-local',
+    name: '本地 Ollama',
+    description: '把本机 Ollama 服务注册为 LLM provider。',
+    options: [],
+  },
+  {
+    id: 'local-cli-bridge',
+    name: '命令行桥',
+    description: '从命令行向活会话投文本并读回回答。',
+    options: [],
+  },
+])
+
+export function entryIdOf(id) {
+  return `include:${id}`
+}

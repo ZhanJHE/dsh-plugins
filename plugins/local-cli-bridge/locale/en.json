@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Local CLI bridge",
+    "description": "Adds two loopback HTTP routes that let a command line admit a prompt into a live Session and read the answer back.",
+    "detail": "docs/DETAIL.md"
+  }
+}

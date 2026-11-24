@@ -1,0 +1,29 @@
+{
+  "name": "@local/skills-manager",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Skills 管理面板：浏览、切换与打开技能，并管理自定义 Skill 根目录。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

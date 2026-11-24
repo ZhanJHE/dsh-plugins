@@ -1,0 +1,302 @@
+/**
+ * Host half of `@local/dsh-reasoning-effort`.
+ *
+ * This control is a shortcut for the same Session model selection the composer's
+ * model seat performs: it reads the exact model's declared reasoning efforts
+ * through `ctx.llm.resolveModelInfo()`, and it records the choice through
+ * `sessionController.selectModel()`, which validates the effort against the
+ * adapter and appends the durable `model/selection` event.
+ *
+ * The `agent/request` waterfall is deliberately NOT used: the agent loop throws
+ * when a request proposal changes the reasoning effort after step preparation
+ * fixed the selection ("use agent.model.select() before step preparation"), so
+ * overriding it there fails the request instead of changing the level.
+ *
+ * An unsupported effort is rejected before anything is recorded, so a chip never
+ * claims a level the next request would drop.
+ */
+export const inject = ['webServer', 'llm']
+
+const ROUTE_STATE = '/dsh-reasoning/state'
+const ROUTE_SET = '/dsh-reasoning/set'
+const ROUTE_PROBE = '/dsh-reasoning/probe'
+const EFFORT_TTL_MS = 5 * 60_000
+
+export function apply(ctx) {
+  /** `${provider}|${model}` -> { at, efforts, ids, defaultEffort, modelName, failure } */
+  const modelCache = new Map()
+  /**
+   * `${sessionId}` -> the selection this plugin just recorded but whose request
+   * header has not been logged yet. The chip reads it so a pick registers
+   * immediately even when exact projections are not readable in this profile.
+   */
+  const pending = new Map()
+
+  /** Cached effort catalogue of one exact route. */
+  async function effortsOf(provider, model) {
+    const key = `${provider}|${model}`
+    const cached = modelCache.get(key)
+    if (cached && Date.now() - cached.at < EFFORT_TTL_MS) return cached
+    let info
+    let failure
+    try {
+      info = await ctx.llm.resolveModelInfo(provider, model)
+    } catch (error) {
+      info = undefined
+      failure = String((error && error.message) || error)
+    }
+    const reasoning = info && info.reasoning ? info.reasoning : undefined
+    const efforts = reasoning && Array.isArray(reasoning.efforts) ? reasoning.efforts : []
+    const entry = {
+      at: Date.now(),
+      efforts: efforts.map((effort) => ({
+        id: String(effort.id),
+        name: String(effort.name || effort.id),
+        ...effort.description === undefined ? {} : { description: String(effort.description) },
+      })),
+      ids: new Set(efforts.map((effort) => String(effort.id))),
+      defaultEffort: reasoning && reasoning.defaultEffort !== undefined ? String(reasoning.defaultEffort) : undefined,
+      modelName: info && info.name ? String(info.name) : `${provider} · ${model}`,
+      failure,
+    }
+    modelCache.set(key, entry)
+    return entry
+  }
+
+  /**
+   * The model selection that applies to the next model step, with the source it
+   * came from. Best-effort across deployment shapes: the exact projections are
+   * authoritative and work for a cold Session, the live Agent carries the same
+   * fold, and a Session's last request header is the practical fallback.
+   */
+  async function selectionOf(sessionId, diag = {}) {
+    const controller = ctx.get('sessionController')
+    diag.hasController = controller !== undefined && controller !== null
+    if (controller && typeof controller.projections === 'function') {
+      try {
+        // The Remote carrier takes a cancellation signal as its second argument.
+        const value = await controller.projections({ sessionId }, new AbortController().signal)
+        diag.projectionKind = value === null ? 'null' : String(value && value.kind)
+        const state = value && value.kind === 'sequenced' ? value.values && value.values.modelSelection : undefined
+        diag.projectionState = state === undefined ? 'absent' : JSON.stringify(state)
+        // Exact projections carry the fold's raw state (`pending`); the live
+        // Agent exposes the wire view (`next`). Accept both spellings.
+        const picked = state && (state.next || state.pending || state.lastUsed)
+        if (picked && picked.provider && picked.model) {
+          return {
+            provider: String(picked.provider),
+            model: String(picked.model),
+            effort: picked.reasoningEffort === undefined ? undefined : String(picked.reasoningEffort),
+            source: state.next || state.pending ? 'next' : 'lastUsed',
+          }
+        }
+      } catch (error) {
+        diag.projectionError = String((error && error.message) || error)
+        // Fall through to the live-Agent and header reads.
+      }
+    }
+
+    const agents = ctx.get('agents')
+    const live = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
+    if (live) {
+      const projection = typeof live.modelSelection === 'function' ? live.modelSelection() : live.modelSelection
+      const picked = projection && (projection.next || projection.lastUsed)
+      if (picked && picked.provider && picked.model) {
+        return {
+          provider: String(picked.provider),
+          model: String(picked.model),
+          effort: picked.reasoningEffort === undefined ? undefined : String(picked.reasoningEffort),
+          source: projection.next ? 'next' : 'lastUsed',
+        }
+      }
+    }
+
+    const sessions = ctx.get('sessions')
+    const session = sessions && typeof sessions.get === 'function' ? sessions.get(sessionId) : undefined
+    if (session && typeof session.requestHeader === 'function') {
+      const header = session.requestHeader()
+      const config = header && header.config
+      if (config && config.provider && config.model) {
+        return {
+          provider: String(config.provider),
+          model: String(config.model),
+          effort: config.reasoningEffort === undefined ? undefined : String(config.reasoningEffort),
+          source: 'header',
+        }
+      }
+    }
+
+    const defaultModel = ctx.get('agentDefaultModel')
+    const fallback = defaultModel && typeof defaultModel.currentSelection === 'function'
+      ? defaultModel.currentSelection()
+      : undefined
+    if (fallback && fallback.provider && fallback.model) {
+      return {
+        provider: String(fallback.provider),
+        model: String(fallback.model),
+        effort: fallback.reasoningEffort === undefined ? undefined : String(fallback.reasoningEffort),
+        source: 'default',
+      }
+    }
+    return undefined
+  }
+
+  async function describe(sessionId, diag) {
+    const selection = await selectionOf(sessionId, diag ?? {})
+    if (!selection) return { session: sessionId, supported: false, efforts: [] }
+    let effort = selection.effort
+    let source = selection.source
+    const held = pending.get(sessionId)
+    if (held) {
+      if (held.provider !== selection.provider || held.model !== selection.model) {
+        pending.delete(sessionId)
+      } else if (held.effort === selection.effort) {
+        // The next request logged the recorded selection: stop shadowing it.
+        pending.delete(sessionId)
+      } else {
+        effort = held.effort
+        source = 'pending'
+      }
+    }
+    const catalogue = await effortsOf(selection.provider, selection.model)
+    return {
+      session: sessionId,
+      provider: selection.provider,
+      model: selection.model,
+      modelName: catalogue.modelName,
+      source,
+      supported: catalogue.ids.size > 0,
+      efforts: catalogue.efforts,
+      defaultEffort: catalogue.defaultEffort,
+      current: effort,
+      failure: catalogue.failure,
+    }
+  }
+
+  function sendJson(res, status, body) {
+    res.statusCode = status
+    res.setHeader('content-type', 'application/json; charset=utf-8')
+    res.setHeader('cache-control', 'no-store')
+    res.end(JSON.stringify(body))
+  }
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ROUTE_STATE,
+    handler: async (req, res) => {
+      let sessionId = ''
+      let diag
+      try {
+        const url = new URL(req.url || ROUTE_STATE, 'http://localhost')
+        sessionId = url.searchParams.get('session') || ''
+        if (url.searchParams.get('debug') === '1') diag = {}
+      } catch {
+        sessionId = ''
+      }
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'missing session' })
+        return
+      }
+      try {
+        const body = await describe(sessionId, diag)
+        sendJson(res, 200, diag === undefined ? body : { ...body, diag })
+      } catch (error) {
+        sendJson(res, 500, { error: String((error && error.message) || error) })
+      }
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ROUTE_SET,
+    handler: (req, res) => {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk) => {
+        if (body.length < 10000) body += chunk
+      })
+      req.on('end', () => {
+        void (async () => {
+          let parsed
+          try {
+            parsed = JSON.parse(body || '{}')
+          } catch {
+            sendJson(res, 400, { error: 'invalid request' })
+            return
+          }
+          const sessionId = typeof parsed.session === 'string' ? parsed.session : ''
+          const raw = parsed.effort
+          if (!sessionId) {
+            sendJson(res, 400, { error: 'missing session' })
+            return
+          }
+          if (raw !== null && raw !== undefined && typeof raw !== 'string') {
+            sendJson(res, 400, { error: 'invalid effort' })
+            return
+          }
+          const controller = ctx.get('sessionController')
+          if (!controller || typeof controller.selectModel !== 'function') {
+            sendJson(res, 503, { error: 'this deployment cannot change a Session model selection' })
+            return
+          }
+          try {
+            const selection = await selectionOf(sessionId)
+            if (!selection) {
+              sendJson(res, 409, { error: 'no model selection for this Session yet' })
+              return
+            }
+            const catalogue = await effortsOf(selection.provider, selection.model)
+            const effort = raw === undefined || raw === null || raw === '' ? undefined : raw
+            if (effort !== undefined && !catalogue.ids.has(effort)) {
+              sendJson(res, 400, { error: 'unsupported effort', efforts: [...catalogue.ids] })
+              return
+            }
+            // selectModel validates the effort against the adapter and records
+            // the durable `model/selection` event; it also refreshes the default.
+            await controller.selectModel({
+              sessionId,
+              provider: selection.provider,
+              model: selection.model,
+              ...effort === undefined ? {} : { reasoningEffort: effort },
+            })
+            pending.set(sessionId, { provider: selection.provider, model: selection.model, effort })
+            sendJson(res, 200, await describe(sessionId))
+          } catch (error) {
+            sendJson(res, 400, { error: String((error && error.message) || error) })
+          }
+        })()
+      })
+      req.on('error', () => sendJson(res, 400, { error: 'request failed' }))
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ROUTE_PROBE,
+    handler: async (req, res) => {
+      let provider = ''
+      let model = ''
+      try {
+        const url = new URL(req.url || ROUTE_PROBE, 'http://localhost')
+        provider = url.searchParams.get('provider') || ''
+        model = url.searchParams.get('model') || ''
+      } catch {
+        provider = ''
+      }
+      if (!provider || !model) {
+        sendJson(res, 400, { error: 'missing provider/model' })
+        return
+      }
+      const catalogue = await effortsOf(provider, model)
+      sendJson(res, 200, {
+        provider,
+        model,
+        modelName: catalogue.modelName,
+        supported: catalogue.ids.size > 0,
+        efforts: catalogue.efforts,
+        defaultEffort: catalogue.defaultEffort,
+        failure: catalogue.failure,
+      })
+    },
+  }))
+}

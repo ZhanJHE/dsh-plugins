@@ -1,0 +1,3 @@
+- insert:
+    - id: model-selector-bigger
+      name: '@local/model-selector-bigger'

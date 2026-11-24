@@ -1,0 +1,82 @@
+# ZhanJH的插件包 — 单 bundle patch layer.
+#
+# 13 行对应 plugins/ 下的 13 个子包。`name` 是相对本 patch 文件的路径，
+# Loader 会锚定到本 bundle 的安装目录。
+#
+# 启用状态从迁移前 profile 原样搬来：
+#   启用：turn-chime、prompt-enhancer、token-usage、opening-injections、
+#         model-selector-bigger、session-subagent-models-host
+#   停用：svg-figure、reasoning-effort、llm-ollama-local、local-cli-bridge
+# 停用项写 disabled: true，不删行，便于以后一处启用。
+#
+# 注意：patch 的 config 是整块替换，不深合并。ollama 的 config 整块保留。
+
+- insert:
+    - id: turn-chime
+      name: './plugins/turn-chime/index.js'
+
+    - id: prompt-enhancer
+      name: './plugins/prompt-enhancer/index.js'
+
+    - id: svg-figure
+      name: './plugins/svg-figure/index.js'
+      disabled: true
+
+    - id: token-usage
+      name: './plugins/token-usage/index.js'
+
+    - id: skills-manager
+      name: './plugins/skills-manager/index.js'
+
+    - id: mcp-console
+      name: './plugins/mcp-console/index.js'
+
+    - id: opening-injections
+      name: './plugins/opening-injections/index.js'
+
+    - id: model-selector-bigger
+      name: './plugins/model-selector-bigger/index.js'
+
+    - id: session-subagent-models-host
+      name: './plugins/session-subagent-models/index.js'
+
+    - id: reasoning-effort
+      name: './plugins/reasoning-effort/index.js'
+      disabled: true
+
+    - id: llm-ollama-local
+      name: './plugins/ollama-local/index.js'
+      disabled: true
+      config:
+        provider: ollama-local
+        displayName: Ollama (local)
+        baseURL: http://127.0.0.1:11434/v1
+        timeoutMs: 120000
+        models:
+          - id: qwen3.5-local:4b
+            name: Qwen3.5 4B (local)
+            contextWindow: 65536
+            maxTokens: 8192
+            reasoning: true
+            reasoningEffort: low
+          - id: qwen3:8b
+            name: Qwen3 8B
+            contextWindow: 40960
+            maxTokens: 8192
+            reasoning: true
+          - id: zhtrans8b:latest
+            name: Chinese translator 8B
+            contextWindow: 40960
+            maxTokens: 8192
+          - id: zhtrans:latest
+            name: Chinese translator 4B
+            contextWindow: 8192
+            maxTokens: 2048
+
+    - id: local-cli-bridge
+      name: './plugins/local-cli-bridge/index.js'
+      disabled: true
+
+    # 控制面板自身。不要写 disabled: true，否则侧栏入口和开关都会消失。
+    - id: ck-control
+      name: './plugins/ck-control/index.js'

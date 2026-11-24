@@ -1,0 +1,28 @@
+{
+  "name": "@local/ck-control",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ZhanJH的插件包控制面板：侧栏入口与逐个子包开关。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Skills manager",
+    "description": "Browse, toggle and open skills, inspect their source and invocation flags, and manage custom Skill root directories."
+  }
+}

@@ -1,0 +1,3 @@
+- insert:
+    - id: reasoning-effort
+      name: '@local/dsh-reasoning-effort'

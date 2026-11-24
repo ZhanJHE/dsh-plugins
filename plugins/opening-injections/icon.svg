@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36" role="img" aria-label="Opening injections">
+  <rect x="7" y="4.5" width="22" height="27" rx="5" fill="none" stroke="#1f6feb" stroke-width="2"/>
+  <rect x="11" y="10" width="14" height="2.4" rx="1.2" fill="#1f6feb"/>
+  <rect x="11" y="15.4" width="14" height="2.4" rx="1.2" fill="#1f6feb" opacity="0.75"/>
+  <rect x="11" y="20.8" width="9" height="2.4" rx="1.2" fill="#1f6feb" opacity="0.55"/>
+  <circle cx="11.4" cy="27.4" r="1.5" fill="#1f6feb" opacity="0.9"/>
+</svg>
