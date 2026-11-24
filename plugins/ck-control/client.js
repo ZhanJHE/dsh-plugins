@@ -74,14 +74,14 @@ window.__ModuleLoader__.load({
 .ckctl-option-desc{margin-top:3px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary,#9aa0aa)}
 .ckctl-option-row{display:flex;align-items:center;gap:8px;margin-top:8px}
 .ckctl-input{width:86px;padding:5px 7px;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));border-radius:var(--dsw-radius-sm,4px);background:var(--dsw-alias-bg-base,transparent);color:inherit;font:inherit;font-size:12px}
-.ckctl-save{padding:5px 10px;border:0;border-radius:var(--dsw-radius-sm,4px);background:var(--dsw-alias-brand-primary,#4f7cff);color:#fff;cursor:pointer;font-size:11px}
+.ckctl-save{padding:5px 10px;border:0;border-radius:var(--dsw-radius-sm,4px);background:var(--dsw-alias-brand-primary,#4f7cff);color:var(--dsw-alias-bg-base,#1f2024);cursor:pointer;font-size:11px}
 .ckctl-save[disabled]{opacity:.5;cursor:default}
 .ckctl-none{font-size:11px;color:var(--dsw-alias-label-secondary,#9aa0aa);padding-top:8px}
-.ckctl-switch{position:relative;flex:0 0 auto;width:34px;height:20px;border:0;border-radius:999px;padding:0;cursor:pointer;background:var(--dsw-alias-border-l2,rgba(255,255,255,.2));transition:background .15s}
-.ckctl-switch[aria-checked="true"]{background:var(--dsw-alias-brand-primary,#4f7cff)}
+.ckctl-switch{position:relative;flex:0 0 auto;width:34px;height:20px;box-sizing:border-box;border:1px solid var(--dsw-alias-label-secondary,#9aa0aa);border-radius:999px;padding:0;cursor:pointer;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.35));transition:background .15s}
+.ckctl-switch[aria-checked="true"]{background:var(--dsw-alias-brand-primary,#4f7cff);border-color:var(--dsw-alias-brand-primary,#4f7cff)}
 .ckctl-switch[disabled]{opacity:.5;cursor:default}
-.ckctl-knob{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
-.ckctl-switch[aria-checked="true"] .ckctl-knob{transform:translateX(14px)}
+.ckctl-knob{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-label-secondary,#9aa0aa);transition:transform .15s,background .15s}
+.ckctl-switch[aria-checked="true"] .ckctl-knob{transform:translateX(14px);background:var(--dsw-alias-bg-base,#1f2024)}
 `
 
     function Switch({ checked, disabled, onChange, label }) {
