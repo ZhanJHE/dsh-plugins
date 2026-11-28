@@ -7,13 +7,13 @@
  *   the user DSH/agents roots. It deliberately passes no cwd, so no project
  *   or session-specific root is included.
  * - POST performs one of five actions: `refresh`, `setRoots`,
- *   `toggleInvocation`, `open`, `read`.
+ *   `setEnabled`, `open`, `read`.
  *
- * Invocation toggles edit exactly one key in the skill file's YAML
- * frontmatter, preserving every other byte, and commit through a same-directory
- * temporary file plus rename so a reader never sees a partial file.
+ * The enable switch writes both invocation keys in one pass, preserving every
+ * other byte, and commits through a same-directory temporary file plus rename
+ * so a reader never sees a partial file.
  */
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
@@ -21,6 +21,8 @@ export const inject = ['webServer', 'skills', 'settings', 'connection']
 
 const ROUTE = '/skills-manager/api'
 const MAX_BODY = 1_000_000
+/** Settings namespace equals the profile entry id of dsh-skill-filesystem. */
+const SETTINGS_NAMESPACE = 'skill-filesystem'
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -82,8 +84,8 @@ async function listSkills(ctx) {
 }
 
 /**
- * Locate the settings row that owns `customSkillDirs`. A namespace whose name
- * mentions `skill-filesystem` wins, otherwise the row carrying the key wins.
+ * Locate the settings row by its exact namespace. Fuzzy matches would pick an
+ * unrelated row that happens to carry a `customSkillDirs`-like key.
  */
 function readRoots(ctx) {
   let rows = []
@@ -96,30 +98,27 @@ function readRoots(ctx) {
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue
     const ns = typeof row.ns === 'string' ? row.ns : ''
+    if (ns !== SETTINGS_NAMESPACE) continue
     const value = row.value
-    const hasKey = Boolean(value && typeof value === 'object'
-      && Object.prototype.hasOwnProperty.call(value, 'customSkillDirs'))
-    if (ns.includes('skill-filesystem') || hasKey) {
-      const dirs = hasKey && Array.isArray(value.customSkillDirs)
-        ? value.customSkillDirs.filter(item => typeof item === 'string')
-        : []
-      return { ns, customSkillDirs: dirs, revision: row.revision }
-    }
+    const dirs = value && typeof value === 'object' && Array.isArray(value.customSkillDirs)
+      ? value.customSkillDirs.filter(item => typeof item === 'string')
+      : []
+    return { ns, customSkillDirs: dirs, revision: row.revision }
   }
   return { ns: '', customSkillDirs: [], revision: undefined }
 }
 
-/** Replace one boolean key in YAML frontmatter; every other line stays verbatim. */
-function rewriteFrontmatter(text, field, value) {
-  const key = field === 'modelInvocable' ? 'disable-model-invocation' : 'user-invocable'
-  const desired = field === 'modelInvocable'
-    ? (value ? 'false' : 'true')
-    : (value ? 'true' : 'false')
+/** Replace the two invocation keys in YAML frontmatter; every other line stays verbatim. */
+function rewriteEnabled(text, enabled) {
+  const entries = [
+    ['disable-model-invocation', enabled ? 'false' : 'true'],
+    ['user-invocable', enabled ? 'true' : 'false'],
+  ]
   const newline = text.includes('\r\n') ? '\r\n' : '\n'
   const lines = text.split(/\r?\n/u)
 
   if (lines.length === 0 || lines[0].trim() !== '---') {
-    throw badRequest('技能文件没有 YAML frontmatter，请先补充 frontmatter 再切换调用方式。')
+    throw badRequest('技能文件没有 YAML frontmatter，请先补充 frontmatter 再切换启用状态。')
   }
   let close = -1
   for (let index = 1; index < lines.length; index += 1) {
@@ -132,21 +131,24 @@ function rewriteFrontmatter(text, field, value) {
     throw badRequest('技能的 YAML frontmatter 缺少结束的 --- 行，请先补全。')
   }
 
-  const pattern = new RegExp(`^(\\s*)${key}(\\s*:\\s*)(.*)$`)
-  let changed = false
-  for (let index = 1; index < close; index += 1) {
-    const match = pattern.exec(lines[index])
-    if (!match) continue
-    const valuePart = match[3]
-    const commentAt = valuePart.indexOf(' #')
-    const comment = commentAt >= 0 ? valuePart.slice(commentAt) : ''
-    lines[index] = `${match[1]}${key}${match[2]}${desired}${comment}`
-    changed = true
-    break
+  const head = lines.slice(1, close)
+  for (const [key, desired] of entries) {
+    const pattern = new RegExp(`^(\\s*)${key}(\\s*:\\s*)(.*)$`)
+    let changed = false
+    for (let index = 0; index < head.length; index += 1) {
+      const match = pattern.exec(head[index])
+      if (!match) continue
+      const valuePart = match[3]
+      const commentAt = valuePart.indexOf(' #')
+      const comment = commentAt >= 0 ? valuePart.slice(commentAt) : ''
+      head[index] = `${match[1]}${key}${match[2]}${desired}${comment}`
+      changed = true
+      break
+    }
+    if (!changed) head.unshift(`${key}: ${desired}`)
   }
-  if (!changed) lines.splice(1, 0, `${key}: ${desired}`)
 
-  return lines.join(newline)
+  return ['---', ...head, '---', ...lines.slice(close + 1)].join(newline)
 }
 
 async function atomicWrite(path, text) {
@@ -168,8 +170,15 @@ async function setRoots(ctx, body) {
   if (!Array.isArray(body.roots)) throw badRequest('roots 必须是字符串数组')
   for (const root of body.roots) {
     if (typeof root !== 'string' || root.trim().length === 0 || !isAbsolute(root)) {
-      throw badRequest('每个自定义 Skill 目录都必须是非空绝对路径')
+      throw badRequest('每个自定义技能目录都必须是非空绝对路径')
     }
+    let info
+    try {
+      info = await stat(root)
+    } catch {
+      throw badRequest(`目录不存在：${root}`)
+    }
+    if (!info.isDirectory()) throw badRequest(`不是目录：${root}`)
   }
   const { ns, revision } = readRoots(ctx)
   if (ns.length === 0) throw badRequest('找不到 skill-filesystem 设置命名空间')
@@ -177,24 +186,21 @@ async function setRoots(ctx, body) {
   return { ok: true }
 }
 
-async function toggleInvocation(ctx, body) {
+async function setEnabled(ctx, body) {
   if (typeof body.name !== 'string' || body.name.trim().length === 0) {
     throw badRequest('缺少技能名称')
   }
-  if (body.field !== 'modelInvocable' && body.field !== 'userInvocable') {
-    throw badRequest('field 必须是 modelInvocable 或 userInvocable')
-  }
-  if (typeof body.value !== 'boolean') throw badRequest('value 必须是布尔值')
+  if (typeof body.enabled !== 'boolean') throw badRequest('enabled 必须是布尔值')
 
   const skills = await listSkills(ctx)
   const skill = skills.find(item => item.name === body.name)
   if (!skill) throw badRequest(`找不到技能：${body.name}`)
-  if (skill.path.length === 0) throw badRequest('该技能没有文件路径，无法切换调用方式')
+  if (skill.path.length === 0) throw badRequest('该技能没有文件路径，无法切换启用状态')
 
   const text = await readFile(skill.path, 'utf8')
-  const next = rewriteFrontmatter(text, body.field, body.value)
+  const next = rewriteEnabled(text, body.enabled)
   await atomicWrite(skill.path, next)
-  return { ok: true, name: skill.name, field: body.field, value: body.value }
+  return { ok: true, name: skill.name, enabled: body.enabled }
 }
 
 /** Read one skill body for preview; never returns anything outside the registry. */
@@ -259,8 +265,8 @@ export function apply(ctx) {
             case 'setRoots':
               result = await setRoots(ctx, body)
               break
-            case 'toggleInvocation':
-              result = await toggleInvocation(ctx, body)
+            case 'setEnabled':
+              result = await setEnabled(ctx, body)
               break
             case 'open':
               result = await openSkill(ctx, body)

@@ -1,6 +1,7 @@
 /**
- * 接入点映射：只读取用户维护的 $DSH_HOME/dsh-token-usage-endpoints.json。
- * 不再扫描 ~/.dsh/profiles/*、cordis.patch.yml 或 .bak-* 文件，也不再写模板。
+ * 接入点映射：活动路由的 baseURL / displayName 来自 ctx.configEditor 的生效配置；
+ * $DSH_HOME/dsh-token-usage-endpoints.json 只作为可选覆盖（拆账号、旧路由补地址）。
+ * 不扫描 profile 文件，也不写模板。
  */
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -19,6 +20,46 @@ export function normalizeAddress(value) {
   if (typeof value !== 'string') return null
   const trimmed = value.trim().replace(/\/+$/u, '')
   return trimmed.length > 0 && trimmed.startsWith('http') ? trimmed : null
+}
+
+function configObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+}
+
+/**
+ * 从挂载的 configEditor 读取生效配置里的 provider 地址。
+ * 只取 llm-pi-ai 的 providers；其他适配器的默认地址由内置表负责。
+ */
+export function configuredEndpoints(configEditor) {
+  const result = new Map()
+  if (!configEditor || typeof configEditor.configuration !== 'function') return result
+  let rows
+  try {
+    rows = configEditor.configuration()
+  } catch {
+    return result
+  }
+  if (!Array.isArray(rows)) return result
+  for (const row of rows) {
+    const options = row?.entry?.options
+    if (!options) continue
+    if (options.id !== 'llm-pi-ai' && options.name !== '@deepseek-ai/dsh-llm-pi-ai') continue
+    const override = configObject(row.override)
+    const inherited = configObject(row.inherited)
+    // Loader 的 config 是整层替换；override 自带 providers 时不再叠加 inherited。
+    const effective = Object.hasOwn(override, 'providers') ? override : inherited
+    const providers = configObject(effective.providers)
+    for (const [id, provider] of Object.entries(providers)) {
+      if (!provider || typeof provider !== 'object') continue
+      const address = normalizeAddress(provider.baseURL)
+      if (!address) continue
+      const label = typeof provider.displayName === 'string' && provider.displayName.length > 0
+        ? provider.displayName
+        : id
+      result.set(id, { key: address, label, address })
+    }
+  }
+  return result
 }
 
 /** 文件未记录的旧路由仍有一个稳定的分组身份。 */
@@ -55,11 +96,17 @@ export const BUILTIN_ENDPOINTS = Object.freeze({
   },
 })
 
+/** 适配器代码里的固定默认地址，不在 profile 配置中；分组 key 保持 provider id。 */
+const ADAPTER_DEFAULTS = Object.freeze({
+  'ollama-local': { address: 'http://127.0.0.1:11434/v1', label: 'Ollama (local)' },
+})
+
 export function createEndpoints(home = dshHome()) {
   const file = endpointsFile(home)
   const endpoints = new Map()
   const providerKeys = new Map()
   let overrides = {}
+  let configured = new Map()
 
   function entry(key) {
     let found = endpoints.get(key)
@@ -102,6 +149,17 @@ export function createEndpoints(home = dshHome()) {
     providerKeys.clear()
   }
 
+  /** 配置层变动后重读生效地址；读不到时退回内置表。 */
+  function configure(configEditor) {
+    const next = configuredEndpoints(configEditor)
+    configured = next
+    providerKeys.clear()
+    // 即使某路由在本轮没有新用量，也要登记地址和标签。
+    for (const id of [...next.keys(), ...Object.keys(ADAPTER_DEFAULTS), ...Object.keys(BUILTIN_ENDPOINTS)]) {
+      keyOf(id)
+    }
+  }
+
   function keyOf(provider) {
     const id = typeof provider === 'string' && provider.length > 0 ? provider : UNKNOWN_SOURCE
     const pinned = overrides[id]
@@ -113,6 +171,25 @@ export function createEndpoints(home = dshHome()) {
       if (!found.providers.includes(id)) found.providers.push(id)
       providerKeys.set(id, pinned.key)
       return pinned.key
+    }
+    const live = configured.get(id)
+    if (live) {
+      const found = entry(live.key)
+      if (typeof live.label === 'string' && live.label.length > 0) found.label = live.label
+      const address = normalizeAddress(live.address)
+      if (address) found.address = address
+      if (!found.providers.includes(id)) found.providers.push(id)
+      providerKeys.set(id, live.key)
+      return live.key
+    }
+    const adapterDefault = ADAPTER_DEFAULTS[id]
+    if (adapterDefault) {
+      const found = entry(id)
+      found.label = adapterDefault.label
+      found.address = adapterDefault.address
+      if (!found.providers.includes(id)) found.providers.push(id)
+      providerKeys.set(id, id)
+      return id
     }
     const known = providerKeys.get(id)
     if (known) return known
@@ -146,5 +223,5 @@ export function createEndpoints(home = dshHome()) {
     return result
   }
 
-  return { file, refresh, keyOf, facts, entries, adoptLoaded }
+  return { file, refresh, configure, keyOf, facts, entries, adoptLoaded }
 }

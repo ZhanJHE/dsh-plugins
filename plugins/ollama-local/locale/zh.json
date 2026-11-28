@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Ollama 本地模型",
-    "description": "把本机 Ollama 服务中的模型接入 DSH，作为名为 ollama-local 的模型提供商。模型列表从 Ollama 的 OpenAI 兼容 /v1/models 端点读取，新增模型后会自动出现在模型选择器中。端点地址和模型容量在 bundle 的 cordis.patch.yml 中配置。需要 Ollama 运行在 127.0.0.1:11434。请求只发往本机，不上传第三方服务。禁用插件会从模型目录移除该提供商并停止本地推理。"
+    "description": "把本机 Ollama 模型接入 DSH，作为 ollama-local 提供商。模型列表来自 /v1/models，新增模型自动出现在选择器。需在本机 127.0.0.1:11434 运行，请求不外发。"
   }
 }

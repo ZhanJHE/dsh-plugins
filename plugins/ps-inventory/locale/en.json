@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "PowerShell Environment Inventory",
+    "description": "Sidebar entry with a read-only inventory of local PowerShell commands, modules, PATH entries, tools and installed packages."
+  }
+}

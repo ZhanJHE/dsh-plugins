@@ -8,7 +8,7 @@ Session, and every subagent, counted from the durable Session log.
 | Surface | Where | What it shows |
 |---|---|---|
 | Status strip | `shell.bottom`, the full-width bar under the three columns | today's four numbers, characters, tokens per character, and a Details button |
-| Usage panel | `main` key `token-usage`, opened from the sidebar icon or the strip | range picker (7 / 30 / 90 / 180 / 365 days), totals, model ranking, a two-level endpoint → model table, and a daily bar chart of the total (or of the selected row) |
+| Usage panel | `main` key `token-usage`, opened from the sidebar icon or the strip | range picker (7 / 30 / 90 / 180 / 365 days), totals, a daily bar chart of the all-API total, a pie chart of each model's actual share, then model ranking and a two-level endpoint → model table; the panel scrolls internally |
 | Sidebar icon | `sidebar.panellist` | the entry point to the panel |
 
 The panel has two attribution surfaces:
@@ -19,9 +19,10 @@ The panel has two attribution surfaces:
   models nested beneath it. Expand an endpoint with the caret; each row shows total
   tokens, share of the range, request count and cache-hit rate.
 
-Clicking any row filters the chart and the stat tiles to that scope (all endpoints,
-one endpoint, one endpoint + model, or one model globally). `All endpoints` clears
-the filter.
+Stat tiles, the daily bar chart and the pie chart always cover all APIs added
+together. Clicking a table row only highlights it; `Clear highlight` in the panel
+header removes the highlight. The pie uses the global model ranking: each slice
+shows the share, its legend shows both token usage and percentage.
 
 ## The numbers
 
@@ -52,17 +53,21 @@ is missing.
 `endpointKey` is the normalized base address when one can be resolved, and the
 provider id otherwise. The resolution order is:
 
-1. `$DSH_HOME/dsh-token-usage-endpoints.json` (operator pins): `key`, `label`, `address`.
-2. The built-in table for routes no pin exists for (`deepseek-official`,
+1. `$DSH_HOME/dsh-token-usage-endpoints.json` (optional operator pins): `key`, `label`, `address`.
+2. Live `llm-pi-ai` provider configuration through `ctx.configEditor.configuration()`:
+   `baseURL` supplies the address and `displayName` the label. Active routes need
+   no manual entry, and no profile file or backup is read directly.
+3. Adapter-owned defaults that live in provider code, not in profile configuration
+   (`ollama-local`); the provider id stays the grouping key.
+4. The built-in table for routes without a configured address (`deepseek-official`,
    `deepseek-account`, and the retired 火山方舟 / Z.ai routes).
-3. The provider id itself.
-
-The plugin never reads profile configuration files or their backups.
+5. The provider id itself.
 
 Grouping by address means renaming a provider route in the configuration does not
 split its history. A retired route whose address was never recorded shows its
-name only. The endpoints file is written once with a template; edit it and reload
-the plugin to pin a label or an address, or to split one address into separate accounts.
+name only. The endpoints file is only for overrides: pin a label or an address,
+or give two accounts on one address separate `key` values. Reload the plugin
+after editing that file or changing provider configuration.
 
 A request that never settled (failed, retried, cancelled) records no `TokenUsage`,
 so those attempts add no tokens; `llm/retry` carries the provider id and its
@@ -100,8 +105,8 @@ also returns a top-N `models` array.
 
 `$DSH_HOME/cache/dsh-token-usage.json` stores, per Session, the day × endpoint ×
 model buckets, the persisted `sizeBytes` change token, and the endpoint registry
-(`label`, `address`, provider ids). Cache version is `8`; a version-7 file is read
-once and rewritten, older files trigger a full rescan.
+(`label`, `address`, provider ids). Cache version is `10`; older files trigger a
+full rescan once, so a changed endpoint mapping never splits a history into two rows.
 
 Restart cost: `sessionPersistence.list()` answers every Session's `sizeBytes` in
 one call, so a start with an unchanged log reads no Session at all. On this
@@ -116,7 +121,7 @@ than 400 days and idle Sessions older than 90 days are pruned.
 | `index.js` | Host assembly: projection registration, session subscriptions, module wiring |
 | `scan.js` | Pure fold shared by the live projection and the historical read path |
 | `cache.js` | Versioned cache, serialized atomic saves and disposable timers |
-| `endpoints.js` | Endpoint registry from the user-maintained pins file |
+| `endpoints.js` | Endpoint registry from live configEditor data plus optional pins |
 | `routes.js` | Five authenticated Web routes |
 | `client.js` | Client half: strip, panel, model ranking, two-level endpoint/model table, chart, sidebar icon |
 | `cordis.patch.yml` | Bundle patch inserting the `token-usage` row |

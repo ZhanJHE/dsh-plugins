@@ -8,7 +8,9 @@
 export const SEP = '\t'
 export const UNKNOWN_SOURCE = 'unknown'
 export const UNKNOWN_MODEL = 'unknown'
-export const PROJECTION_KEY = 'tokenUsage'
+// Must not collide with @deepseek-ai/dsh-token-meter's `tokenUsage` projection:
+// sessionProjections refuses to share one key at two stateVersions.
+export const PROJECTION_KEY = 'localTokenUsage'
 export const PROJECTION_VERSION = 1
 
 export const SURFACE_TYPES = new Set([

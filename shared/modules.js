@@ -29,19 +29,25 @@ export const MODULES = Object.freeze([
   {
     id: 'token-usage',
     name: 'Token 用量',
-    description: '按接入点 + 模型二级统计 token，底部状态条与侧栏面板。',
+    description: '按接入点 + 模型二级统计 Token，底部状态条与侧栏面板。',
     options: [],
   },
   {
     id: 'skills-manager',
-    name: 'Skills 管理',
-    description: '浏览、切换、打开本地 Skill，并管理自定义 Skill 根目录。',
+    name: '技能管理',
+    description: '卡片式浏览、启用或停用、打开本地技能，并管理自定义技能根目录。',
     options: [],
   },
   {
     id: 'mcp-console',
     name: 'MCP 管理',
     description: '查看 MCP 服务器状态，增删改配置，重启与探测连接。',
+    options: [],
+  },
+  {
+    id: 'ps-inventory',
+    name: 'PowerShell 环境清单',
+    description: '左侧栏入口，只读统计本机命令、模块、PATH、工具与已安装包。',
     options: [],
   },
   {
@@ -52,8 +58,14 @@ export const MODULES = Object.freeze([
   },
   {
     id: 'model-selector-bigger',
-    name: '大模型选择器',
+    name: '模型浏览器',
     description: '按提供商分组的模型浏览器，替换紧凑菜单。',
+    options: [],
+  },
+  {
+    id: 'model-atlas',
+    name: '模型图谱',
+    description: '按厂商第一方 API 在售型号浏览主流大模型与可本地部署模型，含参数、架构、评分与来源。',
     options: [],
   },
   {
@@ -77,7 +89,7 @@ export const MODULES = Object.freeze([
   {
     id: 'reasoning-effort',
     name: '推理强度切换',
-    description: 'composer 内快速切换当前会话的 reasoning effort。',
+    description: '输入框内快速切换当前会话的推理强度。',
     options: [],
   },
   {

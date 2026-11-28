@@ -99,7 +99,7 @@ window.__ModuleLoader__.load({
         reconnect: '重连策略（JSON）',
         probeResult: '探测结果',
         loading: '正在读取…',
-        empty: '还没有 MCP 服务器。点“新增服务器”创建一条配置。',
+        empty: '还没有 MCP 服务器。点击「新增服务器」创建一条配置。',
         saved: '已保存',
         deleted: '已删除',
         restarted: '已重启',
@@ -108,7 +108,7 @@ window.__ModuleLoader__.load({
         on: '开',
         off: '关',
         configured: '配置来源',
-        profileRow: 'profile 静态行',
+        profileRow: '配置文件',
         plugin: '插件注册',
         nameRequired: '请先填写服务器名称',
         loadFailed: '无法读取服务器列表，请重试。',
@@ -120,7 +120,8 @@ window.__ModuleLoader__.load({
     const S = {
       root: {
         display: 'flex', flexDirection: 'column', gap: '12px',
-        padding: '16px 20px 28px', height: '100%', boxSizing: 'border-box', overflow: 'auto',
+        padding: '16px 20px 28px', height: '100%', minHeight: 0, boxSizing: 'border-box',
+        overflowX: 'hidden', overflowY: 'auto',
         color: 'var(--dsw-alias-label-primary, #e6e6e6)',
       },
       head: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
@@ -333,7 +334,10 @@ window.__ModuleLoader__.load({
               timer = setTimeout(() => { void fetchRows() }, 200)
             }
           } catch {
-            if (!controller.signal.aborted) setError(t('streamFailed'))
+            if (!controller.signal.aborted) {
+              setLive(false)
+              setError(t('streamFailed'))
+            }
           }
         })()
         return () => {
@@ -372,7 +376,6 @@ window.__ModuleLoader__.load({
 
       const toggle = useCallback(async (row) => {
         const next = !row.enabled
-        const previous = rows
         setRows(items => items.map(item => item.name === row.name ? { ...item, enabled: next } : item))
         setBusy(`toggle:${row.name}`)
         setError('')
@@ -386,12 +389,14 @@ window.__ModuleLoader__.load({
           setNotice(`${row.name} ${next ? t('on') : t('off')}`)
           await fetchRows()
         } catch {
-          setRows(previous)
+          // Revert only the optimistic toggle; keep any stream updates that
+          // arrived while the request was in flight.
+          setRows(items => items.map(item => item.name === row.name ? { ...item, enabled: !next } : item))
           setError(t('operationFailed'))
         } finally {
           setBusy('')
         }
-      }, [rows, post, fetchRows, t])
+      }, [post, fetchRows, t])
 
       const remove = useCallback(async (row) => {
         if (!window.confirm(`${t('confirmDelete')}\n${row.name}`)) return

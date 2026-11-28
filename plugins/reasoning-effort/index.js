@@ -18,7 +18,10 @@
 
 import { readJsonBody, registerSecureRoute } from '../../shared/http.js'
 
-export const inject = ['webServer', 'llm', 'connection']
+export const inject = [
+  'webServer', 'llm', 'connection',
+  'sessionController', 'agents', 'sessions', 'agentDefaultModel',
+]
 
 const ROUTE_STATE = '/dsh-reasoning/state'
 const ROUTE_SET = '/dsh-reasoning/set'
@@ -34,6 +37,25 @@ export function apply(ctx) {
    * immediately even when exact projections are not readable in this profile.
    */
   const pending = new Map()
+
+  /** Remove a shadow entry and cancel its expiry timer. */
+  function clearPending(sessionId) {
+    const held = pending.get(sessionId)
+    if (held === undefined) return
+    if (held.timer !== undefined) clearTimeout(held.timer)
+    pending.delete(sessionId)
+  }
+
+  /** Record a shadow entry with a bounded lifetime of its own. */
+  function setPending(sessionId, entry) {
+    clearPending(sessionId)
+    const timer = setTimeout(() => {
+      // Timer cleanup: a shadow must not survive indefinitely without a read.
+      pending.delete(sessionId)
+    }, EFFORT_TTL_MS)
+    timer.unref?.()
+    pending.set(sessionId, { ...entry, timer })
+  }
 
   /** Cached effort catalogue of one exact route. */
   async function effortsOf(provider, model) {
@@ -152,10 +174,10 @@ export function apply(ctx) {
     const held = pending.get(sessionId)
     if (held) {
       if (held.provider !== selection.provider || held.model !== selection.model) {
-        pending.delete(sessionId)
+        clearPending(sessionId)
       } else if (held.effort === selection.effort) {
         // The next request logged the recorded selection: stop shadowing it.
-        pending.delete(sessionId)
+        clearPending(sessionId)
       } else {
         effort = held.effort
         source = 'pending'
@@ -256,9 +278,11 @@ export function apply(ctx) {
           model: selection.model,
           ...effort === undefined ? {} : { reasoningEffort: effort },
         })
-        pending.set(sessionId, { provider: selection.provider, model: selection.model, effort })
+        setPending(sessionId, { provider: selection.provider, model: selection.model, effort })
         sendJson(res, 200, await describe(sessionId))
       } catch (error) {
+        // The pick never became a durable selection: drop the shadow too.
+        clearPending(sessionId)
         console.error(`[${ROUTE_SET}]`, error)
         sendJson(res, 400, { error: 'Could not change the reasoning effort.' })
       }
@@ -294,4 +318,23 @@ export function apply(ctx) {
       })
     },
   })
+
+  // The shadow is not cleaned only by the next describe(): a closed session,
+  // a failed step or a failed model request all retire it immediately.
+  ctx.effect(() => ctx.on('session/disposed', (session) => {
+    const id = session && (session.id ?? session.sessionId)
+    if (typeof id === 'string') clearPending(id)
+  }), 'reasoning-effort: clear pending on session disposal')
+
+  ctx.effect(() => ctx.on('agent/error', (payload) => {
+    const id = payload?.agent?.session?.id ?? payload?.agent?.session?.sessionId
+    if (typeof id === 'string') clearPending(id)
+  }), 'reasoning-effort: clear pending on agent error')
+
+  ctx.effect(() => ctx.on('agent/request-error', (payload, next) => {
+    const id = payload?.agent?.session?.id ?? payload?.agent?.session?.sessionId
+    if (typeof id === 'string') clearPending(id)
+    // Waterfall listener: observe only, never change the retry decision.
+    return next()
+  }), 'reasoning-effort: clear pending on request error')
 }

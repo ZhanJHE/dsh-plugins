@@ -7,6 +7,9 @@
 
 import { readJsonBody, registerSecureRoute } from '../../shared/http.js';
 
+/** Services read by this Host half, including the ones used inside the handler. */
+export const inject = ['webServer', 'connection', 'sessions', 'agentDefaultModel', 'llm'];
+
 /** Route the Client button posts to; the Web carrier matches it exactly. */
 const ROUTE_PATH = '/dsh-prompt-enhance';
 

@@ -59,11 +59,11 @@ try {
   await tick()
   await tick()
 
-  check(state.set.length === 1 && state.set[0][0] === 'DEMO_TOKEN' && state.set[0][1] === 'literal-secret',
-    'literal env value is stored as a credential')
+  check(state.set.length === 1 && state.set[0][0]?.startsWith('mcpc_') && state.set[0][1] === 'literal-secret',
+    'literal env value is stored under a plugin-owned ref')
   check(state.update.length === 1 && state.update[0][2] === 3, 'settings.update uses the describe revision')
   const saved = state.update[0]?.[1]?.servers?.demo?.env?.DEMO_TOKEN
-  check(saved === '${credential:DEMO_TOKEN}', 'config now carries a template, not the value')
+  check(saved === `\${credential:${state.set[0]?.[0]}}`, 'config carries the matching template, not the value')
   check(existsSync(join(home, 'dsh-mcp-console-credentials-migrated.json')), 'migration marker written')
 
   // A second activation is a no-op.
@@ -102,6 +102,42 @@ try {
 } finally {
   process.env.DSH_HOME = undefined
   try { rmSync(cliHome, { recursive: true, force: true }) } catch {}
+}
+
+// --- mcp-console: a settings revision conflict is retried once. ---
+const conflictHome = mkdtempSync(join(tmpdir(), 'ck-conflict-'))
+process.env.DSH_HOME = conflictHome
+try {
+  const { apply } = await import(`${asUrl('plugins/mcp-console/index.js')}?conflict-test=${Date.now()}`)
+  const updates = []
+  const revisions = [3, 6]
+  const { ctx } = mockCtx({
+    settings: {
+      describe: () => [{
+        ns: 'mcp-manager',
+        revision: revisions[updates.length] ?? 6,
+        value: { servers: { demo: { env: { TOKEN: 'secret' } } } },
+      }],
+      update: async (ns, patch, revision) => {
+        updates.push([ns, patch, revision])
+        if (updates.length === 1) {
+          const error = new Error('conflict')
+          error.code = 'SETTINGS_CONFLICT'
+          throw error
+        }
+      },
+    },
+  })
+  apply(ctx)
+  await tick()
+  await tick()
+  await tick()
+  check(updates.length === 2, 'migration retries once on revision conflict')
+  check(updates[1]?.[2] === 6, 'retry uses a freshly read revision')
+  check(existsSync(join(conflictHome, 'dsh-mcp-console-credentials-migrated.json')), 'marker written only after a successful update')
+} finally {
+  process.env.DSH_HOME = undefined
+  try { rmSync(conflictHome, { recursive: true, force: true }) } catch {}
 }
 
 if (failures.length > 0) {

@@ -11,7 +11,7 @@
 import { dshHome, importLegacySidecar } from '../../shared/compat.js'
 
 export const name = 'session-subagent-models-host'
-export const inject = ['commands', 'tools', 'storageDomain']
+export const inject = ['commands', 'tools', 'storageDomain', 'llm']
 
 const LEGACY_POLICY_FILE = `${dshHome()}/dsh-subagent-models-policies.json`
 const USAGE = 'Usage: /subagent-models [--json] [provider/model ...]'
@@ -71,27 +71,6 @@ function sessionKey(session) {
   return key
 }
 
-let domainPromise
-let domainReady
-
-async function getTable() {
-  if (domainReady === undefined) throw new Error('session-subagent-models: policy domain is not available')
-  const domain = await domainReady
-  return domain.table(TABLE_NAME)
-}
-
-async function readPolicy(session) {
-  const key = optionalSessionKey(session)
-  if (key === undefined) return undefined
-  const record = (await getTable()).get(key)
-  if (record === undefined) return undefined
-  if (!isPolicyRecord(record)) {
-    console.error(`[session-subagent-models] invalid stored policy for session ${key}; ignored`)
-    return undefined
-  }
-  return record.allowedModels
-}
-
 function parseRoutes(text) {
   const tokens = String(text ?? '').trim().split(/[\s,]+/u).filter(Boolean)
   const routes = []
@@ -128,24 +107,6 @@ async function validateRoutes(ctx, routes, signal) {
   }
 }
 
-async function writePolicy(ctx, session, routes, signal) {
-  const key = sessionKey(session)
-  const table = await getTable()
-  const existing = table.get(key)
-  if (existing !== undefined) {
-    const allowedModels = isPolicyRecord(existing) ? existing.allowedModels : []
-    throw new PolicyError('already_set', `This session already records a subagent model policy: ${formatRoutes(allowedModels)}. The policy is fixed for the session; start a new session to choose different models.`)
-  }
-  if (routes.length === 0) throw new PolicyError('no_routes', `No routes supplied. ${USAGE}`)
-  await validateRoutes(ctx, routes, signal)
-  // Re-check after the async validation: two callers may have raced.
-  if (table.get(key) !== undefined) {
-    throw new PolicyError('already_set', 'A subagent model policy was set concurrently for this session.')
-  }
-  await table.put(key, { allowedModels: routes, writtenAt: new Date().toISOString() })
-  return routes
-}
-
 function readResult(existing, json) {
   if (json) {
     return {
@@ -179,6 +140,61 @@ function errorResult(error, json) {
 }
 
 export function apply(ctx) {
+  // Per-application state: no module-level domain handle is shared across applies.
+  let domainPromise
+  let domainReady
+
+  /**
+   * Serialize domain creation, table reads and table writes through one queue.
+   * The set path is a check-then-put; without the lock two callers could both
+   * observe an empty slot and overwrite each other, breaking "once per session".
+   */
+  let queue = Promise.resolve()
+  function withTable(task) {
+    const run = async () => {
+      if (domainReady === undefined) throw new Error('session-subagent-models: policy domain is not available')
+      const domain = await domainReady
+      return task(domain.table(TABLE_NAME))
+    }
+    const result = queue.then(run, run)
+    queue = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  async function readPolicy(session) {
+    const key = optionalSessionKey(session)
+    if (key === undefined) return undefined
+    return withTable(table => {
+      const record = table.get(key)
+      if (record === undefined) return undefined
+      if (!isPolicyRecord(record)) {
+        console.error(`[session-subagent-models] invalid stored policy for session ${key}; ignored`)
+        return undefined
+      }
+      return record.allowedModels
+    })
+  }
+
+  async function writePolicy(session, routes, signal) {
+    const key = sessionKey(session)
+    return withTable(async table => {
+      const existing = table.get(key)
+      if (existing !== undefined) {
+        const allowedModels = isPolicyRecord(existing) ? existing.allowedModels : []
+        throw new PolicyError('already_set', `This session already records a subagent model policy: ${formatRoutes(allowedModels)}. The policy is fixed for the session; start a new session to choose different models.`)
+      }
+      if (routes.length === 0) throw new PolicyError('no_routes', `No routes supplied. ${USAGE}`)
+      await validateRoutes(ctx, routes, signal)
+      // The queue holds the table lock across validation, so the re-check is
+      // still meaningful and two callers cannot both write this key.
+      if (table.get(key) !== undefined) {
+        throw new PolicyError('already_set', 'A subagent model policy was set concurrently for this session.')
+      }
+      await table.put(key, { allowedModels: routes, writtenAt: new Date().toISOString() })
+      return routes
+    })
+  }
+
   domainPromise = ctx.storageDomain.open(POLICY_SPEC)
   domainReady = (async () => {
     const domain = await domainPromise
@@ -221,7 +237,7 @@ export function apply(ctx) {
       if (rest.length === 0) return readResult(existing, json)
 
       try {
-        const routes = await writePolicy(ctx, session, parseRoutes(rest.join(' ')), signal)
+        const routes = await writePolicy(session, parseRoutes(rest.join(' ')), signal)
         return writeResult(routes, json)
       } catch (error) {
         return errorResult(error, json)
@@ -278,7 +294,7 @@ export function apply(ctx) {
         }
       }
       if (!Array.isArray(supplied)) throw new Error('`routes` must be an array of provider/model strings')
-      const routes = await writePolicy(ctx, session, parseRoutes(supplied.join(' ')), exec.signal)
+      const routes = await writePolicy(session, parseRoutes(supplied.join(' ')), exec.signal)
       return {
         action: 'set',
         allowedModels: routes,

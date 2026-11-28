@@ -1,6 +1,6 @@
 # ZhanJH的插件包 — 单 bundle patch layer.
 #
-# 13 行对应 plugins/ 下的 13 个子包。`name` 是相对本 patch 文件的路径，
+# 15 行对应 plugins/ 下的 15 个子包。`name` 是相对本 patch 文件的路径，
 # Loader 会锚定到本 bundle 的安装目录。
 #
 # 启用状态从迁移前 profile 原样搬来：
@@ -31,11 +31,17 @@
     - id: mcp-console
       name: './plugins/mcp-console/index.js'
 
+    - id: ps-inventory
+      name: './plugins/ps-inventory/index.js'
+
     - id: opening-injections
       name: './plugins/opening-injections/index.js'
 
     - id: model-selector-bigger
       name: './plugins/model-selector-bigger/index.js'
+
+    - id: model-atlas
+      name: './plugins/model-atlas/index.js'
 
     - id: session-subagent-models-host
       name: './plugins/session-subagent-models/index.js'

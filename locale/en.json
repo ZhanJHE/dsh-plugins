@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "ZhanJH plugin suite",
-    "description": "One bundle containing 13 local DSH plugins: turn chime, prompt enhancer, token usage grouped by endpoint and model, Skills manager, MCP manager, opening injections, model selectors, and more, with a sidebar panel to toggle each one."
+    "description": "One bundle for 15 local plugins, with a single install and upgrade path. A sidebar panel toggles each plugin.",
+    "detail": "docs/DETAIL.md"
   }
 }

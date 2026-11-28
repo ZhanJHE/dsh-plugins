@@ -311,7 +311,7 @@ async function handleAgents(req, res) {
   }
 }
 
-export const inject = ['webServer', 'sessionQuery', 'connection']
+export const inject = ['webServer', 'sessionQuery', 'connection', 'sessions']
 
 /**
  * Register the inspection and instruction-file routes on the composed web server.

@@ -25,8 +25,32 @@ const MCP_SETTINGS_NS = 'mcp-manager'
 /** Placeholder shown instead of credential-bearing env/header values. */
 const REDACTED_CREDENTIAL = '${credential:REDACTED}'
 const CONFLICT_MESSAGE = '配置已被其他窗口修改，请刷新后重试。'
-/** Credential references are POSIX identifiers; same grammar as DSH uses. */
-const REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
+/**
+ * Credential refs belong to this plugin. Generic env-var names can collide
+ * with unrelated credentials, so every ref is derived from a namespace tag
+ * plus a stable hash of the server/field/key triple.
+ */
+function credentialRefOf(name, field, key) {
+  let hash = 2166136261
+  for (const char of `${name}\u0000${field}\u0000${key}`) {
+    hash = Math.imul(hash ^ char.codePointAt(0), 16777619)
+  }
+  return `mcpc_${(hash >>> 0).toString(36)}`
+}
+
+/** Re-read the revision immediately before writing; retry once on conflict. */
+async function updateServers(ctx, ns, servers) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const source = configSource(ctx)
+    if (source.ns === null || source.revision === undefined) throw new Error('MCP settings row is unavailable')
+    try {
+      await ctx.settings.update(ns, { servers }, source.revision)
+      return
+    } catch (error) {
+      if (!isSettingsConflict(error) || attempt === 1) throw error
+    }
+  }
+}
 const MIGRATION_FILE = join(dshHome(), 'dsh-mcp-console-credentials-migrated.json')
 
 class HttpError extends Error {
@@ -358,26 +382,28 @@ async function migrateCredentials(ctx) {
   try {
     const { ns, configured, revision } = configSource(ctx)
     if (ns === null || revision === undefined) return
+
     const next = configured && typeof configured === 'object' ? JSON.parse(JSON.stringify(configured)) : {}
     let changed = false
 
-    for (const server of Object.values(next)) {
+    for (const [serverName, server] of Object.entries(next)) {
       if (!server || typeof server !== 'object') continue
       for (const field of ['env', 'headers']) {
         const map = server[field]
         if (!map || typeof map !== 'object' || Array.isArray(map)) continue
         for (const [key, value] of Object.entries(map)) {
           if (typeof value !== 'string' || value === '' || value.includes('${credential:')) continue
-          if (!REF_PATTERN.test(key)) continue
-          const info = await credentials.describe(key)
-          if (info?.configured !== true) await credentials.set(key, value)
-          map[key] = '${credential:' + key + '}'
+          const ref = credentialRefOf(serverName, field, key)
+          // Always write our own ref. Reusing a bare env name could point at
+          // an unrelated credential owned by another plugin or by the user.
+          await credentials.set(ref, value)
+          map[key] = '${credential:' + ref + '}'
           changed = true
         }
       }
     }
 
-    if (changed) await settings.update(ns, { servers: next }, revision)
+    if (changed) await updateServers(ctx, ns, next)
     mkdirSync(dshHome(), { recursive: true })
     writeFileSync(MIGRATION_FILE, `${JSON.stringify({ version: 1, at: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 })
     console.info(`[mcp-console] migrated ${changed ? 'literal secrets' : 'no secrets'} to the credential seam`)
@@ -387,8 +413,8 @@ async function migrateCredentials(ctx) {
 }
 
 export function apply(ctx) {
-  const migrated = migrateCredentials(ctx)
-  return registerSecureRoute(ctx, {
+  let migrated = Promise.resolve()
+  const stopRoute = registerSecureRoute(ctx, {
     path: PATH,
     handler: async (req, res) => {
       if (req.method === 'GET') {
@@ -424,6 +450,7 @@ export function apply(ctx) {
       }
 
       try {
+        await migrated
         switch (body.action) {
           case 'refresh':
             sendJson(res, 200, { ok: true })
@@ -486,4 +513,13 @@ export function apply(ctx) {
       }
     },
   })
+
+  const stopMigration = ctx.effect(() => {
+    migrated = migrateCredentials(ctx)
+    return () => {}
+  })
+  return () => {
+    stopMigration()
+    stopRoute()
+  }
 }

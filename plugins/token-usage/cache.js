@@ -1,13 +1,13 @@
 /**
- * 缓存 I/O：版本 7 → 8、单 promise 链串行保存、临时文件 + rename 原子落盘、
- * 成功落盘后才清 dirty，定时器统一由 ctx.timer 管理。
+ * 缓存 I/O：版本 7/8/9 → 10、单 promise 链串行保存、临时文件 + rename 原子落盘、
+ * 落盘后复核快照，有更新则保留 dirty 续排，定时器统一由 ctx.timer 管理。
  */
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { SEP, dayKeyShift, dayKeyOf, entriesOf, toCount } from './scan.js'
 
-export const CACHE_VERSION = 8
+export const CACHE_VERSION = 10
 const LEGACY_VERSION = 7
 
 export function dshHome() {
@@ -73,7 +73,7 @@ export function createCache(ctx, options = {}) {
     return saveChain
   }
 
-  /** 读取 v8 与 v7；v7 缺字段按空值补，绝不把未知版本当成功。 */
+  /** 读取 v7/v8/v9 旧档并补齐字段；其他版本不猜测，返回 null 触发全量重扫。 */
   async function load() {
     let parsed
     try {
@@ -82,7 +82,8 @@ export function createCache(ctx, options = {}) {
       return null
     }
     if (!parsed || typeof parsed !== 'object') return null
-    if (parsed.version !== CACHE_VERSION && parsed.version !== LEGACY_VERSION) return null
+    const legacy = Number.isInteger(parsed.version) && parsed.version >= LEGACY_VERSION && parsed.version < CACHE_VERSION
+    if (parsed.version !== CACHE_VERSION && !legacy) return null
     if (!parsed.sessions || typeof parsed.sessions !== 'object') return null
     const sessions = new Map()
     for (const [id, stored] of Object.entries(parsed.sessions)) {
@@ -104,7 +105,7 @@ export function createCache(ctx, options = {}) {
       })
     }
     const endpoints = parsed.endpoints && typeof parsed.endpoints === 'object' ? parsed.endpoints : {}
-    return { version: parsed.version, migrated: parsed.version === LEGACY_VERSION, sessions, endpoints }
+    return { version: parsed.version, migrated: legacy, sessions, endpoints }
   }
 
   function payloadOf() {
@@ -152,15 +153,20 @@ export function createCache(ctx, options = {}) {
         // 保留旧 token，最多多读一次日志。
       }
     }
-    const payload = payloadOf()
+    const snapshot = JSON.stringify(payloadOf())
     const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`
     try {
       await mkdir(dirname(file), { recursive: true })
-      await writeFile(tmp, JSON.stringify(payload), 'utf8')
+      await writeFile(tmp, snapshot, 'utf8')
       await rename(tmp, file)
-      // 只有 rename 成功才算落盘；dirty 在这里清。
-      state.dirty = false
-      state.updatedAt = now()
+      // 落盘期间到达的新事件不在快照里：保留 dirty 并续排一次保存。
+      if (JSON.stringify(payloadOf()) === snapshot) {
+        state.dirty = false
+        state.updatedAt = now()
+      } else {
+        state.dirty = true
+        void save().catch(() => {})
+      }
       return true
     } catch (error) {
       for (const id of touched) state.dirtyIds.add(id)

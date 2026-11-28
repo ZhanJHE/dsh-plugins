@@ -78,7 +78,7 @@ window.__ModuleLoader__.load({
       'plan-mode': ['计划模式', 'Plan mode', '计划模式的开启状态与约束', 'Plan-mode state and its constraints', 'dsh-plan-mode'],
       'repeat-tool-reminder': ['重复调用提醒', 'Repeat-call reminder', '同一工具被反复调用时的提示', 'A reminder raised when one tool is called repeatedly', 'dsh-repeat-tool-reminder'],
       'time-context': ['时间上下文', 'Time context', '当前日期与时区事实', 'Current date and time-zone facts', 'dsh-time-context'],
-      'tmux-context': ['tmux 上下文', 'tmux context', '可用的 tmux 会话信息', ' tmux session information', 'dsh-tmux-context'],
+      'tmux-context': ['tmux 上下文', 'tmux context', '可用的 tmux 会话信息', 'tmux session information', 'dsh-tmux-context'],
       'tool-goal': ['目标变更', 'Goal change', '目标工具写下的状态通知', 'A goal-state notice written by the goal tools', 'dsh-tool-goal'],
       'goal': ['目标变更', 'Goal change', '目标状态通知', 'A goal-state notice', 'dsh-goal'],
       'tool-jobs': ['后台任务结果', 'Background job result', '后台任务或作业的结算结果', 'A settled background job result', 'dsh-tool-jobs'],
@@ -132,7 +132,7 @@ window.__ModuleLoader__.load({
         model: '模型',
         cwd: '目录',
         preset: '预设',
-        tokens: 'token 估算',
+        tokens: 'Token 估算',
         turnStep: '轮/步',
         eventCount: '事件',
         systemMissing: '本会话日志中没有 system/message。',
@@ -177,7 +177,7 @@ window.__ModuleLoader__.load({
         laterTitle: 'Injections after the opening',
         laterContext: 'Context snapshot updates',
         toolsTitle: 'Tool schemas',
-        toolsNote: 'Model-visible tool declarations from this request series finite request/header.',
+        toolsNote: 'Model-visible tool declarations from this request\'s request/header.',
         note: 'Read from the local Session log; nothing leaves this machine. Tool counts are declarations, not calls.',
         source: 'Source',
         purpose: 'Purpose',
@@ -266,7 +266,6 @@ window.__ModuleLoader__.load({
       backdrop: {
         position: 'fixed',
         inset: '0',
-        zIndex: '60',
         display: 'flex',
         justifyContent: 'center',
         alignItems: 'stretch',
@@ -396,7 +395,6 @@ window.__ModuleLoader__.load({
         position: 'absolute',
         top: '6px',
         right: '6px',
-        zIndex: '1',
         height: '22px',
         padding: '0 8px',
         border: '1px solid var(--dsw-alias-border-l2)',
@@ -728,7 +726,7 @@ window.__ModuleLoader__.load({
             })
             .catch((error) => {
               if (error && error.name === 'AbortError') return
-              setState({ status: 'error', message: String((error && error.message) || error) })
+              setState({ status: 'error', message: t('failed') })
             })
           return () => controller.abort()
         }, [snapshot.open, sessionId, nonce])
@@ -739,7 +737,7 @@ window.__ModuleLoader__.load({
             const path = await openAgentsWithDefaultApp(ctx, t)
             setNotice(`${t('openedAgents')}: ${path}`)
           } catch (error) {
-            setNotice(`${t('openFailed')}: ${String((error && error.message) || error)}`)
+            setNotice(t('openFailed'))
           }
         }
 
@@ -804,9 +802,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'remote', 'remote.session'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, 'zh', DICT.zh))
-        ctx.effect(() => ctx.locale.register(NS, 'zh-CN', DICT.zh))
-        ctx.effect(() => ctx.locale.register(NS, 'en', DICT.en))
+        ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
         const t = ctx.locale.bind(NS)
 
         // Per-plugin state: no module-level shared object and no unbounded cache.

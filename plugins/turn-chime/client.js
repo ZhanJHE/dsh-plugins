@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       'notify.title': 'DeepSeek Harness',
-      'notify.body': '这一轮跑完了',
+      'notify.body': '本轮已完成',
     };
     const en = {
       'notify.title': 'DeepSeek Harness',

@@ -172,13 +172,15 @@ function assistantText(records) {
 }
 
 /** Reject with a stable JSON error instead of letting the web carrier answer 400. */
-function guard(response, run) {
+export function guard(response, run) {
   Promise.resolve()
     .then(run)
     .catch((error) => {
-      const message = error instanceof Error ? error.message : String(error)
-      const code = error?.code === 'session/not-found' ? 404 : 400
-      if (!response.headersSent) sendJson(response, code, { ok: false, error: message })
+      console.error('[local-cli-bridge] request failed:', error)
+      const missing = error?.code === 'session/not-found'
+      const status = missing ? 404 : 400
+      const message = missing ? 'Session not found.' : 'Request could not be completed.'
+      if (!response.headersSent) sendJson(response, status, { ok: false, error: message })
       else response.end()
     })
 }

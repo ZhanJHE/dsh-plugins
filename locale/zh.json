@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "ZhanJH的插件包",
-    "description": "把 13 个本地 DSH 插件合并成一个 bundle：回合提示音、提示词增强、按接入点和模型二级统计的 Token 用量、Skills 管理、MCP 管理、注入查看、模型选择器等。侧栏入口可逐个子包开关。安装、迁移和升级只需维护一处。"
+    "description": "把 15 个本地插件合并为一个 bundle，统一安装与升级。侧栏面板可逐个子包开关。",
+    "detail": "docs/DETAIL.md"
   }
 }

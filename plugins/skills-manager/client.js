@@ -24,8 +24,12 @@ window.__ModuleLoader__.load({
         refresh: 'Refresh',
         total: 'Total skills',
         withPath: 'With file path',
-        modelInvocable: 'Model-invocable',
-        userInvocable: 'User-invocable',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+        enable: 'Enable',
+        disable: 'Disable',
+        enabledCount: 'Enabled skills',
+        noPath: 'No file path',
         rootsTitle: 'Custom skill directories',
         rootsHint: 'Absolute paths only. The filesystem provider watches these directories for changes.',
         rootPlaceholder: '/absolute/path/to/skills',
@@ -36,12 +40,6 @@ window.__ModuleLoader__.load({
         rootExists: 'This directory is already in the list',
         rootsUnsupported: 'Custom roots are not editable through Settings in this DSH release. Add skill-filesystem customSkillDirs in the profile configuration instead; the list below still shows every discovered skill.',
         skillsTitle: 'Skills',
-        colName: 'Name',
-        colSource: 'Source',
-        colProvider: 'Provider',
-        colModel: 'Model',
-        colUser: 'User',
-        colAction: 'Action',
         open: 'Open',
         opening: 'Opening…',
         openFailed: 'The system opener rejected the skill file',
@@ -50,9 +48,11 @@ window.__ModuleLoader__.load({
         loading: 'Loading skills…',
         on: 'On',
         off: 'Off',
-        note: 'Invocation switches edit one YAML frontmatter key in the skill file. A file without frontmatter cannot be toggled.',
+        note: 'The switch writes both disable-model-invocation and user-invocable in the YAML frontmatter. Skills without a file path or frontmatter cannot be toggled.',
         searchPlaceholder: 'Search name, description or path',
         filterAll: 'All sources',
+        builtinGroup: 'Built-in',
+        noDescription: 'No description',
         preview: 'Preview',
         previewTitle: 'Skill instructions',
         previewLoading: 'Loading…',
@@ -61,15 +61,21 @@ window.__ModuleLoader__.load({
         closePreview: 'Close',
         scope: 'Scope',
         scopeGlobal: 'Global: custom roots and user roots',
+        panelFailed: 'The skills panel could not be displayed. Reload the page.',
+        actionFailed: 'The request could not be completed. Reload and try again.',
       },
       zh: {
-        panelTitle: 'Skills 管理',
+        panelTitle: '技能管理',
         refresh: '刷新',
         total: '技能总数',
         withPath: '有文件路径',
-        modelInvocable: '模型可调用',
-        userInvocable: '人工可调用',
-        rootsTitle: '自定义 Skill 目录',
+        enabled: '已启用',
+        disabled: '已停用',
+        enable: '启用',
+        disable: '停用',
+        enabledCount: '已启用技能',
+        noPath: '无文件路径',
+        rootsTitle: '自定义技能目录',
         rootsHint: '只接受绝对路径。文件系统 provider 会监听这些目录的变化。',
         rootPlaceholder: '/绝对路径/到/skills',
         addRoot: '添加',
@@ -77,14 +83,8 @@ window.__ModuleLoader__.load({
         noRoots: '还没有自定义目录',
         invalidRoot: '请输入非空的绝对路径',
         rootExists: '这个目录已经在列表中',
-        rootsUnsupported: '当前 DSH 版本没有把自定义 Skill 目录暴露到设置界面。请在 profile 配置里给 skill-filesystem 配 customSkillDirs；下方列表仍会显示已发现的全部技能。',
+        rootsUnsupported: '自定义目录暂不支持在设置中修改，需在配置文件中配置。下方显示所有已发现的技能。',
         skillsTitle: '技能列表',
-        colName: '名称',
-        colSource: '来源',
-        colProvider: '提供方',
-        colModel: '模型',
-        colUser: '人工',
-        colAction: '操作',
         open: '打开',
         opening: '打开中…',
         openFailed: '系统打开程序拒绝了该技能文件',
@@ -93,9 +93,11 @@ window.__ModuleLoader__.load({
         loading: '正在读取技能…',
         on: '开',
         off: '关',
-        note: '调用开关只修改技能文件 YAML frontmatter 中的一个键。没有 frontmatter 的文件无法切换。',
+        note: '切换会修改技能的启用标记。没有文件或缺少元数据的技能不可切换。',
         searchPlaceholder: '搜索名称、描述或路径',
         filterAll: '全部来源',
+        builtinGroup: '内置',
+        noDescription: '没有说明',
         preview: '预览',
         previewTitle: '技能正文',
         previewLoading: '正在读取…',
@@ -104,6 +106,8 @@ window.__ModuleLoader__.load({
         closePreview: '关闭',
         scope: '范围',
         scopeGlobal: '全局：自定义目录与用户目录',
+        panelFailed: '技能面板无法显示，请刷新页面。',
+        actionFailed: '请求未完成，请刷新后重试。',
       },
     }
     const FALLBACK = DICT.zh
@@ -123,13 +127,43 @@ window.__ModuleLoader__.load({
       return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')
     }
 
+    // The skill registry is flat. Locally installed skills prefix their
+    // description with `【分组】`; the installed DSH skills do not, so they get
+    // a stable Chinese label here instead of an English sentence.
+    const BUILTIN_LABELS = {
+      'diagnose-windows-sandbox-acl': 'Windows 沙箱权限诊断',
+      'dsh-doc': 'DSH 使用说明与插件开发',
+      'semantic-scholar': 'Semantic Scholar 论文与作者检索',
+      'office': 'Office 文件处理',
+      'office-docx': 'Word 文档读写与校验',
+      'office-pptx': 'PowerPoint 演示文稿读写与校验',
+      'office-xlsx': 'Excel 工作簿与公式读写',
+    }
+
+    function describeSkill(skill) {
+      const raw = typeof skill.description === 'string' ? skill.description.trim() : ''
+      const match = /^【([^】]+)】\s*/u.exec(raw)
+      const group = match ? match[1] : ''
+      const rest = match ? raw.slice(match[0].length) : raw
+      const summary = rest.replace(/^\d+\s*个技能[^：:]*[：:]\s*/u, '').trim()
+      const builtin = BUILTIN_LABELS[skill.name]
+      return {
+        group,
+        builtin: !group && typeof builtin === 'string',
+        summary: group ? summary : (builtin || summary),
+      }
+    }
+
     const S = {
       page: {
         display: 'flex',
         flexDirection: 'column',
         gap: '14px',
-        minHeight: '100%',
+        height: '100%',
+        minHeight: 0,
         boxSizing: 'border-box',
+        overflowX: 'hidden',
+        overflowY: 'auto',
         padding: '12px 24px 28px',
         paddingTop: 'calc(var(--dsh-frame-top-clearance, 48px) + 12px)',
         color: 'var(--dsw-alias-label-primary)',
@@ -276,40 +310,36 @@ window.__ModuleLoader__.load({
         fontSize: '12px',
         outline: 'none',
       },
-      tableWrap: { width: '100%', overflowX: 'auto' },
-      table: { minWidth: '660px', display: 'flex', flexDirection: 'column' },
-      tr: {
+      cardGrid: {
         display: 'grid',
-        gridTemplateColumns: 'minmax(0, 2.1fr) minmax(0, 1.15fr) minmax(0, 1fr) 60px 60px 76px',
-        gap: '8px',
-        alignItems: 'center',
-        padding: '6px 8px',
-        borderBottom: '1px solid var(--dsw-alias-border-l1)',
+        gridTemplateColumns: 'repeat(auto-fill, minmax(min(248px, 100%), 1fr))',
+        gap: '10px',
+        width: '100%',
       },
-      th: {
-        display: 'grid',
-        gridTemplateColumns: 'minmax(0, 2.1fr) minmax(0, 1.15fr) minmax(0, 1fr) 60px 60px 76px',
+      skillCard: {
+        display: 'flex',
+        flexDirection: 'column',
         gap: '8px',
-        padding: '0 8px 6px',
-        color: 'var(--dsw-alias-label-secondary)',
-        fontSize: '11px',
-      },
-      td: {
         minWidth: 0,
-        color: 'var(--dsw-alias-label-primary)',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
+        padding: '12px',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        borderRadius: '12px',
+        background: 'var(--dsw-alias-bg-layer-1)',
       },
-      nameCell: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: '1px' },
-      nameText: {
+      skillCardOff: { opacity: 0.6 },
+      skillTop: { display: 'flex', alignItems: 'flex-start', gap: '8px' },
+      skillNameBlock: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' },
+      skillSummary: {
         color: 'var(--dsw-alias-label-primary)',
         fontWeight: 500,
+        fontSize: '12px',
+        lineHeight: '17px',
+        display: '-webkit-box',
+        WebkitBoxOrient: 'vertical',
+        WebkitLineClamp: 2,
         overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
       },
-      pathText: {
+      skillId: {
         color: 'var(--dsw-alias-label-secondary)',
         fontSize: '11px',
         fontFamily: 'ui-monospace, monospace',
@@ -317,13 +347,36 @@ window.__ModuleLoader__.load({
         textOverflow: 'ellipsis',
         whiteSpace: 'nowrap',
       },
-      secondaryText: {
+      groupBadge: {
+        alignSelf: 'flex-start',
+        padding: '1px 6px',
+        borderRadius: '4px',
+        background: 'var(--dsw-alias-bg-layer-2)',
         color: 'var(--dsw-alias-label-secondary)',
-        fontSize: '11px',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
+        fontSize: '10px',
+        lineHeight: '15px',
         whiteSpace: 'nowrap',
       },
+      skillMeta: {
+        color: 'var(--dsw-alias-label-secondary)',
+        fontSize: '11px',
+        lineHeight: '16px',
+        display: '-webkit-box',
+        WebkitBoxOrient: 'vertical',
+        WebkitLineClamp: 2,
+        overflow: 'hidden',
+      },
+      skillMetaRow: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' },
+      pill: {
+        padding: '1px 6px',
+        borderRadius: '4px',
+        background: 'var(--dsw-alias-bg-layer-2)',
+        color: 'var(--dsw-alias-label-secondary)',
+        fontSize: '10px',
+        lineHeight: '15px',
+        whiteSpace: 'nowrap',
+      },
+      skillActions: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: 'auto' },
       toggleOn: {
         padding: '3px 9px',
         border: 'none',
@@ -370,7 +423,8 @@ window.__ModuleLoader__.load({
 
       render() {
         if (this.state.error) {
-          return h('div', { style: S.errorPage }, `Skills manager panel failed: ${errorMessage(this.state.error)}`)
+          const label = this.props.label
+          return h('div', { style: S.errorPage }, label ? label('panelFailed') : FALLBACK.panelFailed)
         }
         return this.props.children
       }
@@ -441,7 +495,7 @@ window.__ModuleLoader__.load({
               body = {}
             }
             if (!response.ok || !body || body.ok !== true) {
-              throw new Error((body && body.error) || `HTTP ${response.status}`)
+              throw new Error(label('actionFailed'))
             }
             setData(body)
           } catch (cause) {
@@ -517,16 +571,18 @@ window.__ModuleLoader__.load({
           })
         }
 
-        const toggle = (skill, field) => {
-          const value = !skill[field]
-          void run(`toggle:${skill.name}:${field}`, async () => {
-            await post({ action: 'toggleInvocation', name: skill.name, field, value })
+        const isEnabled = skill => skill.modelInvocable === true && skill.userInvocable === true
+
+        const toggle = (skill) => {
+          const enabled = !isEnabled(skill)
+          void run(`toggle:${skill.name}`, async () => {
+            await post({ action: 'setEnabled', name: skill.name, enabled })
             setData(current => {
               if (!current || !Array.isArray(current.skills)) return current
               return {
                 ...current,
                 skills: current.skills.map(item => item.name === skill.name
-                  ? { ...item, [field]: value }
+                  ? { ...item, modelInvocable: enabled, userInvocable: enabled }
                   : item),
               }
             })
@@ -562,15 +618,25 @@ window.__ModuleLoader__.load({
 
         const total = skills.length
         const withPath = skills.filter(skill => typeof skill.path === 'string' && skill.path.length > 0).length
-        const modelOn = skills.filter(skill => skill.modelInvocable === true).length
-        const userOn = skills.filter(skill => skill.userInvocable === true).length
+        const enabledCount = skills.filter(isEnabled).length
         const sources = [...new Set(skills.map(skill => skill.source).filter(Boolean))].sort()
+        const descriptions = new Map(skills.map(skill => [skill.name, describeSkill(skill)]))
+        const groupOf = skill => {
+          const info = descriptions.get(skill.name)
+          if (!info) return ''
+          return info.group || (info.builtin ? label('builtinGroup') : '')
+        }
         const needle = query.trim().toLowerCase()
         const visibleSkills = skills.filter(skill => {
           if (sourceFilter && skill.source !== sourceFilter) return false
           if (!needle) return true
           return [skill.name, skill.description, skill.whenToUse, skill.path]
             .some(value => typeof value === 'string' && value.toLowerCase().includes(needle))
+        }).sort((a, b) => {
+          const left = groupOf(a) || '\uffff'
+          const right = groupOf(b) || '\uffff'
+          if (left !== right) return left.localeCompare(right, 'zh-CN')
+          return (a.name || '').localeCompare(b.name || '')
         })
 
         return h('div', { style: S.page }, [
@@ -596,9 +662,8 @@ window.__ModuleLoader__.load({
           }, error || notice || ''),
           h('div', { key: 'stats', style: S.stats }, [
             h(Stat, { key: 'total', label: label('total'), value: total, accent: true }),
+            h(Stat, { key: 'enabled', label: label('enabledCount'), value: enabledCount }),
             h(Stat, { key: 'withPath', label: label('withPath'), value: withPath }),
-            h(Stat, { key: 'model', label: label('modelInvocable'), value: modelOn }),
-            h(Stat, { key: 'user', label: label('userInvocable'), value: userOn }),
           ]),
           rootsSupported ? h('section', { key: 'roots', style: S.card }, [
             h('div', { key: 'title', style: S.cardTitle }, label('rootsTitle')),
@@ -669,57 +734,46 @@ window.__ModuleLoader__.load({
               ? h('div', { key: 'loading', style: S.emptyText }, label('loading'))
               : visibleSkills.length === 0
                 ? h('div', { key: 'empty', style: S.emptyText }, label('noSkills'))
-                : h('div', { key: 'wrap', style: S.tableWrap }, h('div', { key: 'table', style: S.table }, [
-                    h('div', { key: 'head', style: S.th }, [
-                      h('span', { key: 'name' }, label('colName')),
-                      h('span', { key: 'source' }, label('colSource')),
-                      h('span', { key: 'provider' }, label('colProvider')),
-                      h('span', { key: 'model' }, label('colModel')),
-                      h('span', { key: 'user' }, label('colUser')),
-                      h('span', { key: 'action' }, label('colAction')),
-                    ]),
-                    ...visibleSkills.map((skill, index) => h('div', {
+                : h('div', { key: 'grid', style: S.cardGrid }, visibleSkills.map((skill, index) => {
+                    const enabled = isEnabled(skill)
+                    const summary = descriptions.get(skill.name)?.summary || label('noDescription')
+                    const extra = skill.description && skill.description !== summary
+                      ? skill.description
+                      : (skill.whenToUse || '')
+                    return h('article', {
                       key: `${index}:${skill.name}`,
-                      style: S.tr,
+                      style: enabled ? S.skillCard : { ...S.skillCard, ...S.skillCardOff },
                     }, [
-                      h('div', {
-                        key: 'name',
-                        style: S.nameCell,
-                        title: skill.description || skill.whenToUse || skill.name || undefined,
-                      }, [
-                        h('div', { key: 'n', style: S.nameText }, skill.name || '—'),
+                      h('div', { key: 'top', style: S.skillTop }, [
                         h('div', {
-                          key: 'p',
-                          style: S.pathText,
-                          title: skill.path || undefined,
-                        }, skill.path || '—'),
+                          key: 'nameBlock',
+                          style: S.skillNameBlock,
+                          title: skill.description || undefined,
+                        }, [
+                          h('div', { key: 'summary', style: S.skillSummary }, summary),
+                          h('div', { key: 'id', style: S.skillId }, skill.name || '—'),
+                        ]),
+                        groupOf(skill) ? h('span', { key: 'group', style: S.groupBadge }, groupOf(skill)) : null,
                       ]),
-                      h('div', {
-                        key: 'source',
-                        style: S.nameCell,
-                        title: [skill.source, skill.provider].filter(Boolean).join(' · ') || undefined,
-                      }, [
-                        h('div', { key: 's', style: S.td }, skill.source || '—'),
-                        h('div', { key: 'p', style: S.secondaryText }, skill.provider || '—'),
+                      extra ? h('div', { key: 'desc', style: S.skillMeta }, extra) : null,
+                      h('div', { key: 'meta', style: S.skillMetaRow }, [
+                        h('span', { key: 'state', style: enabled ? S.toggleOn : S.toggleOff },
+                          enabled ? label('enabled') : label('disabled')),
+                        h('span', { key: 'source', style: S.pill }, skill.source || '—'),
+                        h('span', { key: 'provider', style: S.pill }, skill.provider || '—'),
+                        !skill.path ? h('span', { key: 'noPath', style: S.pill }, label('noPath')) : null,
                       ]),
-                      h('div', { key: 'provider', style: S.td }, skill.provider || '—'),
-                      h('div', { key: 'model', style: S.td }, h(ToggleButton, {
-                        on: skill.modelInvocable === true,
-                        disabled: !!busy,
-                        ariaLabel: `${label('colModel')}: ${skill.name}`,
-                        labelOn: label('on'),
-                        labelOff: label('off'),
-                        onClick: () => toggle(skill, 'modelInvocable'),
-                      })),
-                      h('div', { key: 'user', style: S.td }, h(ToggleButton, {
-                        on: skill.userInvocable === true,
-                        disabled: !!busy,
-                        ariaLabel: `${label('colUser')}: ${skill.name}`,
-                        labelOn: label('on'),
-                        labelOff: label('off'),
-                        onClick: () => toggle(skill, 'userInvocable'),
-                      })),
-                      h('div', { key: 'action', style: { ...S.td, display: 'flex', gap: '6px' } }, [
+                      skill.path ? h('div', { key: 'path', style: S.skillId, title: skill.path }, skill.path) : null,
+                      h('div', { key: 'actions', style: S.skillActions }, [
+                        h(ToggleButton, {
+                          key: 'switch',
+                          on: enabled,
+                          disabled: !!busy || !skill.path,
+                          ariaLabel: `${skill.name}: ${enabled ? label('enabled') : label('disabled')}`,
+                          labelOn: label('disable'),
+                          labelOff: label('enable'),
+                          onClick: () => toggle(skill),
+                        }),
                         h('button', {
                           key: 'preview',
                           type: 'button',
@@ -735,8 +789,8 @@ window.__ModuleLoader__.load({
                           onClick: () => open(skill),
                         }, busy === `open:${skill.name}` ? label('opening') : label('open')),
                       ]),
-                    ])),
-                  ])),
+                    ])
+                  })),
             h('div', { key: 'note', style: S.note }, label('note')),
           ]),
           preview ? h('section', { key: 'preview', style: S.card }, [
@@ -775,16 +829,14 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'remote', 'remote.session'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, 'en', DICT.en))
-        ctx.effect(() => ctx.locale.register(NS, 'zh', DICT.zh))
-        ctx.effect(() => ctx.locale.register(NS, 'zh-CN', DICT.zh))
+        ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
 
         const t = ctx.locale.bind(NS)
         const label = makeLabel(t)
         const RawPanel = createPanel(ctx, label)
 
         function Panel() {
-          return h(PanelErrorBoundary, null, h(RawPanel))
+          return h(PanelErrorBoundary, { label }, h(RawPanel))
         }
 
         ctx.slots.inject('main', () => ctx.slots.register({
