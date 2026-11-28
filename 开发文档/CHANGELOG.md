@@ -1,5 +1,12 @@
 # 变更记录
 
+## 1.8.4 — 2026-11-28
+
+- `session-subagent-models`：Agent 首次调用委派工具且本会话还没有模型策略时，`tools/pre-execute` 会阻塞这次调用，通过 `userQuestions` 弹出可多选的模型列表。用户勾选后写入本会话策略，委派继续；不选或取消则拒绝本次调用并给出稳定错误码。
+- 策略仍为每会话一次；子代理自己调用委派工具、以及 `subagent_models` / `list_subagent_models` 工具本身不受门禁。并发委派共享同一个待答问题。
+- 新增 `test/subagent-gate.mjs` 覆盖首次询问、策略复用、空选择拒绝与子代理绕过。
+- 架构契约升到 v3，本条即 `架构契约` v3 的变更记录；新增 `tools/pre-execute` 与 `userQuestions.ask` 两个敏感点。
+
 ## 1.8.3 — 2026-11-28
 
 - 子包版本统一跟随根包版本。15 个子包的 `package.json` 全部改为 1.8.3，插件索引条目同步到 1.8.3。

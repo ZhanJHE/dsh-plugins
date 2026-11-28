@@ -1,6 +1,6 @@
 {
   "name": "@local/ck-control",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "private": true,
   "type": "module",
   "description": "ZhanJH的插件包控制面板：侧栏入口与逐个子包开关。",

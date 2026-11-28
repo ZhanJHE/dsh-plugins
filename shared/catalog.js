@@ -94,7 +94,7 @@ export const PRIVATE_SEAMS = Object.freeze([
 export const TOUCHPOINTS = Object.freeze([
   { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes', 'configEditor.configuration', 'cache v10'] },
   { plugin: 'opening-injections', surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'session.openWorkspacePath Remote', 'webServer route'] },
-  { plugin: 'session-subagent-models', surfaces: ['sidecar policy', 'command registration', 'tool registration', 'llm service', 'subagent.maxActiveSubagents'] },
+  { plugin: 'session-subagent-models', surfaces: ['sidecar policy', 'command registration', 'tool registration', 'llm service', 'subagent.maxActiveSubagents', 'tools/pre-execute waterfall', 'userQuestions.ask'] },
   { plugin: 'model-selector-bigger', surfaces: ['conversation.input.model slot', 'modelDirectories service', 'portal to body'] },
   { plugin: 'reasoning-effort', surfaces: ['conversation.input.left slot', 'webServer routes', 'projections', 'direct DOM writes'] },
   { plugin: 'prompt-enhancer', surfaces: ['webServer route', 'llm.stream', 'requestContext/Header', 'composer dock slot'] },

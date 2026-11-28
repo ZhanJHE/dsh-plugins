@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-token-usage",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "private": true,
   "type": "module",
   "description": "Counts token consumption by API endpoint and model, across every Session and subagent: a bottom status strip for today plus a panel with a model ranking, a two-level endpoint table and daily history.",

@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 2
+export const CONTRACT_VERSION = 3
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -72,7 +72,7 @@ export const SUBPACKAGES = Object.freeze([
   {
     id: 'session-subagent-models-host', dir: 'session-subagent-models', client: true, disabled: false, togglable: true,
     surfaces: ['sidecar policy', 'command registration', 'tool registration', 'llm service',
-      'subagent.maxActiveSubagents', 'storageDomain spec'],
+      'subagent.maxActiveSubagents', 'storageDomain spec', 'tools/pre-execute waterfall', 'userQuestions.ask'],
   },
   {
     id: 'reasoning-effort', dir: 'reasoning-effort', client: true, disabled: true, togglable: true,
