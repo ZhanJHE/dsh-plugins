@@ -1,6 +1,6 @@
 {
   "name": "@local/local-cli-bridge",
-  "version": "0.1.0",
+  "version": "1.8.3",
   "private": true,
   "type": "module",
   "description": "Loopback bridge for driving the live Desktop sessions from a command line.",

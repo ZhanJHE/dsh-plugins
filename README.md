@@ -56,7 +56,7 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 ## 结构
 
 - `cordis.patch.yml`：唯一 patch layer，15 条 `insert`。`name` 指向子包的 `index.js`，不能用目录路径，Node ESM 不支持目录导入。
-- `plugins/`：15 个子包，各自保留 `package.json`、locale、图标和源码。Client 模块 id 与子包名一致。
+- `plugins/`：15 个子包，各自保留 `package.json`、locale、图标和源码。Client 模块 id 与子包名一致。子包版本统一跟随根包版本，升版时跑 `npm run version:sync`。
 - `备份/旧插件/`：迁移前的 10 份原始源码，未修改。只在本地保留，不随 packed bundle 发布。
 - `shared/`：Host 侧共享层，Client 模块图不能 import。`http.js` 统一 Web 路由鉴权、输入校验与错误脱敏；`compat.js` 提供路径解析与旧 sidecar 一次性迁移；`catalog.js` 是 DSH 版本敏感字符串的人工核对清单，不参与运行时，Host 尽量引用而不是复制字面量。
 - `architecture/contract.mjs`：唯一架构契约；子包清单、敏感面和豁免理由都在这里。

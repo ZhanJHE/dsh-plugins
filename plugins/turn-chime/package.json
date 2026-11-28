@@ -1,6 +1,6 @@
 {
   "name": "@local/turn-chime",
-  "version": "1.0.0",
+  "version": "1.8.3",
   "private": true,
   "type": "module",
   "description": "Chime and desktop notification when a turn finishes while the app is in the background.",

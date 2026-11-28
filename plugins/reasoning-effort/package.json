@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-reasoning-effort",
-  "version": "1.1.0",
+  "version": "1.8.3",
   "private": true,
   "type": "module",
   "description": "Quick reasoning-effort switcher in the composer: change the current Session's thinking level without leaving the chat, for any provider that declares effort levels.",
