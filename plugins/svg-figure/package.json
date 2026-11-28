@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-svg-figure",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "private": true,
   "type": "module",
   "description": "Renders SVG figures inline in the DSH chat with an image/source toggle.",

@@ -11,12 +11,15 @@
 import { dshHome, importLegacySidecar } from '../../shared/compat.js'
 
 export const name = 'session-subagent-models-host'
-export const inject = ['commands', 'tools', 'storageDomain', 'llm']
+export const inject = ['commands', 'tools', 'storageDomain', 'llm', 'userQuestions']
 
 const LEGACY_POLICY_FILE = `${dshHome()}/dsh-subagent-models-policies.json`
 const USAGE = 'Usage: /subagent-models [--json] [provider/model ...]'
 const DOMAIN_NAME = 'subagent_model_policies'
 const TABLE_NAME = 'policies'
+/** All model-facing delegation tools are gated; other tools never are. */
+const DELEGATION_TOOL = /^subagent(?:[_-]|$)/u
+const MODEL_QUESTION_ID = 'subagent-models'
 
 /**
  * The domain layer calls `valueSchema.parse` on stored records when it opens.
@@ -194,6 +197,111 @@ export function apply(ctx) {
       return routes
     })
   }
+
+  const routeKey = route => `${route.provider}/${route.model}`
+
+  /** Exact routes currently offered by the live LLM catalog. */
+  async function availableRoutes(signal) {
+    const llm = ctx.get('llm')
+    if (llm === undefined) return []
+    const routes = []
+    for (const provider of llm.listProviders()) {
+      if (signal?.aborted) return routes
+      let models
+      try {
+        models = await llm.listModels(provider.id)
+      } catch (error) {
+        console.error(`[session-subagent-models] cannot list models for ${provider.id}:`, error)
+        continue
+      }
+      for (const model of models ?? []) {
+        if (model?.id) routes.push({ provider: provider.id, model: model.id })
+      }
+    }
+    return routes
+  }
+
+  /**
+   * Blocking human question shown when an Agent delegates before this session
+   * has a model policy. The answer writes the same once-per-session policy as
+   * the command and the composer button.
+   */
+  async function requestPolicy(session, agent, signal) {
+    const routes = await availableRoutes(signal)
+    if (routes.length === 0) {
+      throw new PolicyError('no_routes', 'No LLM routes are available for subagents.')
+    }
+    const byLabel = new Map(routes.map(route => [routeKey(route), route]))
+    const answer = await ctx.userQuestions.ask({
+      agent,
+      signal,
+      questions: [{
+        id: MODEL_QUESTION_ID,
+        question: 'Agent 请求委派子代理。请选择本会话允许子代理使用的模型（可多选）。',
+        detail: '勾选后本次委派会继续；不勾选则取消。每个会话只能设置一次，之后请新建会话再改。',
+        multiSelect: true,
+        options: routes.map(route => ({ label: routeKey(route), description: `${route.provider} · ${route.model}` })),
+      }],
+    })
+    const item = (answer?.answers ?? []).find(entry => entry?.id === MODEL_QUESTION_ID)
+    const chosen = []
+    for (const label of item?.selected ?? []) {
+      const route = byLabel.get(label)
+      if (route !== undefined && !chosen.some(existing => routeKey(existing) === label)) chosen.push(route)
+    }
+    if (chosen.length === 0) {
+      throw new PolicyError('no_routes', '没有选择子代理模型，本次委派已取消。')
+    }
+    await validateRoutes(ctx, chosen, signal)
+    await writePolicy(session, chosen, signal)
+    return chosen
+  }
+
+  /** One pending question per session; concurrent delegations share it. */
+  const selectionInFlight = new Map()
+
+  ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
+    const agent = exec.agent
+    if (agent === undefined || !DELEGATION_TOOL.test(exec.name)) return next()
+    // These are the policy tools themselves, not delegation tools.
+    if (exec.name === 'subagent_models' || exec.name === 'list_subagent_models') return next()
+    const session = agent.session
+    if (session === undefined || optionalSessionKey(session) === undefined) return next()
+    if (session.header?.origin === 'subagent') return next()
+    try {
+      if (await readPolicy(session) !== undefined) return next()
+    } catch (error) {
+      console.error('[session-subagent-models] cannot read the session policy:', error)
+      return {
+        kind: 'deny',
+        reason: '无法读取本会话的子代理模型策略，本次委派已取消。',
+        info: { name: 'SubagentModelSelection', code: 'policy_unavailable' },
+      }
+    }
+
+    const key = sessionKey(session)
+    let pending = selectionInFlight.get(key)
+    if (pending === undefined) {
+      pending = requestPolicy(session, agent, exec.signal)
+      selectionInFlight.set(key, pending)
+      void pending.finally(() => selectionInFlight.delete(key)).catch(() => {})
+    }
+    try {
+      await pending
+    } catch (error) {
+      const known = error instanceof PolicyError
+      if (!known) console.error('[session-subagent-models] model selection prompt failed:', error)
+      return {
+        kind: 'deny',
+        reason: known ? error.message : '无法记录子代理模型策略，本次委派已取消。',
+        info: {
+          name: 'SubagentModelSelection',
+          code: known ? error.code : 'internal',
+        },
+      }
+    }
+    return next()
+  }))
 
   domainPromise = ctx.storageDomain.open(POLICY_SPEC)
   domainReady = (async () => {

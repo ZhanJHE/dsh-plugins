@@ -24,7 +24,7 @@
 | `plugins/ps-inventory` | `ps-inventory` | 新增 | 左侧栏入口：只读统计 PowerShell 命令、模块、PATH、工具与已安装包 |
 | `plugins/opening-injections` | `opening-injections` | 启用 | 查看会话首请求前模型收到的全部注入 |
 | `plugins/model-selector-bigger` | `model-selector-bigger` | 启用 | 替换模型菜单为分组大窗口浏览器 |
-| `plugins/session-subagent-models` | `session-subagent-models-host` | 启用 | 会话子代理功能增强：模型路由 + 并发上限设置 |
+| `plugins/session-subagent-models` | `session-subagent-models-host` | 启用 | 会话子代理功能增强：首次委派前勾选模型路由 + 并发上限设置 |
 | `plugins/reasoning-effort` | `reasoning-effort` | 停用 | composer 里快速切换推理强度 |
 | `plugins/ollama-local` | `llm-ollama-local` | 停用 | 注册本机 Ollama 为 LLM provider |
 | `plugins/local-cli-bridge` | `local-cli-bridge` | 停用 | 命令行向活会话投文本并读回答 |
@@ -32,6 +32,8 @@
 | `plugins/ck-control` | `ck-control` | 新增 | 侧栏入口与逐个子包开关 |
 
 停用的 4 项在 `cordis.patch.yml` 里写了 `disabled: true`，行没有删。要启用时删掉对应的 `disabled: true` 即可。
+
+「会话子代理功能增强」启用后，Agent 首次调用委派工具时若本会话还没有模型策略，会先弹出模型多选列表让用户勾选。勾选写入本会话策略，委派继续；不选则取消该次调用。策略每会话只写一次，要换模型请新建会话。子代理自己调用委派工具不受此门禁。
 
 ## 安装
 

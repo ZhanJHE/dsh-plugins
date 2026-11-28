@@ -1,6 +1,6 @@
 {
   "name": "@local/prompt-enhancer",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "private": true,
   "type": "module",
   "description": "Adds an Enhance prompt button under the composer that rewrites the draft with the Session's current model.",
