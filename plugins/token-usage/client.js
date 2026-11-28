@@ -16,9 +16,22 @@ window.__ModuleLoader__.load({
     const ROUTE_TODAY = '/dsh-token-usage/today'
     const ROUTE_SOURCES = '/dsh-token-usage/sources'
     const PANEL_KEY = 'token-usage'
-    const STRIP_POLL_MS = 8000
-    const HISTORY_POLL_MS = 60000
+    // Live updates come from forwarded session activity; no polling timer.
+    const REFRESH_DEBOUNCE_MS = 120
     const SELECT_SEP = '\t'
+
+    // One debounced signal shared by the strip and the panel: any session
+    // settling a turn asks every mounted consumer to read the host aggregate
+    // once, instead of polling every few seconds.
+    const refreshListeners = new Set()
+    let refreshTimer
+    function requestRefresh() {
+      if (refreshTimer !== undefined) return
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined
+        for (const listener of [...refreshListeners]) listener()
+      }, REFRESH_DEBOUNCE_MS)
+    }
 
     const RANGES = [7, 30, 90, 180, 365]
 
@@ -32,6 +45,13 @@ window.__ModuleLoader__.load({
       { key: 'inputMiss', labelKey: 'miss', color: '#A57E4F', width: 1.3, opacity: 0.95 },
       { key: 'output', labelKey: 'output', color: '#5F8F79', width: 1.3, opacity: 0.95 },
       { key: 'total', labelKey: 'total', color: 'var(--dsw-alias-brand-primary)', width: 1.8, opacity: 0.95 },
+    ]
+
+    /** Pie palette: distinct mid-tones, one per model, reused cyclically. */
+    const PIE_COLORS = [
+      '#5B8DB8', '#B97A4E', '#6B9B6E', '#9B72A8', '#C06B6B',
+      '#7FA9A0', '#A39A55', '#8E83A8', '#B48F6C', '#6E7E9B',
+      '#8FA05C', '#A9768C',
     ]
 
     const DICT = {
@@ -60,18 +80,21 @@ window.__ModuleLoader__.load({
         range365: '1 year',
         note: 'Counted from every committed model request. Input characters are the request context at call time; output characters are the generated text.',
         sourcesTitle: 'By endpoint / model',
-        sourcesAll: 'All endpoints',
+        clearHighlight: 'Clear highlight',
+        loading: 'Loading…',
         endpoint: 'Endpoint',
         addressUnknown: 'address not recorded',
         requests: 'Requests',
         share: 'Share',
         cacheHit: 'Cache hit',
-        sourceNote: 'Two-level grouping: each endpoint expands to the models it served. Click an endpoint or a model row to filter the chart and stat tiles; the ranking above merges the same model across all endpoints. Renaming a provider route does not split history when its address is unchanged.',
+        sourceNote: 'Two-level grouping: each endpoint expands to the models it served. Rows are informational; the ranking and every chart always cover all APIs. Renaming a provider route does not split history when its address is unchanged.',
         modelsTitle: 'By model',
         model: 'Model',
         expand: 'Expand models',
         collapse: 'Collapse models',
-        modelNote: 'The ranking merges the same model across every endpoint, sorted by total tokens. Use the table below to see which endpoint served each model.',
+        modelNote: 'The ranking merges the same model across every endpoint, sorted by total tokens. Rows highlight only; the totals and charts stay on all APIs.',
+        shareTitle: 'Actual model share',
+        shareNote: 'Share of total tokens in the selected range. The same model is merged across all endpoints; the sum of every slice is the total above.',
       },
       zh: {
         title: '今日 Token',
@@ -98,18 +121,21 @@ window.__ModuleLoader__.load({
         range365: '近一年',
         note: '统计口径为每次已提交的模型请求。输入字符是调用时的请求上下文字符数，输出字符是生成文本的字符数。',
         sourcesTitle: '按接入点 / 模型',
-        sourcesAll: '全部接入点',
+        clearHighlight: '清除高亮',
+        loading: '加载中…',
         endpoint: '接入点',
         addressUnknown: '地址未记录',
         requests: '请求',
         share: '占比',
         cacheHit: '缓存命中',
-        sourceNote: '二级统计：按接入点分组，展开后是该接入点用到的模型。点接入点或模型行可把曲线和统计切到该范围；“全部”清除筛选。路由改名但地址不变时不会拆开历史。',
+        sourceNote: '二级统计：按接入点分组，展开后是该接入点用到的模型。表格行只做高亮，统计与图表始终是全部接入点汇总。路由改名但地址不变时不会拆开历史。',
         modelsTitle: '模型排行',
         model: '模型',
         expand: '展开模型',
         collapse: '收起模型',
-        modelNote: '排行把所有接入点上的同名模型合并统计，按总 token 排序。下方表格可看每个接入点分别用了哪些模型。',
+        modelNote: '排行把所有接入点上的同名模型合并统计，按总 Token 排序。点行只做高亮，统计卡片与曲线不随点击切换。',
+        shareTitle: '模型实际占比',
+        shareNote: '按所选区间的总 Token 计算，同名模型跨全部接入点合并，所有扇区相加等于上方总数。',
       },
     }
 
@@ -205,7 +231,11 @@ window.__ModuleLoader__.load({
         display: 'flex',
         flexDirection: 'column',
         gap: '14px',
-        minHeight: '100%',
+        flex: '1 1 auto',
+        height: '100%',
+        minHeight: 0,
+        overflowY: 'auto',
+        overflowX: 'auto',
         boxSizing: 'border-box',
         padding: '12px 24px 28px',
         paddingTop: 'calc(var(--dsh-frame-top-clearance, 48px) + 12px)',
@@ -283,6 +313,74 @@ window.__ModuleLoader__.load({
         borderRadius: '12px',
         background: 'var(--dsw-alias-bg-layer-1)',
         padding: '10px 12px 6px',
+      },
+      pieCard: {
+        border: '1px solid var(--dsw-alias-border-l1)',
+        borderRadius: '12px',
+        background: 'var(--dsw-alias-bg-layer-1)',
+        padding: '10px 12px 8px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '6px',
+      },
+      pieTitle: {
+        fontSize: '12px',
+        fontWeight: 600,
+        color: 'var(--dsw-alias-label-primary)',
+      },
+      pieBody: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '18px',
+        flexWrap: 'wrap',
+      },
+      pieLegend: {
+        flex: '1 1 260px',
+        minWidth: '220px',
+        maxHeight: '220px',
+        overflowY: 'auto',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '2px',
+      },
+      pieLegendHead: {
+        display: 'grid',
+        gridTemplateColumns: '10px minmax(0, 1fr) 62px 50px',
+        gap: '8px',
+        padding: '0 4px 2px',
+        fontSize: '11px',
+        color: 'var(--dsw-alias-label-secondary)',
+      },
+      pieLegendRow: {
+        display: 'grid',
+        gridTemplateColumns: '10px minmax(0, 1fr) 62px 50px',
+        gap: '8px',
+        alignItems: 'center',
+        padding: '2px 4px',
+        borderRadius: '6px',
+        fontSize: '12px',
+        fontVariantNumeric: 'tabular-nums',
+      },
+      pieSwatch: {
+        width: '8px',
+        height: '8px',
+        borderRadius: '2px',
+      },
+      pieLegendName: {
+        minWidth: 0,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        color: 'var(--dsw-alias-label-primary)',
+      },
+      pieLegendValue: {
+        textAlign: 'right',
+        color: 'var(--dsw-alias-label-secondary)',
+      },
+      pieLegendPercent: {
+        textAlign: 'right',
+        color: 'var(--dsw-alias-label-primary)',
+        fontWeight: 500,
       },
       sourceCard: {
         border: '1px solid var(--dsw-alias-border-l1)',
@@ -392,6 +490,12 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-secondary)',
         lineHeight: '16px',
       },
+      emptyCard: {
+        textAlign: 'center',
+        padding: '48px 0',
+        color: 'var(--dsw-alias-label-secondary)',
+        fontSize: '12px',
+      },
     }
 
     function makeLabel(t) {
@@ -447,8 +551,14 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function usePolledJson(url, intervalMs) {
+    function useLiveJson(url) {
       const [state, setState] = React.useState({ data: null, failed: false })
+      const [revision, setRevision] = React.useState(0)
+      React.useEffect(() => {
+        const listener = () => setRevision(value => value + 1)
+        refreshListeners.add(listener)
+        return () => { refreshListeners.delete(listener) }
+      }, [])
       React.useEffect(() => {
         let stopped = false
         let inFlight = false
@@ -467,12 +577,10 @@ window.__ModuleLoader__.load({
           }
         }
         tick()
-        const timer = setInterval(tick, intervalMs)
         return () => {
           stopped = true
-          clearInterval(timer)
         }
-      }, [url, intervalMs])
+      }, [url, revision])
       return state
     }
 
@@ -655,6 +763,118 @@ window.__ModuleLoader__.load({
       ])
     }
 
+    /** Pie chart: each model's share of the total tokens in the range. */
+    function PieChart({ rows, tr }) {
+      const [hover, setHover] = React.useState(null)
+      const items = (rows || [])
+        .map((row) => ({ row, value: Math.max(0, Number(row.total) || 0) }))
+        .filter((entry) => entry.value > 0)
+      const grand = items.reduce((sum, entry) => sum + entry.value, 0)
+
+      if (items.length === 0 || grand <= 0) {
+        return h('div', {
+          style: { textAlign: 'center', padding: '24px 0', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' },
+        }, tr('noData'))
+      }
+
+      const cx = 100
+      const cy = 100
+      const radius = 82
+      let cursor = -Math.PI / 2
+      const slices = items.map((entry, index) => {
+        const sweep = (entry.value / grand) * Math.PI * 2
+        const start = cursor
+        const end = start + sweep
+        cursor = end
+        const point = (angle) => [
+          (cx + radius * Math.cos(angle)).toFixed(2),
+          (cy + radius * Math.sin(angle)).toFixed(2),
+        ]
+        const [x1, y1] = point(start)
+        const [x2, y2] = point(end)
+        const share = entry.value / grand
+        const mid = (start + end) / 2
+        return {
+          ...entry,
+          id: entry.row.key === undefined ? `model-${index}` : entry.row.key,
+          index,
+          color: PIE_COLORS[index % PIE_COLORS.length],
+          path: `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${sweep > Math.PI ? 1 : 0} 1 ${x2} ${y2} Z`,
+          share,
+          labelX: (cx + radius * 0.62 * Math.cos(mid)).toFixed(2),
+          labelY: (cy + radius * 0.62 * Math.sin(mid)).toFixed(2),
+        }
+      })
+
+      const sliceNode = (slice) => h(slices.length === 1 ? 'circle' : 'path', {
+        key: `slice-${slice.id}`,
+        ...(slices.length === 1 ? { cx, cy, r: radius } : { d: slice.path }),
+        fill: slice.color,
+        opacity: hover === null || hover === slice.id ? 1 : 0.32,
+        stroke: 'var(--dsw-alias-bg-layer-1)',
+        strokeWidth: 1,
+        onPointerEnter: () => setHover(slice.id),
+        onPointerLeave: () => setHover(null),
+      }, [
+        h('title', { key: 'tip' }, `${slice.row.label || slice.row.model}: ${exact(slice.row.total)} (${(slice.share * 100).toFixed(1)}%)`),
+      ])
+
+      const chart = h('svg', {
+        viewBox: '0 0 200 200',
+        width: 200,
+        height: 200,
+        style: { flex: '0 0 200px', display: 'block' },
+        role: 'img',
+        'aria-label': tr('shareTitle'),
+      }, [
+        ...slices.map(sliceNode),
+        ...slices.filter((slice) => slice.share >= 0.08).map((slice) => h('text', {
+          key: `label-${slice.id}`,
+          x: slice.labelX,
+          y: slice.labelY,
+          textAnchor: 'middle',
+          dominantBaseline: 'middle',
+          fontSize: 10,
+          fontWeight: 600,
+          fill: '#FFFFFF',
+          stroke: 'rgba(0,0,0,0.35)',
+          strokeWidth: 2,
+          paintOrder: 'stroke',
+          pointerEvents: 'none',
+        }, `${(slice.share * 100).toFixed(0)}%`)),
+      ])
+
+      const legendHead = h('div', { key: 'head', style: styles.pieLegendHead }, [
+        h('span', { key: 'sw' }),
+        h('span', { key: 'name' }, tr('model')),
+        h('span', { key: 'value', style: styles.sourceNumber }, tr('total')),
+        h('span', { key: 'pct', style: styles.sourceNumber }, tr('share')),
+      ])
+      const legendRows = slices.map((slice) => h('div', {
+        key: `legend-${slice.id}`,
+        role: 'img',
+        tabIndex: 0,
+        'aria-label': `${slice.row.label || slice.row.model}: ${exact(slice.row.total)} ${(slice.share * 100).toFixed(1)}%`,
+        style: {
+          ...styles.pieLegendRow,
+          background: hover === slice.id ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
+        },
+        onPointerEnter: () => setHover(slice.id),
+        onPointerLeave: () => setHover(null),
+        onFocus: () => setHover(slice.id),
+        onBlur: () => setHover(null),
+        title: `${slice.row.label || slice.row.model}: ${exact(slice.row.total)} (${(slice.share * 100).toFixed(1)}%)`,
+      }, [
+        h('span', { key: 'sw', style: { ...styles.pieSwatch, background: slice.color } }),
+        h('span', { key: 'name', style: styles.pieLegendName }, slice.row.label || slice.row.model),
+        h('span', { key: 'value', style: styles.pieLegendValue }, compact(slice.row.total)),
+        h('span', { key: 'pct', style: styles.pieLegendPercent }, `${(slice.share * 100).toFixed(1)}%`),
+      ]))
+      const legend = h('div', { style: styles.pieLegend }, [legendHead, ...legendRows])
+
+      return h('div', { style: styles.pieBody }, [chart, legend])
+    }
+
     /** Ranking of one model across all endpoints. */
     function ModelRankTable({ rows, activeKey, onSelect, t }) {
       const label = makeLabel(t)
@@ -833,7 +1053,7 @@ window.__ModuleLoader__.load({
     function createStrip(t, openPanel) {
       const label = makeLabel(t)
       return function TokenUsageStrip() {
-        const { data, failed } = usePolledJson(ROUTE_TODAY, STRIP_POLL_MS)
+        const { data, failed } = useLiveJson(ROUTE_TODAY)
         const totals = data || {}
         const pending = !data
         const title = data
@@ -885,7 +1105,7 @@ window.__ModuleLoader__.load({
         const [range, setRange] = React.useState(RANGES[1])
         const [selected, setSelected] = React.useState(null)
         const url = `${ROUTE_SOURCES}?days=${range}`
-        const { data, failed } = usePolledJson(url, HISTORY_POLL_MS)
+        const { data, failed } = useLiveJson(url)
         const endpoints = (data && data.endpoints) || []
         const models = (data && data.models) || []
         const allRows = [...models]
@@ -894,20 +1114,9 @@ window.__ModuleLoader__.load({
           if (Array.isArray(endpoint.models)) allRows.push(...endpoint.models)
         }
         const activeRow = selected ? allRows.find((row) => row.selectKey === selected) || null : null
-        const points = activeRow ? (activeRow.series || []) : ((data && data.points) || [])
-        const totals = activeRow
-          ? {
-              total: activeRow.total,
-              inputMiss: activeRow.inputMiss,
-              inputHit: activeRow.inputHit,
-              output: activeRow.output,
-              chars: activeRow.inputChars + activeRow.outputChars,
-              tokensPerChar: activeRow.inputChars + activeRow.outputChars > 0
-                ? activeRow.total / (activeRow.inputChars + activeRow.outputChars)
-                : 0,
-              dailyAverage: points.length > 0 ? activeRow.total / points.length : 0,
-            }
-          : ((data && data.totals) || {})
+        // Stats and charts always cover all APIs; a table row is only a highlight.
+        const points = (data && data.points) || []
+        const totals = (data && data.totals) || {}
 
         // Every state-dependent property is written in both states, so nothing is
         // ever "left over" from the previously selected chip. No border is drawn at
@@ -948,6 +1157,20 @@ window.__ModuleLoader__.load({
         return h('div', { style: styles.page }, [
           h('div', { key: 'header', style: styles.header }, [
             h('span', { key: 'title', style: styles.headerTitle }, label('panelTitle')),
+            activeRow
+              ? h('span', {
+                  key: 'active',
+                  style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' },
+                }, `· ${activeRow.label || activeRow.model}`)
+              : null,
+            activeRow
+              ? h('button', {
+                  key: 'clear',
+                  type: 'button',
+                  style: { ...styles.stripButton, marginLeft: 0 },
+                  onClick: () => setSelected(null),
+                }, label('clearHighlight'))
+              : null,
             h('span', { key: 'spacer', style: styles.headerSpacer }),
             data && data.scanning
               ? h('span', { key: 'scan', style: { fontSize: '12px', color: 'var(--dsw-alias-state-warn-primary)' } }, label('scanning'))
@@ -970,6 +1193,24 @@ window.__ModuleLoader__.load({
                 ? ratio(stat.value)
                 : compact(stat.value),
           }))),
+          h('div', { key: 'chart', style: styles.chartCard }, [
+            !data
+              ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
+              : failed
+                ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+                : points.length > 0 && (totals.total > 0)
+                  ? h(BarChart, { key: 'bars', points, ariaLabel: label('total'), tr: label })
+                  : h('div', { key: 'empty', style: styles.emptyCard }, label('noData')),
+          ]),
+          h('div', { key: 'share', style: styles.pieCard }, [
+            h('div', { key: 'title', style: styles.pieTitle }, label('shareTitle')),
+            !data
+              ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
+              : failed
+                ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+                : h(PieChart, { key: 'pie', rows: models, tr: label }),
+            h('div', { key: 'shareNote', style: styles.note }, label('shareNote')),
+          ]),
           h('div', { key: 'models', style: styles.sourceCard }, [
             h('div', {
               key: 'head',
@@ -998,21 +1239,6 @@ window.__ModuleLoader__.load({
                 key: 'title',
                 style: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
               }, label('sourcesTitle')),
-              activeRow
-                ? h('span', {
-                    key: 'active',
-                    style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' },
-                  }, `· ${activeRow.label}`)
-                : null,
-              h('span', { key: 'spacer', style: { flex: '1 1 auto' } }),
-              activeRow
-                ? h('button', {
-                    key: 'reset',
-                    type: 'button',
-                    style: styles.stripButton,
-                    onClick: () => setSelected(null),
-                  }, label('sourcesAll'))
-                : null,
             ]),
             h(SourcesTable, {
               key: 'table',
@@ -1022,14 +1248,6 @@ window.__ModuleLoader__.load({
               t,
             }),
             h('div', { key: 'sourceNote', style: styles.note }, label('sourceNote')),
-          ]),
-          h('div', { key: 'chart', style: styles.chartCard }, [
-            points.length > 0 && (totals.total > 0)
-              ? h(BarChart, { key: 'bars', points, ariaLabel: label('total'), tr: label })
-              : h('div', {
-                  key: 'empty',
-                  style: { textAlign: 'center', padding: '48px 0', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' },
-                }, label('noData')),
           ]),
           h('div', { key: 'note', style: styles.note }, label('note')),
         ])
@@ -1054,11 +1272,33 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'layout'],
+      inject: ['slots', 'locale', 'layout', 'remote'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, 'en', DICT.en))
-        ctx.effect(() => ctx.locale.register(NS, 'zh', DICT.zh))
-        ctx.effect(() => ctx.locale.register(NS, 'zh-CN', DICT.zh))
+        ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
+
+        ctx.effect(() => {
+          // Turn completion is the only durable boundary that refreshes usage
+          // aggregated from all Sessions; see the explicit DATA-01 waiver.
+          const stopStatus = ctx.remote.$on('api-session/status', (_sessionId, running) => {
+            if (!running) requestRefresh()
+          })
+          const stopActivity = ctx.remote.$on('api-session/activity', () => requestRefresh())
+          const stopReset = ctx.on('connection/reset', requestRefresh)
+          const onVisible = () => {
+            if (document.visibilityState === 'visible') requestRefresh()
+          }
+          document.addEventListener('visibilitychange', onVisible)
+          return () => {
+            stopStatus()
+            stopActivity()
+            stopReset()
+            document.removeEventListener('visibilitychange', onVisible)
+            if (refreshTimer !== undefined) {
+              clearTimeout(refreshTimer)
+              refreshTimer = undefined
+            }
+          }
+        })
 
         const t = ctx.locale.bind(NS)
         const openPanel = () => {

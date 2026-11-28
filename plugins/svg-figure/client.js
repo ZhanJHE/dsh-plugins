@@ -358,7 +358,7 @@ window.__ModuleLoader__.load({
 
       if (failed || clean === '') {
         const note = failed
-          ? resultText(block) || translate('card.failed')
+          ? translate('card.failed')
           : translate('card.empty');
         const fileOnly = !failed && source === '' && typeof args.path === 'string' && args.path.trim() !== '';
         return h(React.Fragment, null,

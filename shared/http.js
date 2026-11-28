@@ -98,7 +98,14 @@ export function rejectionStatus(ctx, req) {
   }
   const rejection = connection.requestRejection({ headers: req.headers })
   if (rejection !== undefined) return rejection
-  const origin = req.headers?.origin
+  const headers = req.headers || {}
+  // A browser that declares a cross-site fetch is rejected even if its Origin
+  // happens to string-match the local server origin.
+  const site = headers['sec-fetch-site']
+  if (typeof site === 'string' && site.trim().toLowerCase() === 'cross-site') {
+    return STATUS_BY_CODE.forbidden
+  }
+  const origin = headers.origin
   if (typeof origin === 'string' && origin !== '') {
     let expected
     try {
@@ -106,10 +113,22 @@ export function rejectionStatus(ctx, req) {
     } catch {
       expected = undefined
     }
-    if (typeof expected === 'string' && expected !== '' && origin !== expected) {
-      return STATUS_BY_CODE.forbidden
+    if (typeof expected === 'string' && expected !== '') {
+      let normalizedOrigin
+      let normalizedExpected
+      try {
+        // Compare origins, not raw strings: trailing slashes and default ports
+        // are equivalent (`http://127.0.0.1:13143/` vs `http://127.0.0.1:13143`).
+        normalizedOrigin = new URL(origin).origin
+        normalizedExpected = new URL(expected).origin
+      } catch {
+        // An Origin that is not a URL cannot be admitted.
+        return STATUS_BY_CODE.forbidden
+      }
+      if (normalizedOrigin !== normalizedExpected) return STATUS_BY_CODE.forbidden
     }
   }
+  // No Origin: an ordinary direct connection, which stays allowed.
   return undefined
 }
 

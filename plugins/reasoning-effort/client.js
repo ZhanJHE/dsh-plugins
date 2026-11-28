@@ -42,11 +42,11 @@ window.__ModuleLoader__.load({
         changeFailed: 'The thinking level could not be changed. Please retry.',
       },
       zh: {
-        label: '思考',
+        label: '推理',
         modelDefault: '默认',
-        tip: '本会话的思考强度，从下一次请求开始生效。',
-        unsupported: '当前模型没有声明思考强度，请求使用服务商默认值。',
-        changeFailed: '思考强度没有改成功，请重试。',
+        tip: '本会话的推理强度，从下一次请求开始生效。',
+        unsupported: '当前模型没有声明推理强度，请求使用服务商默认值。',
+        changeFailed: '切换失败，请重试。',
       },
     }
 

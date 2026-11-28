@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "ZhanJH plugin suite controls",
-    "description": "Sidebar entry and per-subpackage switches for ZhanJH的插件包."
+    "description": "Sidebar entry with per-subpackage switches."
   }
 }

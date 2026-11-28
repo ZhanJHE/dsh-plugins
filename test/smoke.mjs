@@ -26,7 +26,14 @@ for (const [locale, title] of [['en', 'ZhanJH plugin suite'], ['zh', 'ZhanJH的�
   check(meta?.title === title, `locale/${locale}.json meta.title`)
   check(typeof meta?.description === 'string' && meta.description.length > 0, `locale/${locale}.json meta.description`)
 }
+for (const locale of ['en', 'zh']) {
+  const meta = readJson(`locale/${locale}.json`).meta
+  check(meta?.detail === 'docs/DETAIL.md', `locale/${locale}.json meta.detail`)
+}
+check(existsSync(join(root, 'docs/DETAIL.md')), 'bundle detail document exists')
 check(existsSync(join(root, 'icon.svg')), 'icon.svg exists')
+check(typeof manifest.engines?.dsh === 'string' && manifest.engines.dsh.startsWith('>='), 'engines.dsh declares a compatible range')
+check((manifest.files ?? []).includes('docs'), 'files[] includes the detail document')
 
 // 3. Patch rows: ids, relative names, disabled set, ollama config.
 const patch = readText('cordis.patch.yml')
@@ -43,8 +50,10 @@ const expected = [
   ['token-usage', false],
   ['skills-manager', false],
   ['mcp-console', false],
+  ['ps-inventory', false],
   ['opening-injections', false],
   ['model-selector-bigger', false],
+  ['model-atlas', false],
   ['session-subagent-models-host', false],
   ['reasoning-effort', true],
   ['llm-ollama-local', true],
@@ -68,7 +77,7 @@ check(ollama?.block.includes('qwen3.5-local:4b'), 'ollama config: models')
 // 4. Subpackages: names, client ids, locale and icon exports.
 const pluginDirs = readdirSync(join(root, 'plugins'), { withFileTypes: true })
   .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
-check(pluginDirs.length === 13, `subpackage count: got ${pluginDirs.length}`)
+check(pluginDirs.length === 15, `subpackage count: got ${pluginDirs.length}`)
 let clientCount = 0
 for (const dir of pluginDirs) {
   const base = join(root, 'plugins', dir)
@@ -86,7 +95,7 @@ for (const dir of pluginDirs) {
       `${dir} client module id equals package name`)
   }
 }
-check(clientCount === 11, `client subpackages: got ${clientCount}, expected 11`)
+check(clientCount === 13, `client subpackages: got ${clientCount}, expected 13`)
 
 // 5. Control panel wiring.
 check(existsSync(join(root, 'shared', 'modules.js')), 'shared/modules.js exists')
@@ -209,6 +218,18 @@ check(!skillsHost.includes('resolveCwd') && !skillsHost.includes('workingDirecto
 const skillsClient = stripComments(readText('plugins/skills-manager/client.js'))
 check(!skillsClient.includes('data.cwd') && !/\bcwd\s*:/u.test(skillsClient),
   'skills-manager Client does not render a working directory')
+check(skillsClient.includes('describeSkill(') && skillsClient.includes('【([^】]+)】'),
+  'skills-manager parses the Chinese group and summary from descriptions')
+check(skillsClient.includes('BUILTIN_LABELS'),
+  'skills-manager gives installed skills a Chinese label')
+for (const key of ['diagnose-windows-sandbox-acl', 'dsh-doc', 'semantic-scholar',
+  'office', 'office-docx', 'office-pptx', 'office-xlsx']) {
+  check(skillsClient.includes(`'${key}':`), `builtin Chinese label for ${key}`)
+}
+check(skillsClient.includes('cardGrid') && skillsClient.includes("label('builtinGroup')"),
+  'skills-manager renders a card grid and labels built-in skills')
+check(skillsClient.includes("label('noDescription')"),
+  'skills-manager shows the description fallback on cards')
 
 // 6f. A Client proxy only exposes a remote namespace when it is injected by name.
 for (const file of pluginJs.filter(item => item.endsWith('client.js'))) {
@@ -234,6 +255,16 @@ for (const dir of ['mcp-console', 'skills-manager']) {
   const code = stripComments(readText(`plugins/${dir}/client.js`))
   check(code.includes("minHeight: '18px'"),
     `${dir} keeps the status line height stable`)
+  // The main slot is a fixed-height flex column with hidden overflow. A panel
+  // root that only sets minHeight grows past the viewport and gets clipped, so
+  // the root itself must be the scroll container for a long server/skill list.
+  const styleObject = /const S = \{[\s\S]*?\n    \}/u.exec(code)?.[0] ?? ''
+  const panelRoot = /\b(?:page|root)\s*:\s*\{([\s\S]*?)\n\s*\}/u.exec(styleObject)?.[1] ?? ''
+  check(/height\s*:\s*['"]100%['"]/u.test(panelRoot), `${dir} panel root fills the main slot`)
+  check(/\bminHeight\s*:\s*0\b/u.test(panelRoot), `${dir} panel root can shrink`)
+  check(/boxSizing\s*:\s*['"]border-box['"]/u.test(panelRoot), `${dir} panel root counts padding in its height`)
+  check(/overflowX\s*:\s*['"]hidden['"]/u.test(panelRoot), `${dir} panel root avoids a horizontal scrollbar`)
+  check(/overflowY\s*:\s*['"]auto['"]/u.test(panelRoot), `${dir} panel root scrolls a long list`)
 }
 
 // 7. Syntax check every JS file.

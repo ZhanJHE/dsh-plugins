@@ -1,11 +1,18 @@
 {
   "name": "@local/ck-plugin-suite",
-  "version": "1.7.4",
+  "version": "1.8.2",
   "private": true,
   "type": "module",
-  "description": "ZhanJH的插件包 — 13 个本地 DSH 插件合并成的单个 bundle。",
+  "description": "ZhanJH的插件包 — 15 个本地 DSH 插件合并成的单个 bundle。",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
   "scripts": {
-    "test": "node test/smoke.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/credentials.mjs && node plugins/prompt-enhancer/test/branches.mjs",
+    "test": "node test/smoke.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/credentials.mjs && node test/cache.mjs && node test/bridge-guard.mjs && node test/audit.mjs && node plugins/prompt-enhancer/test/branches.mjs && node audit/run.mjs",
+    "audit": "node audit/run.mjs",
+    "audit:strict": "node audit/run.mjs --strict",
+    "audit:json": "node audit/run.mjs --json",
+    "audit:baseline": "node audit/run.mjs --baseline",
     "test:smoke": "node test/smoke.mjs",
     "test:api": "node test/control-api.mjs",
     "test:catalog": "node test/catalog.mjs",
@@ -24,8 +31,11 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "docs",
     "plugins",
     "shared",
+    "architecture",
+    "audit",
     "开发文档",
     "test"
   ],

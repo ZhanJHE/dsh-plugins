@@ -77,6 +77,34 @@ window.__ModuleLoader__.load({
           'subagent models locale',
         )
 
+        // Continuous copy refresh: switching language does not remount the
+        // slot factories, so listeners bump a nonce in every mounted view.
+        const localeListeners = new Set()
+        ctx.effect(
+          () => ctx.on('locale/change', () => {
+            for (const listener of localeListeners) listener()
+          }),
+          'subagent models locale change',
+        )
+        ctx.effect(() => () => { localeListeners.clear() }, 'subagent models locale listeners cleanup')
+
+        function useTranslations() {
+          const [, setRevision] = useState(0)
+          useEffect(() => {
+            const listener = () => setRevision(value => value + 1)
+            localeListeners.add(listener)
+            return () => localeListeners.delete(listener)
+          }, [])
+          return translate()
+        }
+
+        const ERROR_KEYS = {
+          already_set: 'errAlreadySet',
+          no_routes: 'errNoRoutes',
+          invalid_route: 'errInvalidRoute',
+          unknown_provider: 'errUnknownProvider',
+        }
+
         // The dialog lives in the shell.overlay slot, not in document.body.
         let overlay = { open: false, sessionId: null }
         const overlayListeners = new Set()
@@ -96,7 +124,7 @@ window.__ModuleLoader__.load({
         }, 'subagent models overlay cleanup')
 
         function Panel({ sessionId, close }) {
-          const t = translate()
+          const t = useTranslations()
           const [checked, setChecked] = useState({})
           const [catalog, setCatalog] = useState(null)
           const [existing, setExisting] = useState(undefined)
@@ -183,7 +211,7 @@ window.__ModuleLoader__.load({
               return { provider: key.slice(0, cut), model: key.slice(cut + 1) }
             })
             if (routes.length === 0) {
-              setError(t.selectOne)
+              setError('selectOne')
               setNotice('')
               return
             }
@@ -194,27 +222,21 @@ window.__ModuleLoader__.load({
               const line = '/subagent-models --json ' + routes.map(routeKey).join(' ')
               const result = await ctx.remote.commands.execute(sessionId, line, [])
               if (!result || !result.ok) {
-                setError(t.errInternal)
+                setError('errInternal')
                 return
               }
               const commandResult = result.value && result.value.result
               if (commandResult && commandResult.kind === 'error') {
                 const parsed = parseJson(commandResult.text)
                 const code = parsed && parsed.code
-                const messages = {
-                  already_set: t.errAlreadySet,
-                  no_routes: t.errNoRoutes,
-                  invalid_route: t.errInvalidRoute,
-                  unknown_provider: t.errUnknownProvider,
-                }
-                setError(messages[code] || t.errInternal)
+                setError(ERROR_KEYS[code] || 'errInternal')
                 return
               }
               const parsed = parseJson(commandResult && commandResult.text)
               if (parsed && Array.isArray(parsed.allowedModels)) setExisting(parsed.allowedModels)
-              setNotice(t.saved)
+              setNotice('saved')
             } catch {
-              setError(t.errInternal)
+              setError('errInternal')
             } finally {
               setBusy(false)
             }
@@ -224,7 +246,7 @@ window.__ModuleLoader__.load({
             role: 'presentation',
             onMouseDown: event => { if (event.target === event.currentTarget) close() },
             style: {
-              position: 'fixed', inset: 0, zIndex: 4000,
+              position: 'absolute', inset: 0,
               background: 'var(--dsw-alias-bg-mask-1)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
             },
@@ -278,8 +300,8 @@ window.__ModuleLoader__.load({
                       )
                     }),
                   )),
-              error ? h('p', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 } }, error) : null,
-              notice ? h('p', { style: { color: 'var(--dsw-alias-state-success-primary)', fontSize: 12 } }, notice) : null,
+              error ? h('p', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 } }, t[error] || t.errInternal) : null,
+              notice ? h('p', { style: { color: 'var(--dsw-alias-state-success-primary)', fontSize: 12 } }, t[notice] || t.saved) : null,
               h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 } },
                 h('button', { type: 'button', onClick: close, style: { padding: '6px 12px', borderRadius: 8, border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'var(--dsw-alias-label-primary)', cursor: 'pointer' } }, t.close),
                 locked ? null : h('button', {
@@ -292,7 +314,7 @@ window.__ModuleLoader__.load({
         }
 
         function Picker({ sessionId }) {
-          const t = translate()
+          const t = useTranslations()
           return h('button', {
             type: 'button',
             title: t.title,

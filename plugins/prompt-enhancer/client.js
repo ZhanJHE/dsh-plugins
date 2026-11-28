@@ -11,12 +11,14 @@ window.__ModuleLoader__.load({
       'action.label': '优化提示词',
       'action.busy': '优化中…',
       'action.title': '用当前会话的模型改写输入框里的这段话',
-      'action.empty': '输入框是空的，没有什么可优化的。',
+      'action.empty': '输入框为空。',
       'action.replaced': '已替换',
       'action.changed': '输入内容已变化，未替换。',
       'action.failed': '优化失败：',
+      'action.failedUnknown': '优化失败，请稍后重试。',
+      'action.serverError': '服务暂时不可用，请稍后重试。',
       'action.unauthorized': '页面尚未通过认证，请刷新后重试。',
-      'action.noModel': '这个会话还没有可用模型，请先选中模型或先发一条消息。',
+      'action.noModel': '本会话尚未选择模型。请先选择模型或发送一条消息。',
       'action.noLlm': '这个部署没有挂载模型服务。',
       'action.network': '请求没有到达本地服务，请确认页面仍连着 Host。',
       'action.chips': '草稿里有引用或命令 chip，替换会把它们压成纯文本。先删掉它们再点。',
@@ -34,6 +36,8 @@ window.__ModuleLoader__.load({
       'action.replaced': 'Replaced',
       'action.changed': 'The draft changed meanwhile; it was left untouched.',
       'action.failed': 'Enhance failed: ',
+      'action.failedUnknown': 'Enhance failed. Try again.',
+      'action.serverError': 'The service is temporarily unavailable. Try again.',
       'action.unauthorized': 'This page is not authenticated yet. Reload and retry.',
       'action.noModel': 'This Session has no model yet. Pick one, or send one message first.',
       'action.noLlm': 'No model service is mounted in this deployment.',
@@ -91,10 +95,8 @@ window.__ModuleLoader__.load({
           case 'truncated': return translate('action.truncated');
           case 'timeout': return translate('action.timeout');
           case 'aborted': return translate('action.cancelled');
-          default: {
-            const detail = (value && (value.message || value.code)) || `HTTP ${status}`;
-            return `${translate('action.failed')}${detail}`;
-          }
+          default:
+            return status >= 500 ? translate('action.serverError') : translate('action.failedUnknown');
         }
       };
 
@@ -129,10 +131,9 @@ window.__ModuleLoader__.load({
           });
           status = response.status;
           payload = await response.json().catch(() => undefined);
-        } catch (error) {
+        } catch {
           if (!controller.signal.aborted) {
-            const detail = error instanceof Error ? error.message : String(error);
-            setNotice({ kind: 'error', text: `${translate('action.network')} ${detail}` });
+            setNotice({ kind: 'error', text: translate('action.network') });
           }
           setBusy(false);
           abort.current = undefined;

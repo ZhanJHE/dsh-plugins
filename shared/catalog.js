@@ -92,7 +92,7 @@ export const PRIVATE_SEAMS = Object.freeze([
 
 /** Which plugin owns which sensitive surface. Used by the upgrade checklist. */
 export const TOUCHPOINTS = Object.freeze([
-  { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes'] },
+  { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes', 'configEditor.configuration', 'cache v10'] },
   { plugin: 'opening-injections', surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'session.openWorkspacePath Remote', 'webServer route'] },
   { plugin: 'session-subagent-models', surfaces: ['sidecar policy', 'command registration', 'tool registration', 'llm service', 'subagent.maxActiveSubagents'] },
   { plugin: 'model-selector-bigger', surfaces: ['conversation.input.model slot', 'modelDirectories service', 'portal to body'] },
@@ -102,4 +102,9 @@ export const TOUCHPOINTS = Object.freeze([
   { plugin: 'ollama-local', surfaces: ['llm.registerAdapter', 'StreamChunk vocabulary', 'llm/models-updated'] },
   { plugin: 'local-cli-bridge', surfaces: ['sessionController.list/state/prompt/wait', 'assistant/message', 'DSH_HOME token files'] },
   { plugin: 'turn-chime', surfaces: ['composer dock slot', 'AudioContext / Notification APIs'] },
+  { plugin: 'model-atlas', surfaces: ['sidebar.panellist slot', 'main slot', 'Client locale registration', 'model snapshot data'] },
+  { plugin: 'skills-manager', surfaces: ['skills.list()', 'customSkillDirs settings', 'webServer route'] },
+  { plugin: 'mcp-console', surfaces: ['mcpManager Remote', 'settings revision', 'credential templates', 'webServer route', 'credentialRef'] },
+  { plugin: 'ps-inventory', surfaces: ['PowerShell execFile / PATH', 'webServer route'] },
+  { plugin: 'ck-control', surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service'] },
 ])

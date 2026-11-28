@@ -14,7 +14,7 @@ import { createEndpoints } from './endpoints.js'
 import { createRoutes } from './routes.js'
 import { createTokenUsageProjection, foldEvents } from './scan.js'
 
-export const inject = ['webServer', 'connection', 'sessionPersistence', 'sessionQuery', 'sessions', 'sessionProjections', 'timer']
+export const inject = ['webServer', 'connection', 'configEditor', 'sessionPersistence', 'sessionQuery', 'sessions', 'sessionProjections', 'timer']
 
 const DEFAULTS = Object.freeze({
   retentionDays: 400,
@@ -73,7 +73,7 @@ export function apply(ctx) {
     for (const [id, stored] of loaded.sessions) {
       state.sessions.set(id, stored)
     }
-    if (loaded.migrated) ctx.logger?.info?.('token-usage: cache migrated from version 7 to 8')
+    if (loaded.migrated) ctx.logger?.info?.('token-usage: cache migrated from legacy version')
   }
 
   async function readPersisted(id) {
@@ -185,23 +185,30 @@ export function apply(ctx) {
   ctx.effect(() => {
     let disposed = false
     void (async () => {
+      let stage = 'endpoints.refresh'
       try {
         await endpoints.refresh()
         if (disposed) return
+        stage = 'cache.load'
         const loaded = await cache.load()
         if (disposed) return
         applyLoaded(loaded)
+        stage = 'endpoints.fromConfig'
+        endpoints.configure(ctx.configEditor)
+        if (disposed) return
+        stage = 'sessionProjections.register'
         projectionHandle = await ctx.sessionProjections.register(createTokenUsageProjection(keyOf))
         if (disposed) {
           await projectionHandle.dispose()
           return
         }
+        stage = 'scanAll'
         await scanAll()
         if (disposed) return
         cache.startTicker(DEFAULTS.cacheTickMs)
       } catch (error) {
         state.failures += 1
-        ctx.logger?.warn?.('token-usage initialization failed:', error)
+        ctx.logger?.warn?.(`token-usage initialization failed at ${stage}:`, error)
       }
     })()
     return () => {

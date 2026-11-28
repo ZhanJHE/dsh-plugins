@@ -157,7 +157,7 @@ window.__ModuleLoader__.load({
       .msb-section-name { font-size: 14px; font-weight: 500; color: var(--dsw-alias-label-primary); }
       .msb-section-count { font-size: 12px; color: var(--dsw-alias-label-caption); }
       .msb-grid {
-        display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px;
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 12px;
       }
       .msb-card {
         box-sizing: border-box; display: flex; flex-direction: column; gap: 8px;

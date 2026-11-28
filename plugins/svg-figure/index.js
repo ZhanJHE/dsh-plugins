@@ -11,8 +11,10 @@
  * where the Client cannot recover it from the arguments alone.
  */
 
+import { realpathSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { sanitizeSvg } from '../../shared/svg.js'
 
 /** Section order sits between the subagent and report tool sections. */
 const SECTION_ORDER = 2960
@@ -36,7 +38,7 @@ const MAX_ECHO_BYTES = 200_000
 
 const FIGURES_DIR = '.figures'
 
-export const inject = ['tools', 'systemPrompt']
+export const inject = ['tools', 'systemPrompt', 'workingDirectory']
 
 /** Two-digit zero padding. */
 function pad(value) {
@@ -80,9 +82,18 @@ function resolveCwd(ctx, exec) {
 }
 
 /**
+ * True when `target` is a strict descendant of `root`, both already real paths.
+ */
+function isContained(root, target) {
+  const inside = relative(root, target)
+  return inside !== '' && inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)
+}
+
+/**
  * Resolve a path argument to an absolute file inside the working directory.
- * Absolute paths and `..` traversal are rejected; `path.relative` is the
- * final authority on containment.
+ * Absolute paths and `..` traversal are rejected first; `realpathSync` then
+ * resolves both sides so a symlink inside the workspace that points outside is
+ * rejected too. A missing file is left to `readFile` to report.
  * @param rawPath - the tool argument.
  * @param cwd - the Session working directory.
  * @returns an absolute path contained by `cwd`.
@@ -92,6 +103,27 @@ function resolveWorkspacePath(rawPath, cwd) {
   const absolute = resolve(cwd, rawPath)
   const inside = relative(cwd, absolute)
   if (inside === '' || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    throw new Error(`路径超出工作区：${rawPath}`)
+  }
+
+  let cwdReal
+  try {
+    cwdReal = realpathSync(cwd)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(`无法解析工作区路径：${reason}`)
+  }
+  let targetReal = null
+  try {
+    targetReal = realpathSync(absolute)
+  } catch (error) {
+    const code = error && typeof error === 'object' ? error.code : undefined
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`路径校验失败：${rawPath}（${reason}）`)
+    }
+  }
+  if (targetReal !== null && !isContained(cwdReal, targetReal)) {
     throw new Error(`路径超出工作区：${rawPath}`)
   }
   return absolute
@@ -110,7 +142,9 @@ async function loadSource(args, cwd) {
       throw new Error(`SVG 源码超过 ${formatSize(MAX_SOURCE_BYTES)}，请拆分成多张图。`)
     }
     if (!inline.includes('<svg')) throw new Error('svg 参数里没有找到 <svg 根元素。')
-    return { source: inline, echoed: '' }
+    const clean = sanitizeSvg(inline)
+    if (clean === '') throw new Error('SVG 净化后为空或含有不允许的元素，已拒绝。')
+    return { source: clean, echoed: '' }
   }
 
   const rawPath = typeof args.path === 'string' ? args.path.trim() : ''
@@ -128,7 +162,11 @@ async function loadSource(args, cwd) {
     throw new Error(`SVG 文件超过 ${formatSize(MAX_SOURCE_BYTES)}，请拆分成多张图。`)
   }
   if (!source.includes('<svg')) throw new Error(`文件里没有找到 <svg 根元素：${rawPath}`)
-  return { source, echoed: source.length <= MAX_ECHO_BYTES ? source : '' }
+  // Sanitize before the archive write: the file on disk must never carry
+  // scripts, external references or unknown elements from the supplied source.
+  const clean = sanitizeSvg(source)
+  if (clean === '') throw new Error(`SVG 净化后为空或含有不允许的元素，已拒绝：${rawPath}`)
+  return { source: clean, echoed: clean.length <= MAX_ECHO_BYTES ? clean : '' }
 }
 
 export function apply(ctx) {

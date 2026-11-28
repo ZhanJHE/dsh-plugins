@@ -1,5 +1,35 @@
 # 变更记录
 
+## 1.8.2 — 2026-11-28
+
+- `token-usage`：修复缓存竞态，保存串行化并原子写；缓存版本 v10，读盘兼容 v7/v8/v9 旧档，格式不匹配触发全量重扫。升级检查表与敏感点清单同步到 v10。
+- `mcp-console`：凭据引用加命名空间，按 `server/field/key` 派生 `mcpc_` 前缀的稳定哈希，避免通用环境变量名与无关凭据撞名；敏感值继续以 `${credential:REF}` 占位并脱敏回显。
+- 错误脱敏：Web 路由统一返回稳定错误码与公开文案，不再回显 `error.message`；审计 `WEB-01` 对此逐条核对。
+- 审计基线键修复：豁免键改为 `rule|file|message`，同一文件的新发现不再被旧豁免整文件吞掉；行号不进键，代码行位移不会让豁免失效。`architecture/baseline.json` 每条需带 `message` 字段；`--baseline` 遇到重复键即报错退出。架构契约升到 v2，本条即 `架构契约` v2 的变更记录。
+- 修复审计报出的 Host/Client 中等问题：Host 服务注入声明补齐，UI 约定按 `shell.overlay` 与主题 token 收敛，错误文案改用稳定 code 的本地化文案。`token-usage` 移除轮询，改由会话活动、结束状态与可见性事件驱动刷新；剩余 `api-session/status` 订阅与 `reasoning-effort` 的投影 fold 作为基线欠账保留。
+- 数据流：`token-usage` 继续走 `sessionProjections` 与只读 session 打开接口，`reasoning-effort` 继续走 `modelDirectories` 投影；不直读 rawlog。
+- 文档与发布准备：升级检查表、迁移方案、测试基线、README、locale 与详情页预览同步；补齐 15 个子包与 14 个可切换行的表述，补充旧 bundle 卸载、索引源添加与升级验证步骤。三个子包独立升 patch 版本：`token-usage` 1.4.0、`skills-manager` 1.2.0、`ck-control` 1.1.0。
+- 补记：1.7.5 新增 `ps-inventory`、1.8.0 新增 `model-atlas`、1.8.1 的多处修复当时只更新根包与文档，未单独提升对应子包的 patch 版本；本条一并补记，后续按子包独立版本号管理。
+
+## 1.8.1 — 2026-11-28
+
+- 新增可执行架构审计：`architecture/contract.mjs` 是唯一契约，`audit/run.mjs` 零依赖检查，`architecture/baseline.json` 记录带理由和失效日期的既有欠账。契约版本 v1，本条即 `架构契约` v1 的变更记录。
+- 规则覆盖结构与清单同步、版本敏感字符串、层边界、注册生命周期、Web 路由、客户端数据流与 UI 约定；`npm test` 末尾自动执行审计，`npm run audit:strict` 列出全部欠账。
+- 修复 `model-atlas/client.js` 的 `slots.inject` 生成器回调、`ps-inventory/index.js` 的错误信息外泄与缺失的 `webServer`/`connection` 注入、`skills-manager` 过期的分组筛选断言。
+- 同步 `catalog.js` 的 `TOUCHPOINTS`、`升级检查表.md` 敏感点表、`模块结构.md` 的 client 数量、`测试基线.md` 的行数；删除已废弃的 `rawlog.js` 与 z-index 声明。
+- 新增 `开发文档/架构审计.md`，说明规则、豁免流程和新增子包清单。
+
+## 1.8.0 — 2026-11-27
+
+- 新增 `model-atlas` 子包：左侧栏「模型图谱」，云端大模型与可本地部署两个子页面，按公司、系列分段平铺；只收录厂商第一方 API 当前在售型号，含参数、架构、测试集分数与来源。
+- 模型数据快照、厂商核对报告与评价方法调研一并迁入插件包 `开发文档/`。
+- 根 patch、共享模块表、smoke 期望、README 与 locale 同步到 15 个子包。
+
+## 1.7.5 — 2026-11-26
+
+- 新增 `ps-inventory` 子包：左侧栏 `sidebar.panellist` 入口 + `main` 面板，只读统计本机 PowerShell 命令、模块、PATH、已发现工具与各包管理器已安装包；Host 侧 5 分钟缓存，POST 强制重采。
+- 根 patch、共享模块表、smoke 期望与 README 同步到 14 个子包。
+
 ## 1.7.4 — 2026-11-24
 
 - 修复深色主题下开关变成白块：`--dsw-alias-brand-primary` 在深色主题解析为近白色，原先白色滑块/白色文字与它同色。滑块与按钮文字改用 `--dsw-alias-bg-base`，关闭态轨道改用 `--dsw-alias-bg-layer-2` 加 `--dsw-alias-label-secondary` 边框；涉及 `mcp-console`、`skills-manager`、`ck-control`。
