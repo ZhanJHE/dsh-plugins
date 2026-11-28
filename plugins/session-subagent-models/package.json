@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-session-subagent-models",
-  "version": "1.0.0",
+  "version": "1.8.3",
   "private": true,
   "type": "module",
   "description": "Per-session picker for the LLM routes that delegated subagents may use.",

@@ -1,6 +1,6 @@
 {
   "name": "@local/ck-plugin-suite",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "private": true,
   "type": "module",
   "description": "ZhanJH的插件包 — 15 个本地 DSH 插件合并成的单个 bundle。",
@@ -8,7 +8,8 @@
     "dsh": ">=0.2.2-rc.5 <0.3.0"
   },
   "scripts": {
-    "test": "node test/smoke.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/credentials.mjs && node test/cache.mjs && node test/bridge-guard.mjs && node test/audit.mjs && node plugins/prompt-enhancer/test/branches.mjs && node audit/run.mjs",
+    "test": "node test/smoke.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/credentials.mjs && node test/cache.mjs && node test/bridge-guard.mjs && node test/audit.mjs && node test/versions.mjs && node plugins/prompt-enhancer/test/branches.mjs && node audit/run.mjs",
+    "version:sync": "node scripts/sync-versions.mjs",
     "audit": "node audit/run.mjs",
     "audit:strict": "node audit/run.mjs --strict",
     "audit:json": "node audit/run.mjs --json",
@@ -36,6 +37,7 @@
     "shared",
     "architecture",
     "audit",
+    "scripts",
     "开发文档",
     "test"
   ],

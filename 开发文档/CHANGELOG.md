@@ -1,5 +1,12 @@
 # 变更记录
 
+## 1.8.3 — 2026-11-28
+
+- 子包版本统一跟随根包版本。15 个子包的 `package.json` 全部改为 1.8.3，插件索引条目同步到 1.8.3。
+- 新增 `npm run version:sync`：从根包版本批量写入所有子包，避免手工同步漂移。
+- 新增 `test/versions.mjs`：检查根包、子包与索引版本一致；`npm test` 末尾自动执行。
+- 修订测试基线：审计豁免数为 19，缓存已有独立测试脚本。
+
 ## 1.8.2 — 2026-11-28
 
 - `token-usage`：修复缓存竞态，保存串行化并原子写；缓存版本 v10，读盘兼容 v7/v8/v9 旧档，格式不匹配触发全量重扫。升级检查表与敏感点清单同步到 v10。
@@ -9,7 +16,7 @@
 - 修复审计报出的 Host/Client 中等问题：Host 服务注入声明补齐，UI 约定按 `shell.overlay` 与主题 token 收敛，错误文案改用稳定 code 的本地化文案。`token-usage` 移除轮询，改由会话活动、结束状态与可见性事件驱动刷新；剩余 `api-session/status` 订阅与 `reasoning-effort` 的投影 fold 作为基线欠账保留。
 - 数据流：`token-usage` 继续走 `sessionProjections` 与只读 session 打开接口，`reasoning-effort` 继续走 `modelDirectories` 投影；不直读 rawlog。
 - 文档与发布准备：升级检查表、迁移方案、测试基线、README、locale 与详情页预览同步；补齐 15 个子包与 14 个可切换行的表述，补充旧 bundle 卸载、索引源添加与升级验证步骤。三个子包独立升 patch 版本：`token-usage` 1.4.0、`skills-manager` 1.2.0、`ck-control` 1.1.0。
-- 补记：1.7.5 新增 `ps-inventory`、1.8.0 新增 `model-atlas`、1.8.1 的多处修复当时只更新根包与文档，未单独提升对应子包的 patch 版本；本条一并补记，后续按子包独立版本号管理。
+- 补记：1.7.5 新增 `ps-inventory`、1.8.0 新增 `model-atlas`、1.8.1 的多处修复当时只更新根包与文档，未单独提升对应子包的 patch 版本；本条一并补记；该独立版本策略已在 1.8.3 改为统一跟随根版本。
 
 ## 1.8.1 — 2026-11-28
 

@@ -1,6 +1,6 @@
 {
   "name": "@local/model-atlas",
-  "version": "1.0.0",
+  "version": "1.8.3",
   "private": true,
   "type": "module",
   "description": "左侧栏模型图谱：按厂商第一方 API 在售型号展示大模型与可本地部署模型，含参数、架构、评分与来源。",
