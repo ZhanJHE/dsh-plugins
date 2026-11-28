@@ -49,7 +49,7 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 
 通过插件索引安装时，先在 **Plugins** 页添加一个索引源，再在索引里选「ZhanJH的插件包」。
 
-索引 URL 用占位符 `<INDEX_URL>` 表示：拿到发布用的真实地址后替换该占位符再添加。`<INDEX_URL>` 不是可直接访问的地址，本仓库也不包含 `market/index.json`。
+索引文件在本仓库的 `market/index.json`。仓库启用 GitHub Pages（发布源选 `main` 分支的根目录）后，索引地址是 `https://zhanjhe.github.io/dsh-plugins/market/index.json`。索引里的版本指向 `v1.8.2` tag 的固定 commit。
 
 添加索引源前同样要先卸载旧 bundle，避免同名 Client 模块 id 同时激活。
 
