@@ -1,3 +1,5 @@
+# 历史参考副本。安装器只加载仓库根目录的 cordis.patch.yml，本文件不会被读取。
+# 修改配置请改根目录那份；这里保留仅为迁移期留档。
 - insert:
     - id: llm-ollama-local
       name: '@local/dsh-ollama-local'

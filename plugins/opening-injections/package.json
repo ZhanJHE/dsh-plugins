@@ -1,6 +1,6 @@
 {
   "name": "@local/opening-injections",
-  "version": "1.8.4",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Shows, for the Session you have open, which prompts the model received before its first request: the assembled system prompt, the runtime-context snapshot, the AGENTS.md instruction baseline, and every other plugin injection, each with its source and purpose.",

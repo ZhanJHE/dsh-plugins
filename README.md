@@ -16,7 +16,7 @@
 | 子包 | 行 id | 迁移前状态 | 功能 |
 | --- | --- | --- | --- |
 | `plugins/turn-chime` | `turn-chime` | 启用 | 后台回合结束时响铃并弹系统通知 |
-| `plugins/prompt-enhancer` | `prompt-enhancer` | 启用 | 输入框下方「优化提示词」按钮 |
+| `plugins/prompt-enhancer` | `prompt-enhancer` | 启用 | 左键「优化提示词」；右键或 Shift+Enter 拉起开工前需求协商 |
 | `plugins/svg-figure` | `svg-figure` | 停用 | 注册 `svg_figure` 工具并在对话里渲染 SVG |
 | `plugins/token-usage` | `token-usage` | 启用 | 按接入点 + 模型二级统计 token，底部状态条 + 面板 |
 | `plugins/skills-manager` | `skills-manager` | 启用 | Skills 管理：浏览、切换、打开 Skill 与自定义根目录 |
@@ -24,7 +24,7 @@
 | `plugins/ps-inventory` | `ps-inventory` | 新增 | 左侧栏入口：只读统计 PowerShell 命令、模块、PATH、工具与已安装包 |
 | `plugins/opening-injections` | `opening-injections` | 启用 | 查看会话首请求前模型收到的全部注入 |
 | `plugins/model-selector-bigger` | `model-selector-bigger` | 启用 | 替换模型菜单为分组大窗口浏览器 |
-| `plugins/session-subagent-models` | `session-subagent-models-host` | 启用 | 会话子代理功能增强：首次委派前勾选模型路由 + 并发上限设置 |
+| `plugins/session-subagent-models` | `session-subagent-models-host` | 启用 | 全局子代理模型：首次委派前勾选全局模型路由 + 并发上限设置 |
 | `plugins/reasoning-effort` | `reasoning-effort` | 停用 | composer 里快速切换推理强度 |
 | `plugins/ollama-local` | `llm-ollama-local` | 停用 | 注册本机 Ollama 为 LLM provider |
 | `plugins/local-cli-bridge` | `local-cli-bridge` | 停用 | 命令行向活会话投文本并读回答 |
@@ -33,7 +33,9 @@
 
 停用的 4 项在 `cordis.patch.yml` 里写了 `disabled: true`，行没有删。要启用时删掉对应的 `disabled: true` 即可。
 
-「会话子代理功能增强」启用后，Agent 首次调用委派工具时若本会话还没有模型策略，会先弹出模型多选列表让用户勾选。勾选写入本会话策略，委派继续；不选则取消该次调用。策略每会话只写一次，要换模型请新建会话。子代理自己调用委派工具不受此门禁。
+「提示词增强」的左键保持原来的改写行为。右键或 Shift+Enter 拉起需求协商：Agent 用 `negotiate_ask` 逐题提问，用 `negotiate_challenge` 把矛盾和权衡交回面板继续协商，最后用 `negotiate_brief` 提交需求卡。用户点「确认开工」后，当前会话被归档，批准的需求卡作为首条消息发进一个新对话。卡片副本落盘到工作区 `.dsh/prompt-enhancer/`。
+
+「全局子代理模型」启用后，Agent 首次调用委派工具时若全局还没有模型授权，会先弹出模型多选列表让用户勾选。勾选写入 DSH 原生的 `subagent-model-selection-settings` 全局设置，并同步到当前存活的顶层会话，本次及之后的委派都按该授权执行；不选则取消该次调用。控制面板的「全局子代理模型」卡片可随时修改。子代理自己调用委派工具不受此门禁。
 
 ## 安装
 
@@ -51,9 +53,18 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 
 通过插件索引安装时，先在 **Plugins** 页添加一个索引源，再在索引里选「ZhanJH的插件包」。
 
-索引文件在本仓库的 `market/index.json`。仓库启用 GitHub Pages（发布源选 `main` 分支的根目录）后，索引地址是 `https://zhanjhe.github.io/dsh-plugins/market/index.json`。索引里的版本指向 `v1.8.2` tag 的固定 commit。
+索引文件在本仓库的 `market/index.json`。仓库启用 GitHub Pages（发布源选 `main` 分支的根目录）后，索引地址是 `https://zhanjhe.github.io/dsh-plugins/market/index.json`。索引里的版本指向最新 tag 的固定 commit。
 
 添加索引源前同样要先卸载旧 bundle，避免同名 Client 模块 id 同时激活。
+
+## 包内更新检查
+
+控制面板的「插件包更新」卡片只在 DSH 启动、插件激活时读取一次本仓库 raw 上的 `market/index.json`，只显示版本提醒，不自动安装。每个新版本只提醒一次，提醒记录保存在 `ck-control.remindedVersions`。
+
+- 本地目录链接安装：显示新版本，但更新按钮不可用。要用一键更新，需先从 GitHub 固定 commit 安装本 bundle。
+- GitHub 固定 commit 安装：有新版本时按钮可用，需二次确认才调用 DSH 的更新服务。更新结果可能需要重启 DSH 才生效。
+
+发布新版本仍需人工打 tag、把版本号与 commit 写进 `market/index.json` 并推送。
 
 ## 结构
 
@@ -74,5 +85,5 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 2. 跑 `npm test` 与 `npm run audit`；`npm run test:parity` 只在宿主提供 persistence 桥接时执行，拿不到桥接时报 UNVERIFIED 不算回归。
 3. `npm run audit:strict` 是发布前的人工门禁：逐条确认欠账已整改，或写入带 `message`、`reason`、`expires` 的豁免并在 CHANGELOG 记账。
 4. 在 DSH 里确认 15 行全部激活、14 个可切换开关可用。`ck-control` 是常驻控制面板，不可停用。
-5. 核对本版敏感点：缓存 v10、`ctx.configEditor.configuration()`、凭据命名空间 `mcpc_`、投影视图与 SVG 路径 containment。
+5. 核对本版敏感点：缓存 v11、`ctx.configEditor.configuration()`、凭据命名空间 `mcpc_`、投影视图与 SVG 路径 containment。
 6. 更新 CHANGELOG 与架构契约版本后再发布。详见 [开发文档/测试基线.md](开发文档/测试基线.md)。

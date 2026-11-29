@@ -237,141 +237,167 @@ class OllamaAdapter {
     const timeout = setTimeout(() => { timedOut = true; controller.abort() }, this.settings.timeoutMs)
     const relay = () => controller.abort()
     options.signal?.addEventListener('abort', relay)
-    let response
+    // One lifetime guard covers fetch, the reader loop and every early return:
+    // an abandoned generator must not leave a timer or an abort listener behind.
     try {
-      response = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: controller.signal
-      })
-    } catch (error) {
-      clearTimeout(timeout)
-      options.signal?.removeEventListener('abort', relay)
-      yield { type: 'finish', reason: {
-        kind: options.signal?.aborted || timedOut ? 'aborted' : 'error',
-        failure: {
-          message: `Ollama request failed: ${error?.message ?? error}`,
-          code: options.signal?.aborted ? 'ABORTED' : timedOut ? 'TIMEOUT' : 'TRANSPORT'
-        }
-      } }
-      return
-    }
-    if (!response.ok) {
-      let detail = ''
-      try { detail = (await response.text()).slice(0, 1000) } catch { /* body is optional */ }
-      clearTimeout(timeout)
-      options.signal?.removeEventListener('abort', relay)
-      yield { type: 'finish', reason: {
-        kind: 'error',
-        failure: { message: `Ollama HTTP ${response.status}: ${detail}`, code: failureCode(response.status) }
-      } }
-      return
-    }
-
-    const blocks = new Map()
-    let nextIndex = 0
-    let usage
-    let reason = { kind: 'stop' }
-    let terminal
-    const pending = []
-
-    const openBlock = (key, blockType) => {
-      if (blocks.has(key)) return
-      const index = nextIndex++
-      blocks.set(key, { index, blockType, text: '', id: undefined, name: undefined, args: '' })
-      pending.push({ type: 'block-start', index, blockType })
-    }
-
-    const processLine = line => {
-      if (!line.startsWith('data:')) return
-      const payload = line.slice(5).trim()
-      if (payload === '[DONE]' || payload.length === 0) return
-      let chunk
-      try { chunk = JSON.parse(payload) } catch { return }
-      if (chunk.usage) {
-        const u = chunk.usage
-        usage = {
-          inputTokens: Number(u.prompt_tokens ?? u.input_tokens ?? 0),
-          outputTokens: Number(u.completion_tokens ?? u.output_tokens ?? 0),
-          ...Number.isFinite(Number(u.total_tokens)) ? { totalTokens: Number(u.total_tokens) } : {}
-        }
+      if (options.signal?.aborted) {
+        yield { type: 'finish', reason: {
+          kind: 'aborted',
+          failure: { message: 'Ollama request aborted by caller', code: 'ABORTED' }
+        } }
+        return
       }
-      for (const choice of chunk.choices ?? []) {
-        const delta = choice.delta ?? {}
-        if (typeof delta.content === 'string' && delta.content.length > 0) {
-          openBlock('text', 'text')
-          const block = blocks.get('text')
-          block.text += delta.content
-          pending.push({ type: 'text-delta', index: block.index, text: delta.content })
-        }
-        const thinking = delta.reasoning ?? delta.reasoning_content
-        if (typeof thinking === 'string' && thinking.length > 0) {
-          openBlock('reasoning', 'reasoning')
-          const block = blocks.get('reasoning')
-          block.text += thinking
-          pending.push({ type: 'reasoning-delta', index: block.index, text: thinking })
-        }
-        for (const call of delta.tool_calls ?? []) {
-          const key = `tool:${call.index ?? 0}`
-          openBlock(key, 'tool-call')
-          const block = blocks.get(key)
-          if (call.id) block.id = String(call.id)
-          if (call.function?.name) block.name = String(call.function.name)
-          if (call.function?.arguments) {
-            block.args += String(call.function.arguments)
-            pending.push({
-              type: 'tool-call-delta',
-              index: block.index,
-              ...block.id ? { id: block.id } : {},
-              ...block.name ? { name: block.name } : {},
-              argumentsDelta: String(call.function.arguments)
-            })
+      let response
+      try {
+        response = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: controller.signal
+        })
+      } catch (error) {
+        yield { type: 'finish', reason: {
+          kind: options.signal?.aborted || timedOut ? 'aborted' : 'error',
+          failure: {
+            message: `Ollama request failed: ${error?.message ?? error}`,
+            code: options.signal?.aborted ? 'ABORTED' : timedOut ? 'TIMEOUT' : 'TRANSPORT'
+          }
+        } }
+        return
+      }
+      if (!response.ok) {
+        let detail = ''
+        try { detail = (await response.text()).slice(0, 1000) } catch { /* body is optional */ }
+        yield { type: 'finish', reason: {
+          kind: 'error',
+          failure: {
+            message: `Ollama HTTP ${response.status}: ${detail}`,
+            code: failureCode(response.status),
+            status: response.status
+          }
+        } }
+        return
+      }
+
+      const blocks = new Map()
+      let nextIndex = 0
+      let usage
+      let reason = { kind: 'stop' }
+      let terminal
+      const pending = []
+
+      const openBlock = (key, blockType) => {
+        if (blocks.has(key)) return
+        const index = nextIndex++
+        blocks.set(key, {
+          index,
+          blockType,
+          text: '',
+          // StreamChunk requires an id on every tool-call-delta. Allocate one
+          // up front; an explicit provider id replaces it when it arrives.
+          id: blockType === 'tool-call' ? newId('call') : undefined,
+          name: undefined,
+          args: ''
+        })
+        pending.push({ type: 'block-start', index, blockType })
+      }
+
+      const processLine = line => {
+        if (!line.startsWith('data:')) return
+        const payload = line.slice(5).trim()
+        if (payload === '[DONE]' || payload.length === 0) return
+        let chunk
+        try { chunk = JSON.parse(payload) } catch { return }
+        if (chunk.usage) {
+          const u = chunk.usage
+          usage = {
+            inputTokens: Number(u.prompt_tokens ?? u.input_tokens ?? 0),
+            outputTokens: Number(u.completion_tokens ?? u.output_tokens ?? 0),
+            ...Number.isFinite(Number(u.total_tokens)) ? { totalTokens: Number(u.total_tokens) } : {}
           }
         }
-        if (choice.finish_reason) reason = finishReason(choice.finish_reason)
+        for (const choice of chunk.choices ?? []) {
+          const delta = choice.delta ?? {}
+          if (typeof delta.content === 'string' && delta.content.length > 0) {
+            openBlock('text', 'text')
+            const block = blocks.get('text')
+            block.text += delta.content
+            pending.push({ type: 'text-delta', index: block.index, text: delta.content })
+          }
+          const thinking = delta.reasoning ?? delta.reasoning_content
+          if (typeof thinking === 'string' && thinking.length > 0) {
+            openBlock('reasoning', 'reasoning')
+            const block = blocks.get('reasoning')
+            block.text += thinking
+            pending.push({ type: 'reasoning-delta', index: block.index, text: thinking })
+          }
+          for (const call of delta.tool_calls ?? []) {
+            const key = `tool:${call.index ?? 0}`
+            openBlock(key, 'tool-call')
+            const block = blocks.get(key)
+            if (call.id) block.id = String(call.id)
+            if (call.function?.name) block.name = String(call.function.name)
+            if (call.function?.arguments) {
+              block.args += String(call.function.arguments)
+              pending.push({
+                type: 'tool-call-delta',
+                index: block.index,
+                id: block.id,
+                ...block.name ? { name: block.name } : {},
+                argumentsDelta: String(call.function.arguments)
+              })
+            }
+          }
+          if (choice.finish_reason) reason = finishReason(choice.finish_reason)
+        }
       }
-    }
 
-    try {
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        let position
-        while ((position = buffer.indexOf('\n')) >= 0) {
-          processLine(buffer.slice(0, position).trim())
-          buffer = buffer.slice(position + 1)
-          while (pending.length > 0) yield pending.shift()
+      try {
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          let position
+          while ((position = buffer.indexOf('\n')) >= 0) {
+            processLine(buffer.slice(0, position).trim())
+            buffer = buffer.slice(position + 1)
+            while (pending.length > 0) yield pending.shift()
+          }
+        }
+        if (buffer.trim().length > 0) processLine(buffer.trim())
+      } catch (error) {
+        terminal = {
+          kind: options.signal?.aborted || timedOut ? 'aborted' : 'error',
+          failure: {
+            message: `Ollama stream interrupted: ${error?.message ?? error}`,
+            code: options.signal?.aborted ? 'ABORTED' : timedOut ? 'TIMEOUT' : 'STREAM_CLOSED'
+          }
         }
       }
-      if (buffer.trim().length > 0) processLine(buffer.trim())
-    } catch (error) {
-      terminal = {
-        kind: options.signal?.aborted || timedOut ? 'aborted' : 'error',
-        failure: {
-          message: `Ollama stream interrupted: ${error?.message ?? error}`,
-          code: options.signal?.aborted ? 'ABORTED' : timedOut ? 'TIMEOUT' : 'STREAM_CLOSED'
-        }
+
+      for (const block of blocks.values()) {
+        let value
+        if (block.blockType === 'text') value = { type: 'text', text: block.text }
+        else if (block.blockType === 'reasoning') value = { type: 'reasoning', text: block.text }
+        else value = { type: 'tool-call', id: block.id ?? newId('call'), name: block.name ?? '', arguments: block.args }
+        pending.push({ type: 'block-end', index: block.index, block: value })
       }
+      // A normal stop with no emitted block is a degenerate completion, not a
+      // successful empty answer. dsh-llm-retry treats EMPTY_RESPONSE as retryable.
+      const emptyCompletion = blocks.size === 0 && !terminal && reason.kind === 'stop'
+      const finalReason = terminal ?? (emptyCompletion
+        ? { kind: 'error', failure: { message: 'Ollama returned an empty completion', code: 'EMPTY_RESPONSE' } }
+        : reason)
+      if (usage && !terminal && !emptyCompletion) pending.push({ type: 'usage', usage })
+      pending.push({ type: 'finish', reason: finalReason })
+      while (pending.length > 0) yield pending.shift()
     } finally {
       clearTimeout(timeout)
       options.signal?.removeEventListener('abort', relay)
     }
-
-    for (const block of blocks.values()) {
-      let value
-      if (block.blockType === 'text') value = { type: 'text', text: block.text }
-      else if (block.blockType === 'reasoning') value = { type: 'reasoning', text: block.text }
-      else value = { type: 'tool-call', id: block.id ?? newId('call'), name: block.name ?? '', arguments: block.args }
-      pending.push({ type: 'block-end', index: block.index, block: value })
-    }
-    if (usage && !terminal) pending.push({ type: 'usage', usage })
-    pending.push({ type: 'finish', reason: terminal ?? reason })
-    while (pending.length > 0) yield pending.shift()
   }
 }
 
@@ -381,6 +407,26 @@ export function apply(ctx, config) {
   const settings = { ...DEFAULTS, ...(config ?? {}) }
   if (typeof settings.provider !== 'string' || settings.provider.length === 0) {
     throw new Error('ollama-local: provider must be a non-empty string')
+  }
+  if (typeof settings.displayName !== 'string' || settings.displayName.length === 0) {
+    throw new Error('ollama-local: displayName must be a non-empty string')
+  }
+  if (typeof settings.baseURL !== 'string' || !/^https?:\/\//i.test(settings.baseURL)) {
+    throw new Error('ollama-local: baseURL must be an http(s) URL')
+  }
+  for (const key of ['timeoutMs', 'listTimeoutMs', 'listTtlMs']) {
+    const value = settings[key]
+    if (!Number.isFinite(value) || value <= 0 || value > 2 ** 31 - 1) {
+      throw new Error(`ollama-local: ${key} must be a positive finite number <= ${2 ** 31 - 1}`)
+    }
+  }
+  if (!Array.isArray(settings.models)) {
+    throw new Error('ollama-local: models must be an array')
+  }
+  for (const model of settings.models) {
+    if (model === null || typeof model !== 'object' || typeof model.id !== 'string' || model.id.length === 0) {
+      throw new Error('ollama-local: every models entry needs a non-empty id')
+    }
   }
   const adapter = new OllamaAdapter(settings, ctx.logger, ctx)
   const dispose = ctx.llm.registerAdapter([settings.provider], adapter)

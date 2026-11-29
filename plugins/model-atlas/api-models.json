@@ -46,7 +46,7 @@
     {
       "id": "gpt-6.2-astra",
       "name": "GPT-6.2 Astra",
-      "company": "OpenAI（OpenAI）",
+      "company": "OpenAI",
       "series": "GPT-6.2",
       "tier": "大模型",
       "params": "未公开",
@@ -67,7 +67,7 @@
     {
       "id": "gpt-6.2-sol",
       "name": "GPT-6.2 Sol",
-      "company": "OpenAI（OpenAI）",
+      "company": "OpenAI",
       "series": "GPT-6.2",
       "tier": "大模型",
       "params": "未公开",
@@ -88,7 +88,7 @@
     {
       "id": "gpt-6.1-terra",
       "name": "GPT-6.1 Terra",
-      "company": "OpenAI（OpenAI）",
+      "company": "OpenAI",
       "series": "GPT-6",
       "tier": "小模型",
       "params": "未公开",
@@ -109,7 +109,7 @@
     {
       "id": "claude-fable-5-2",
       "name": "Claude Fable 5.2",
-      "company": "Anthropic（Anthropic）",
+      "company": "Anthropic",
       "series": "Claude Fable",
       "tier": "大模型",
       "params": "未公开",
@@ -130,7 +130,7 @@
     {
       "id": "claude-opus-5-5",
       "name": "Claude Opus 5.5",
-      "company": "Anthropic（Anthropic）",
+      "company": "Anthropic",
       "series": "Claude Opus",
       "tier": "大模型",
       "params": "未公开",
@@ -151,7 +151,7 @@
     {
       "id": "claude-sonnet-5-5",
       "name": "Claude Sonnet 5.5",
-      "company": "Anthropic（Anthropic）",
+      "company": "Anthropic",
       "series": "Claude Sonnet",
       "tier": "大模型",
       "params": "未公开",
@@ -172,7 +172,7 @@
     {
       "id": "claude-haiku-5-5",
       "name": "Claude Haiku 5.5",
-      "company": "Anthropic（Anthropic）",
+      "company": "Anthropic",
       "series": "Claude Haiku",
       "tier": "小模型",
       "params": "未公开",
@@ -277,7 +277,7 @@
     {
       "id": "grok-4.7",
       "name": "Grok 4.7",
-      "company": "xAI（xAI / SpaceXSI）",
+      "company": "xAI",
       "series": "Grok 4",
       "tier": "大模型",
       "params": "未公开",
@@ -298,7 +298,7 @@
     {
       "id": "mistral-large-4",
       "name": "Mistral Large 4",
-      "company": "Mistral AI（Mistral AI）",
+      "company": "Mistral AI",
       "series": "Mistral Large",
       "tier": "大模型",
       "params": "约 1T 总参数（MoE，49B 激活）",
@@ -319,7 +319,7 @@
     {
       "id": "mistral-small-4",
       "name": "Mistral Small 4",
-      "company": "Mistral AI（Mistral AI）",
+      "company": "Mistral AI",
       "series": "Mistral Small",
       "tier": "小模型",
       "params": "119B 总参数（MoE，约 6.5B 激活）",
@@ -769,7 +769,7 @@
     {
       "id": "command-a-plus-05-2026",
       "name": "Command A+",
-      "company": "Cohere（Cohere）",
+      "company": "Cohere",
       "series": "Command A",
       "tier": "大模型",
       "params": "218B 总参数（MoE，25B 激活）",

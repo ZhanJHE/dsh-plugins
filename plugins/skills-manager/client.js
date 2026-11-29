@@ -31,14 +31,10 @@ window.__ModuleLoader__.load({
         enabledCount: 'Enabled skills',
         noPath: 'No file path',
         rootsTitle: 'Custom skill directories',
-        rootsHint: 'Absolute paths only. The filesystem provider watches these directories for changes.',
-        rootPlaceholder: '/absolute/path/to/skills',
-        addRoot: 'Add',
-        removeRoot: 'Remove',
+        rootsHint: 'Configured in the profile. The filesystem provider watches these directories for changes.',
         noRoots: 'No custom directories yet',
-        invalidRoot: 'Enter a non-empty absolute path',
-        rootExists: 'This directory is already in the list',
-        rootsUnsupported: 'Custom roots are not editable through Settings in this DSH release. Add skill-filesystem customSkillDirs in the profile configuration instead; the list below still shows every discovered skill.',
+        rootsUnsupported: 'This DSH release does not expose customSkillDirs as an editable setting. Add skill-filesystem customSkillDirs in the profile configuration; the list below is read-only.',
+        builtinReadonly: 'Built-in · read-only',
         skillsTitle: 'Skills',
         open: 'Open',
         opening: 'Opening…',
@@ -48,7 +44,7 @@ window.__ModuleLoader__.load({
         loading: 'Loading skills…',
         on: 'On',
         off: 'Off',
-        note: 'The switch writes both disable-model-invocation and user-invocable in the YAML frontmatter. Skills without a file path or frontmatter cannot be toggled.',
+        note: 'The switch writes both disable-model-invocation and user-invocable in the YAML frontmatter. Built-in skills and skills without a file path cannot be toggled.',
         searchPlaceholder: 'Search name, description or path',
         filterAll: 'All sources',
         builtinGroup: 'Built-in',
@@ -76,14 +72,10 @@ window.__ModuleLoader__.load({
         enabledCount: '已启用技能',
         noPath: '无文件路径',
         rootsTitle: '自定义技能目录',
-        rootsHint: '只接受绝对路径。文件系统 provider 会监听这些目录的变化。',
-        rootPlaceholder: '/绝对路径/到/skills',
-        addRoot: '添加',
-        removeRoot: '删除',
+        rootsHint: '在配置文件中设置。文件系统 provider 会监听这些目录的变化。',
         noRoots: '还没有自定义目录',
-        invalidRoot: '请输入非空的绝对路径',
-        rootExists: '这个目录已经在列表中',
-        rootsUnsupported: '自定义目录暂不支持在设置中修改，需在配置文件中配置。下方显示所有已发现的技能。',
+        rootsUnsupported: '当前 DSH 版本不提供可编辑的 customSkillDirs 设置。请在配置文件中配置 skill-filesystem 的 customSkillDirs；下方列表只读。',
+        builtinReadonly: '内置 · 只读',
         skillsTitle: '技能列表',
         open: '打开',
         opening: '打开中…',
@@ -93,7 +85,7 @@ window.__ModuleLoader__.load({
         loading: '正在读取技能…',
         on: '开',
         off: '关',
-        note: '切换会修改技能的启用标记。没有文件或缺少元数据的技能不可切换。',
+        note: '切换会修改技能的启用标记。内置技能与没有文件的技能不可切换。',
         searchPlaceholder: '搜索名称、描述或路径',
         filterAll: '全部来源',
         builtinGroup: '内置',
@@ -121,10 +113,6 @@ window.__ModuleLoader__.load({
 
     function errorMessage(error) {
       return error instanceof Error ? error.message : String(error)
-    }
-
-    function isAbsoluteLike(value) {
-      return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')
     }
 
     // The skill registry is flat. Locally installed skills prefix their
@@ -180,30 +168,6 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-primary)',
         fontSize: '12px',
         lineHeight: '18px',
-        cursor: 'pointer',
-        outline: 'none',
-        boxShadow: 'none',
-      },
-      buttonPrimary: {
-        padding: '5px 12px',
-        border: 'none',
-        borderRadius: '6px',
-        background: 'var(--dsw-alias-brand-primary)',
-        color: 'var(--dsw-alias-bg-base, #1f2024)',
-        fontSize: '12px',
-        lineHeight: '18px',
-        cursor: 'pointer',
-        outline: 'none',
-        boxShadow: 'none',
-      },
-      buttonDanger: {
-        padding: '3px 9px',
-        border: '1px solid var(--dsw-alias-border-l1)',
-        borderRadius: '6px',
-        background: 'transparent',
-        color: 'var(--dsw-alias-state-error-primary)',
-        fontSize: '11px',
-        lineHeight: '16px',
         cursor: 'pointer',
         outline: 'none',
         boxShadow: 'none',
@@ -281,24 +245,16 @@ window.__ModuleLoader__.load({
       cardTitle: { color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontWeight: 600 },
       cardHint: { color: 'var(--dsw-alias-label-secondary)', fontSize: '11px', lineHeight: '16px' },
       rootList: { display: 'flex', flexDirection: 'column', gap: '4px' },
-      rootRow: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
+      rootPath: {
         padding: '5px 8px',
         border: '1px solid var(--dsw-alias-border-l1)',
         borderRadius: '8px',
-      },
-      rootPath: {
-        flex: '1 1 auto',
-        minWidth: 0,
         color: 'var(--dsw-alias-label-primary)',
         overflow: 'hidden',
         textOverflow: 'ellipsis',
         whiteSpace: 'nowrap',
         fontFamily: 'ui-monospace, monospace',
       },
-      rootForm: { display: 'flex', alignItems: 'center', gap: '8px' },
       rootInput: {
         flex: '1 1 auto',
         minWidth: 0,
@@ -478,7 +434,6 @@ window.__ModuleLoader__.load({
         const [error, setError] = useState('')
         const [notice, setNotice] = useState('')
         const [busy, setBusy] = useState('')
-        const [rootDraft, setRootDraft] = useState('')
         const [query, setQuery] = useState('')
         const [sourceFilter, setSourceFilter] = useState('')
         const [preview, setPreview] = useState(null)
@@ -544,33 +499,6 @@ window.__ModuleLoader__.load({
         const roots = data && data.roots && Array.isArray(data.roots.customSkillDirs)
           ? data.roots.customSkillDirs
           : []
-        const rootsSupported = !!(data && data.roots && typeof data.roots.ns === 'string' && data.roots.ns.length > 0)
-
-        const addRoot = () => {
-          const value = rootDraft.trim()
-          if (value.length === 0 || !isAbsoluteLike(value)) {
-            setError(label('invalidRoot'))
-            return
-          }
-          if (roots.includes(value)) {
-            setError(label('rootExists'))
-            return
-          }
-          void run('roots', async () => {
-            await post({ action: 'setRoots', roots: [...roots, value] })
-            setRootDraft('')
-            await load()
-          })
-        }
-
-        const removeRoot = (index) => {
-          const next = roots.filter((_, position) => position !== index)
-          void run('roots', async () => {
-            await post({ action: 'setRoots', roots: next })
-            await load()
-          })
-        }
-
         const isEnabled = skill => skill.modelInvocable === true && skill.userInvocable === true
 
         const toggle = (skill) => {
@@ -630,7 +558,9 @@ window.__ModuleLoader__.load({
         const visibleSkills = skills.filter(skill => {
           if (sourceFilter && skill.source !== sourceFilter) return false
           if (!needle) return true
-          return [skill.name, skill.description, skill.whenToUse, skill.path]
+          const info = descriptions.get(skill.name)
+          return [skill.name, skill.description, skill.whenToUse, skill.path,
+            info?.summary, groupOf(skill)]
             .some(value => typeof value === 'string' && value.toLowerCase().includes(needle))
         }).sort((a, b) => {
           const left = groupOf(a) || '\uffff'
@@ -665,44 +595,18 @@ window.__ModuleLoader__.load({
             h(Stat, { key: 'enabled', label: label('enabledCount'), value: enabledCount }),
             h(Stat, { key: 'withPath', label: label('withPath'), value: withPath }),
           ]),
-          rootsSupported ? h('section', { key: 'roots', style: S.card }, [
+          h('section', { key: 'roots', style: S.card }, [
             h('div', { key: 'title', style: S.cardTitle }, label('rootsTitle')),
-            h('div', { key: 'hint', style: S.cardHint }, label('rootsHint')),
+            h('div', { key: 'hint', style: S.cardHint }, label('rootsUnsupported')),
+            h('div', { key: 'watch', style: S.cardHint }, label('rootsHint')),
             roots.length === 0
               ? h('div', { key: 'none', style: S.emptyText }, label('noRoots'))
               : h('div', { key: 'list', style: S.rootList }, roots.map((root, index) => h('div', {
                   key: `${index}:${root}`,
-                  style: S.rootRow,
-                }, [
-                  h('span', { key: 'path', style: S.rootPath, title: root }, root),
-                  h('button', {
-                    key: 'remove',
-                    type: 'button',
-                    style: busy ? { ...S.buttonDanger, ...S.buttonDisabled } : S.buttonDanger,
-                    disabled: !!busy,
-                    onClick: () => removeRoot(index),
-                  }, label('removeRoot')),
-                ]))),
-            h('div', { key: 'form', style: S.rootForm }, [
-              h('input', {
-                key: 'input',
-                type: 'text',
-                style: S.rootInput,
-                value: rootDraft,
-                placeholder: label('rootPlaceholder'),
-                'aria-label': label('rootsTitle'),
-                onChange: event => setRootDraft(event.target.value),
-                onKeyDown: event => { if (event.key === 'Enter') addRoot() },
-              }),
-              h('button', {
-                key: 'add',
-                type: 'button',
-                style: busy ? { ...S.buttonPrimary, ...S.buttonDisabled } : S.buttonPrimary,
-                disabled: !!busy,
-                onClick: addRoot,
-              }, label('addRoot')),
-            ]),
-          ]) : h('div', { key: 'rootsUnsupported', style: S.note }, label('rootsUnsupported')),
+                  style: S.rootPath,
+                  title: root,
+                }, root))),
+          ]),
           h('section', { key: 'skills', style: S.card }, [
             h('div', { key: 'title', style: S.cardTitle }, label('skillsTitle')),
             h('div', { key: 'scope', style: S.cardHint }, `${label('scope')}: ${label('scopeGlobal')}`),
@@ -762,13 +666,16 @@ window.__ModuleLoader__.load({
                         h('span', { key: 'source', style: S.pill }, skill.source || '—'),
                         h('span', { key: 'provider', style: S.pill }, skill.provider || '—'),
                         !skill.path ? h('span', { key: 'noPath', style: S.pill }, label('noPath')) : null,
+                        skill.source === 'bundled'
+                          ? h('span', { key: 'readonly', style: S.pill }, label('builtinReadonly'))
+                          : null,
                       ]),
                       skill.path ? h('div', { key: 'path', style: S.skillId, title: skill.path }, skill.path) : null,
                       h('div', { key: 'actions', style: S.skillActions }, [
                         h(ToggleButton, {
                           key: 'switch',
                           on: enabled,
-                          disabled: !!busy || !skill.path,
+                          disabled: !!busy || !skill.writable,
                           ariaLabel: `${skill.name}: ${enabled ? label('enabled') : label('disabled')}`,
                           labelOn: label('disable'),
                           labelOff: label('enable'),
@@ -784,8 +691,8 @@ window.__ModuleLoader__.load({
                         h('button', {
                           key: 'open',
                           type: 'button',
-                          style: busy || !skill.path ? { ...S.smallButton, ...S.buttonDisabled } : S.smallButton,
-                          disabled: !!busy || !skill.path,
+                          style: busy || !skill.writable ? { ...S.smallButton, ...S.buttonDisabled } : S.smallButton,
+                          disabled: !!busy || !skill.writable,
                           onClick: () => open(skill),
                         }, busy === `open:${skill.name}` ? label('opening') : label('open')),
                       ]),

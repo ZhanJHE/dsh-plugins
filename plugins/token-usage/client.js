@@ -15,14 +15,17 @@ window.__ModuleLoader__.load({
     const NS = 'token-usage'
     const ROUTE_TODAY = '/dsh-token-usage/today'
     const ROUTE_SOURCES = '/dsh-token-usage/sources'
+    const ROUTE_REVISION = '/dsh-token-usage/revision'
     const PANEL_KEY = 'token-usage'
-    // Live updates come from forwarded session activity; no polling timer.
+    // Durable-ish session events drive refresh; the revision probe is only a
+    // low-frequency safety net for sessions whose completion event is missed.
     const REFRESH_DEBOUNCE_MS = 120
+    const REVISION_POLL_MS = 5_000
     const SELECT_SEP = '\t'
 
     // One debounced signal shared by the strip and the panel: any session
     // settling a turn asks every mounted consumer to read the host aggregate
-    // once, instead of polling every few seconds.
+    // once. A 5s revision probe only covers missed completion events.
     const refreshListeners = new Set()
     let refreshTimer
     function requestRefresh() {
@@ -72,6 +75,8 @@ window.__ModuleLoader__.load({
         noData: 'No usage recorded in this range',
         scanning: 'Scanning history',
         unavailable: 'Unavailable',
+        panelFailed: 'Token usage panel failed',
+        remapHint: 'Provider mapping changed. History still uses the old mapping; reload the plugin to rescan.',
         sessions: 'Sessions',
         range7: '7 days',
         range30: '30 days',
@@ -113,6 +118,8 @@ window.__ModuleLoader__.load({
         noData: '该区间没有用量记录',
         scanning: '正在统计历史',
         unavailable: '不可用',
+        panelFailed: 'Token 用量面板渲染失败',
+        remapHint: '接入点映射已变更，历史仍按旧映射归组；重载插件后会重扫。',
         sessions: '会话',
         range7: '近 7 天',
         range30: '近 30 天',
@@ -545,7 +552,7 @@ window.__ModuleLoader__.load({
               whiteSpace: 'pre-wrap',
               fontFamily: 'ui-monospace, monospace',
             },
-          }, `Token usage panel failed: ${String((this.state.error && this.state.error.message) || this.state.error)}`)
+          }, `${(this.props.label && this.props.label('panelFailed')) || 'Token usage panel failed'}: ${String((this.state.error && this.state.error.message) || this.state.error)}`)
         }
         return this.props.children
       }
@@ -1182,6 +1189,12 @@ window.__ModuleLoader__.load({
               onClick: closePanel,
             }, label('close')),
           ]),
+          data && data.remapNeeded
+            ? h('div', {
+                key: 'remap',
+                style: { ...styles.note, color: 'var(--dsw-alias-state-warn-primary)' },
+              }, label('remapHint'))
+            : null,
           h('div', { key: 'chips', style: styles.chips }, chips),
           h('div', { key: 'stats', style: styles.stats }, stats.map((stat) => h(Stat, {
             key: stat.key,
@@ -1277,21 +1290,43 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
 
         ctx.effect(() => {
-          // Turn completion is the only durable boundary that refreshes usage
-          // aggregated from all Sessions; see the explicit DATA-01 waiver.
+          // Host folding is driven by durable session/event; these signals only
+          // decide when the browser re-reads the aggregate. turn/end is preferred
+          // when the Client carrier forwards it; status/activity are fallbacks.
+          let stopTurnEnd = () => {}
+          try {
+            if (typeof ctx.remote.$on === 'function') stopTurnEnd = ctx.remote.$on('turn/end', requestRefresh) || (() => {})
+          } catch {
+            // Not forwarded in this DSH build; the status edge and probe cover it.
+          }
           const stopStatus = ctx.remote.$on('api-session/status', (_sessionId, running) => {
             if (!running) requestRefresh()
           })
           const stopActivity = ctx.remote.$on('api-session/activity', () => requestRefresh())
           const stopReset = ctx.on('connection/reset', requestRefresh)
+          // Low-cost probe: only re-read the aggregate when the Host revision moved.
+          let lastRevision = -1
+          const pollTimer = setInterval(() => {
+            fetch(ROUTE_REVISION, { cache: 'no-store' })
+              .then((response) => response.ok ? response.json() : null)
+              .then((body) => {
+                if (body && body.updatedAt !== lastRevision) {
+                  lastRevision = body.updatedAt
+                  requestRefresh()
+                }
+              })
+              .catch(() => {})
+          }, REVISION_POLL_MS)
           const onVisible = () => {
             if (document.visibilityState === 'visible') requestRefresh()
           }
           document.addEventListener('visibilitychange', onVisible)
           return () => {
+            stopTurnEnd()
             stopStatus()
             stopActivity()
             stopReset()
+            clearInterval(pollTimer)
             document.removeEventListener('visibilitychange', onVisible)
             if (refreshTimer !== undefined) {
               clearTimeout(refreshTimer)
@@ -1320,7 +1355,7 @@ window.__ModuleLoader__.load({
         const Panel = createPanel(t, closePanel)
 
         function GuardedPanel() {
-          return h(PanelErrorBoundary, null, h(Panel))
+          return h(PanelErrorBoundary, { label: t }, h(Panel))
         }
 
         ctx.slots.inject('shell.bottom', () => ctx.slots.register({

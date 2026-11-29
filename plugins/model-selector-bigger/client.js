@@ -39,6 +39,8 @@ window.__ModuleLoader__.load({
         noModels: 'No models available.',
         modelCount: '{count} models',
         openBrowser: 'Open model browser, current {current}',
+        effortFor: 'Set {effort} for {model}',
+        selectWithEffort: 'Select {model} with {effort}',
       },
       zh: {
         loadingModels: '加载模型…',
@@ -61,6 +63,8 @@ window.__ModuleLoader__.load({
         noModels: '暂无可用模型。',
         modelCount: '{count} 个模型',
         openBrowser: '打开模型浏览器，当前 {current}',
+        effortFor: '为 {model} 设置 {effort}',
+        selectWithEffort: '选择 {model} 并使用 {effort}',
       },
     }
 
@@ -164,6 +168,7 @@ window.__ModuleLoader__.load({
         padding: 14px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-xl);
         background: var(--dsw-alias-card-fill); cursor: pointer; text-align: left;
         color: var(--dsw-alias-label-primary); font: inherit; transition: border-color .12s, background .12s;
+        content-visibility: auto; contain-intrinsic-size: auto 120px;
       }
       @media (hover: hover) {
         .msb-card:hover { background: var(--dsw-alias-card-fill-hover); }
@@ -215,6 +220,7 @@ window.__ModuleLoader__.load({
 
     const NOOP_SUBSCRIBE = () => () => {}
     const EMPTY_DIRECTORY = { current: null, groups: [], failures: [], status: 'idle', pending: null, error: null, retainedEffort: undefined }
+    const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
 
     function createOverlayStore() {
       let snapshot = null
@@ -226,6 +232,7 @@ window.__ModuleLoader__.load({
           return () => { listeners.delete(fn) }
         },
         set(next) {
+          if (snapshot === next) return
           snapshot = next
           for (const fn of [...listeners]) fn()
         },
@@ -324,6 +331,7 @@ window.__ModuleLoader__.load({
       const [activeProvider, setActiveProvider] = useState(null)
       const [notice, setNotice] = useState(null)
       const searchRef = useRef(null)
+      const panelRef = useRef(null)
       const renderSlot = browser && browser.renderSlot
 
       // Move focus into the dialog on open; a new browser starts from a clean view.
@@ -340,11 +348,37 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!browser) return undefined
         const onKey = (e) => {
-          if (e.key === 'Escape') { e.preventDefault(); browser.close() }
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); browser.close() }
         }
         document.addEventListener('keydown', onKey)
         return () => document.removeEventListener('keydown', onKey)
       }, [browser])
+
+      // aria-modal is a promise to keep focus inside; Tab must wrap at the edges.
+      const onDialogKeyDown = (e) => {
+        if (e.key !== 'Tab') return
+        const panel = panelRef.current
+        if (!panel) return
+        const nodes = Array.from(panel.querySelectorAll(FOCUSABLE))
+          .filter(node => node.getClientRects().length > 0)
+        if (nodes.length === 0) {
+          e.preventDefault()
+          panel.focus()
+          return
+        }
+        const first = nodes[0]
+        const last = nodes[nodes.length - 1]
+        const active = document.activeElement
+        if (e.shiftKey) {
+          if (active === first || !panel.contains(active)) {
+            e.preventDefault()
+            last.focus()
+          }
+        } else if (active === last || !panel.contains(active)) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
 
       const current = state.current
       const selectedModel = useMemo(() => {
@@ -372,14 +406,17 @@ window.__ModuleLoader__.load({
         return orderProviders(state.groups).map(group => ({
           ...group,
           models: group.models.filter(m => !q
-            || m.name.toLowerCase().includes(q)
-            || m.id.toLowerCase().includes(q)
-            || (m.description || '').toLowerCase().includes(q)),
+            || String(m.name || '').toLowerCase().includes(q)
+            || String(m.id || '').toLowerCase().includes(q)
+            || String(m.description || '').toLowerCase().includes(q)),
         })).filter(group => group.models.length > 0)
       }, [state.groups, query])
 
-      const visibleGroups = activeProvider
-        ? filtered.filter(g => g.id === activeProvider)
+      // A search is global: it must not be hidden by an earlier provider pick.
+      const searching = query.trim().length > 0
+      const effectiveProvider = searching ? null : activeProvider
+      const visibleGroups = effectiveProvider
+        ? filtered.filter(g => g.id === effectiveProvider)
         : filtered
 
       const chooseModel = (group, model) => {
@@ -403,7 +440,10 @@ window.__ModuleLoader__.load({
           className: 'msb-overlay',
           onMouseDown: (e) => { if (e.target === e.currentTarget) browser.close() },
         },
-          h('div', { className: 'msb-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('browser') },
+          h('div', {
+            ref: panelRef, className: 'msb-panel', role: 'dialog', 'aria-modal': 'true',
+            'aria-label': t('browser'), tabIndex: -1, onKeyDown: onDialogKeyDown,
+          },
             h('div', { className: 'msb-header' },
               h('h2', { className: 'msb-title' }, t('browser')),
               h('span', { className: 'msb-sub' },
@@ -414,7 +454,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'msb-toolbar' },
               h('input', {
                 ref: searchRef, className: 'msb-search', type: 'search',
-                placeholder: t('search'), value: query,
+                placeholder: t('search'), 'aria-label': t('search'), value: query,
                 onChange: e => setQuery(e.target.value),
               }),
             ),
@@ -432,14 +472,17 @@ window.__ModuleLoader__.load({
               h('div', { className: 'msb-nav' },
                 h('div', { className: 'msb-nav-title' }, t('providers')),
                 h('button', {
-                  className: 'msb-nav-item', 'data-active': activeProvider === null ? '1' : '0',
-                  onClick: () => setActiveProvider(null),
+                  className: 'msb-nav-item', 'data-active': effectiveProvider === null ? '1' : '0',
+                  'aria-pressed': effectiveProvider === null ? 'true' : 'false',
+                  onClick: () => { setQuery(''); setActiveProvider(null) },
                 }, h('span', null, t('allModels')), h('span', { className: 'msb-nav-count' },
                   filtered.reduce((n, g) => n + g.models.length, 0))),
                 filtered.map(g => h('button', {
                   key: g.id, className: 'msb-nav-item',
-                  'data-active': activeProvider === g.id ? '1' : '0',
-                  onClick: () => setActiveProvider(g.id),
+                  'data-active': effectiveProvider === g.id ? '1' : '0',
+                  'aria-pressed': effectiveProvider === g.id ? 'true' : 'false',
+                  // Provider navigation and search are exclusive modes: a pick ends the search.
+                  onClick: () => { setQuery(''); setActiveProvider(g.id) },
                 }, h('span', null, g.name), h('span', { className: 'msb-nav-count' }, g.models.length))),
               ),
               h('div', { className: 'msb-main' },
@@ -455,7 +498,7 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'msb-grid' }, g.models.map(m => {
                         const isSelected = current && current.provider === g.id && current.model === m.id
                         const busy = state.pending && state.pending.provider === g.id && state.pending.model === m.id
-                        const levels = m.reasoning?.efforts || []
+                        const levels = Array.isArray(m.reasoning?.efforts) ? m.reasoning.efforts : []
                         const activeEffort = isSelected && current ? current.reasoningEffort ?? m.reasoning?.defaultEffort : null
                         return h('div', {
                           key: m.id, className: 'msb-card',
@@ -465,30 +508,39 @@ window.__ModuleLoader__.load({
                           h('button', {
                             type: 'button',
                             style: {
-                              display: 'flex', alignItems: 'center', gap: '8px', width: '100%',
+                              display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: '8px', width: '100%',
                               padding: '0', border: '0', background: 'transparent',
                               color: 'inherit', font: 'inherit', textAlign: 'left', cursor: busy ? 'wait' : 'pointer',
                             },
                             disabled: !!busy,
                             onClick: () => chooseModel(g, m),
                           },
-                          h('div', { className: 'msb-card-top', style: { width: '100%' } },
-                            h('span', { className: 'msb-card-name', title: m.name },
-                              renderSlot
-                                ? renderSlot('conversation.input.model.label', {
-                                    provider: { id: g.id, name: g.name }, model: m,
-                                    placement: 'option', selected: !!isSelected,
-                                  }, { fallback: m.name })
-                                : m.name),
-                            m.badge && h('span', { className: 'msb-badge' }, resolveText(m.badge.text)),
-                            isSelected && h('span', { className: 'msb-check' }, busy ? '◌' : '✓'),
-                          )),
-                          m.description && h('p', { className: 'msb-desc' }, m.description),
-                          levels.length > 0 && h('div', { className: 'msb-efforts' }, levels.map(level => h('button', {
-                            key: level.id, className: 'msb-effort',
-                            'data-active': isSelected && activeEffort === level.id ? '1' : '0',
-                            onClick: (e) => { e.stopPropagation(); if (!busy) chooseEffort(g, m, level.id) },
-                          }, level.name))),
+                            h('div', { className: 'msb-card-top', style: { width: '100%' } },
+                              h('span', { className: 'msb-card-name', title: m.name },
+                                renderSlot
+                                  ? renderSlot('conversation.input.model.label', {
+                                      provider: { id: g.id, name: g.name }, model: m,
+                                      placement: 'option', selected: !!isSelected,
+                                    }, { fallback: m.name })
+                                  : m.name),
+                              m.badge && h('span', { className: 'msb-badge' }, resolveText(m.badge.text)),
+                              isSelected && h('span', { className: 'msb-check' }, busy ? '◌' : '✓'),
+                            ),
+                            m.description && h('p', { className: 'msb-desc' }, m.description),
+                          ),
+                          levels.length > 0 && h('div', { className: 'msb-efforts' }, levels.map(level => {
+                            // On a different model this is a combined action: switch model and apply the effort.
+                            const label = t(isSelected ? 'effortFor' : 'selectWithEffort', {
+                              model: String(m.name || ''), effort: String(level.name || level.id || ''),
+                            })
+                            return h('button', {
+                              key: level.id, className: 'msb-effort',
+                              'data-active': isSelected && activeEffort === level.id ? '1' : '0',
+                              'aria-pressed': isSelected && activeEffort === level.id ? 'true' : 'false',
+                              'aria-label': label, title: label,
+                              onClick: (e) => { e.stopPropagation(); if (!busy) chooseEffort(g, m, level.id) },
+                            }, level.name)
+                          })),
                         )
                       })),
                     )),

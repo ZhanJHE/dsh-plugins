@@ -80,7 +80,7 @@ function walk(dir) {
   const out = []
   const visit = current => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
-      if (['node_modules', '.git', '备份'].includes(entry.name)) continue
+      if (['node_modules', '.git', '.tmp', '备份'].includes(entry.name)) continue
       const target = join(current, entry.name)
       if (entry.isDirectory()) visit(target)
       else out.push(target)

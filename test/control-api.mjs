@@ -17,7 +17,24 @@ const settings = { subagent: { maxActiveSubagents: 8 } }
 let settingsRevision = 1
 let forceStale = false
 let restartResult = false
-let captured = null
+const capturedRoutes = []
+globalThis.fetch = async () => ({
+  ok: true,
+  text: async () => JSON.stringify({
+    format: 1,
+    plugins: [{
+      name: '@local/ck-plugin-suite',
+      versions: [{
+        version: '1.8.4',
+        source: {
+          type: 'git',
+          url: 'https://github.com/ZhanJHE/dsh-plugins.git',
+          commit: 'a14bc0e17189089677d1550d6d310955c259fa3a',
+        },
+      }],
+    }],
+  }),
+})
 const ctx = {
   effect(fn) { return fn() },
   get(name) {
@@ -27,7 +44,7 @@ const ctx = {
   },
   webServer: {
     getOrigin: () => 'http://127.0.0.1:20504',
-    register(entry) { captured = entry; return () => {} },
+    register(entry) { capturedRoutes.push(entry); return () => {} },
   },
   settings: {
     describe() {
@@ -57,13 +74,20 @@ const ctx = {
       enabled[value ? 'add' : 'delete'](id.slice('include:'.length))
       return { application: restartResult ? 'restart-required' : 'applied' }
     },
+    async listBundles() {
+      return [{ name: '@local/ck-plugin-suite', version: '1.8.4', source: 'link:C:/test', update: undefined }]
+    },
+    async updateBundle() { return { application: 'applied' } },
   },
 }
 
 const { apply } = await import(asUrl('plugins/ck-control/index.js'))
 apply(ctx)
-check(captured !== null, 'route registered')
-check(captured?.path === '/ck-suite/modules', 'route path')
+const moduleRoute = capturedRoutes.find(route => route.path === '/ck-suite/modules')
+const updateRoute = capturedRoutes.find(route => route.path === '/ck-suite/update')
+check(capturedRoutes.length === 2, 'both routes registered')
+check(moduleRoute !== undefined, 'module route path')
+check(updateRoute !== undefined, 'update route path')
 
 class MockReq {
   constructor(body, headers = {}, method = 'GET') {
@@ -96,9 +120,9 @@ class MockRes {
   end(body) { this.body = body ?? '' }
 }
 
-async function call(req) {
+async function call(req, route = moduleRoute) {
   const res = new MockRes()
-  await captured.handler(req, res)
+  await route.handler(req, res)
   return { status: res.statusCode, data: JSON.parse(res.body || '{}') }
 }
 
@@ -110,9 +134,12 @@ check(list.data.modules?.length === MODULES.length,
 check(list.data.modules?.find(m => m.id === 'turn-chime')?.enabled === true, 'GET reports enabled module')
 check(list.data.modules?.find(m => m.id === 'svg-figure')?.enabled === false, 'GET reports disabled module')
 const subagent = list.data.modules?.find(m => m.id === 'session-subagent-models-host')
-check(subagent?.name === '会话子代理功能增强', 'subagent module is renamed')
+check(subagent?.name === '全局子代理模型', 'subagent module is global')
 check(subagent?.options?.[0]?.key === 'maxActiveSubagents', 'subagent exposes the capacity option')
 check(subagent?.options?.[0]?.value === 8, 'GET reads the live capacity value')
+check(list.data.update?.current === '1.8.4', 'GET reports the installed version')
+check(list.data.update?.sourceKind === 'link', 'GET reports the local-link install')
+check(list.data.update?.latest === null, 'no newer version is advertised by the mocked index')
 
 const set = new MockReq(JSON.stringify({ id: 'svg-figure', enabled: true }), {}, 'POST')
 const pending = call(set)
@@ -190,6 +217,27 @@ const stale = await stalePending
 forceStale = false
 check(stale.status === 409, 'stale settings revision rejected with 409')
 check(settingCalls.length === staleBefore + 1, 'stale write still records the attempted call')
+
+// Update route: checks happen only at activation; apply is blocked for link installs.
+const checkReq = new MockReq(JSON.stringify({ action: 'check' }), {}, 'POST')
+const checkPending = call(checkReq, updateRoute)
+checkReq.emit('data', checkReq.body)
+checkReq.emit('end')
+check((await checkPending).status === 400, 'manual check action is rejected')
+
+const applyReq = new MockReq(JSON.stringify({ action: 'apply' }), {}, 'POST')
+const applyPending = call(applyReq, updateRoute)
+applyReq.emit('data', applyReq.body)
+applyReq.emit('end')
+const applyResult = await applyPending
+check(applyResult.status === 400, 'apply is rejected for a local-link install')
+
+const badAction = new MockReq(JSON.stringify({ action: 'nope' }), {}, 'POST')
+const badActionPending = call(badAction, updateRoute)
+badAction.emit('data', badAction.body)
+badAction.emit('end')
+check((await badActionPending).status === 400, 'unknown update action rejected')
+check((await call(new MockReq(null, {}, 'GET'), updateRoute)).status === 405, 'update route rejects GET')
 
 if (failures.length > 0) {
   console.error(`FAIL (${failures.length})`)

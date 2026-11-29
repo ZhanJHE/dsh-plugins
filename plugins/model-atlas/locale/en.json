@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Model atlas",
-    "description": "Adds a Model atlas panel to the left sidebar with two independent subpages: cloud models and locally deployable models. Only models currently served by a vendor's first-party API are included; retired, preview, and anonymous test models are excluded, and only the newest in-service model per series is kept. Models are listed flat under ordered company and series sections with parameters, active parameters, architecture, context, modality, availability, release date, official API provider, positioning, tags, benchmark scores, and sources. The catalog is a bundled static snapshot and does not fetch live data.",
+    "description": "Adds a Model atlas panel to the left sidebar with two independent subpages: Cloud API and Open weights. Only text-output models currently served by a vendor's first-party API are included; image, video, and speech generation models, retired models, previews, and anonymous test models are excluded. Models are listed flat under ordered company and series sections with parameters, architecture, context, availability, benchmark scores, and sources. The catalog is a bundled static snapshot and does not fetch live data.",
     "detail": "docs/DETAIL.md"
   }
 }

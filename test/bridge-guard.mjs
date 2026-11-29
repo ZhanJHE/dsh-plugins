@@ -14,8 +14,13 @@ function capture() {
   const result = { body: undefined }
   const response = {
     headersSent: false,
-    statusCode: undefined,
-    writeHead(status) { result.status = status },
+    _statusCode: undefined,
+    // Both styles are accepted: the local helper used writeHead(status), while
+    // shared/http.js sendJson sets statusCode + setHeader. A real Node response
+    // supports both, so the mock records either.
+    get statusCode() { return this._statusCode },
+    set statusCode(value) { result.status = value; this._statusCode = value },
+    writeHead(status) { result.status = status; this._statusCode = status },
     end(text) {
       result.body = text === undefined ? undefined : JSON.parse(text)
     },

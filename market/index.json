@@ -16,8 +16,8 @@
       "repository": { "url": "https://github.com/ZhanJHE/dsh-plugins" },
       "versions": [
         {
-          "version": "1.8.4",
-          "publishTimestamp": 1795824000,
+          "version": "0.1.0",
+          "publishTimestamp": 1795925186,
           "source": {
             "type": "git",
             "url": "https://github.com/ZhanJHE/dsh-plugins.git",

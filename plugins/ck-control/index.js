@@ -14,8 +14,151 @@ import { entryIdOf, MODULES } from '../../shared/modules.js'
 export const inject = ['webServer', 'pluginManager', 'settings', 'connection']
 
 const PATH = '/ck-suite/modules'
+const UPDATE_PATH = '/ck-suite/update'
 const BODY_LIMIT = 4096
 const BY_ID = new Map(MODULES.map(module => [module.id, module]))
+
+// The only remote source this bundle trusts for version discovery. It is a
+// fixed raw URL; no user-supplied URL and no registry fallback are accepted.
+const INDEX_URL = 'https://raw.githubusercontent.com/ZhanJHE/dsh-plugins/main/market/index.json'
+const REPO_URL = 'https://github.com/ZhanJHE/dsh-plugins.git'
+const BUNDLE_NAME = '@local/ck-plugin-suite'
+const SETTINGS_NS = 'ck-control'
+const REMINDED_KEY = 'remindedVersions'
+const CHECK_TIMEOUT_MS = 8000
+
+/**
+ * Versions whose reminder write was started in this process. Writing the
+ * ck-control config field restarts the plugin (the field is an ordinary, not
+ * volatile, config field), so an in-memory copy must survive that restart to
+ * keep "once per version" true even if a fresh descriptor is momentarily stale.
+ */
+const PERSISTED_HERE = new Set()
+
+function configEditorOf(ctx) {
+  const editor = ctx.configEditor ?? ctx.get?.('configEditor')
+  return typeof editor?.edit === 'function' ? editor : undefined
+}
+
+/** Current profile config of our own Loader entry, read without the settings form service. */
+function ownConfig(ctx) {
+  const raw = ctx.fiber?.entry?.options?.config
+  if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) return raw
+  const editor = configEditorOf(ctx)
+  if (editor !== undefined && typeof editor.configuration === 'function') {
+    try {
+      const row = editor.configuration().find(item => item?.entry?.options?.id === SETTINGS_NS)
+      const override = row?.override
+      if (override !== null && typeof override === 'object' && !Array.isArray(override)) return override
+    } catch {
+      // Fall through to the legacy settings form below.
+    }
+  }
+  return undefined
+}
+
+function semverParts(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/u.exec(String(value ?? ''))
+  return match === null ? null : match.slice(1).map(Number)
+}
+
+function isNewer(latest, current) {
+  const left = semverParts(latest)
+  const right = semverParts(current)
+  if (left === null || right === null) return false
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] > right[index]) return true
+    if (left[index] < right[index]) return false
+  }
+  return false
+}
+
+/** Validate the remote index and keep only one exact, pinned git candidate. */
+function readLatest(text) {
+  const index = JSON.parse(text)
+  if (index?.format !== 1 || !Array.isArray(index.plugins)) throw new Error('invalid index format')
+  const plugin = index.plugins.find(item => item?.name === BUNDLE_NAME)
+  if (plugin === undefined || !Array.isArray(plugin.versions)) throw new Error('bundle entry missing')
+  let best
+  for (const item of plugin.versions) {
+    if (semverParts(item?.version) === null) continue
+    const source = item.source
+    if (source?.type !== 'git' || source.url !== REPO_URL || !/^[0-9a-f]{40}$/u.test(source.commit ?? '')) continue
+    if (best === undefined || isNewer(item.version, best.version)) {
+      best = { version: item.version, commit: source.commit, spec: `git+${REPO_URL}#${source.commit}` }
+    }
+  }
+  return best ?? null
+}
+
+function errorCode(error) {
+  if (error?.name === 'AbortError') return 'timeout'
+  if (Number.isInteger(error?.status)) return `http_${error.status}`
+  return 'invalid_index'
+}
+
+function reminderList(values) {
+  return Array.isArray(values?.[REMINDED_KEY])
+    ? values[REMINDED_KEY].filter(value => typeof value === 'string')
+    : []
+}
+
+/**
+ * Versions already shown to the user. The durable source is our own profile
+ * config entry, edited through configEditor; the settings form fallback only
+ * serves older runtimes (and mock tests) that expose a ck-control form.
+ */
+function readReminders(ctx) {
+  const found = new Set(reminderList(ownConfig(ctx)))
+  try {
+    for (const row of ctx.settings?.describe?.() ?? []) {
+      if (row?.ns !== SETTINGS_NS) continue
+      for (const version of reminderList(row.value)) found.add(version)
+      break
+    }
+  } catch {
+    // The panel still works without the settings service.
+  }
+  for (const version of PERSISTED_HERE) found.add(version)
+  return found
+}
+
+async function persistReminder(ctx, version) {
+  if (PERSISTED_HERE.has(version)) return true
+  const editor = configEditorOf(ctx)
+  const entry = ctx.fiber?.entry
+  if (editor !== undefined && entry !== undefined) {
+    // Mark before the write: editing an ordinary config field restarts this
+    // plugin, and the new activation must not advertise the same version again.
+    PERSISTED_HERE.add(version)
+    try {
+      await editor.edit(entry, current => {
+        const values = current !== null && typeof current === 'object' && !Array.isArray(current) ? current : {}
+        const list = reminderList(values)
+        if (list.includes(version)) return current
+        return { ...values, [REMINDED_KEY]: [...list, version].slice(-20) }
+      })
+      return true
+    } catch (error) {
+      PERSISTED_HERE.delete(version)
+      throw error
+    }
+  }
+  // Legacy fallback for runtimes that only expose a settings form here.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const row = (ctx.settings?.describe?.() ?? []).find(item => item?.ns === SETTINGS_NS)
+    if (row === undefined) return false
+    const list = reminderList(row.value)
+    if (list.includes(version)) return true
+    try {
+      await ctx.settings.update(SETTINGS_NS, { [REMINDED_KEY]: [...list, version].slice(-20) }, row.revision)
+      return true
+    } catch (error) {
+      if (!isSettingsConflict(error) || attempt === 1) throw error
+    }
+  }
+  return false
+}
 
 /** Only publicMessage may reach the browser; the original error is logged. */
 function fail(res, error, fallback) {
@@ -87,11 +230,13 @@ async function listModules(ctx) {
 function validateOption(option, value) {
   if (option === undefined) throw publicError('Unknown option')
   if (option.type === 'number') {
-    const parsed = Number(value)
-    if (!Number.isSafeInteger(parsed) || parsed < option.min || parsed > option.max) {
+    // Reject implicit coercion: Number(true) === 1, Number('4') === 4 and
+    // Number([4]) === 4 would otherwise pass the range check and silently
+    // rewrite the global setting.
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < option.min || value > option.max) {
       throw publicError(`${option.label} must be an integer between ${option.min} and ${option.max}`)
     }
-    return parsed
+    return value
   }
   if (option.type === 'boolean') {
     if (typeof value !== 'boolean') throw publicError(`${option.label} must be true or false`)
@@ -102,12 +247,128 @@ function validateOption(option, value) {
 }
 
 export function apply(ctx) {
-  return registerSecureRoute(ctx, {
+  const state = {
+    current: null,
+    latest: null,
+    lastCheckAt: null,
+    error: null,
+    sourceKind: 'unknown',
+    updatable: false,
+    inFlight: null,
+    checked: false,
+    reminded: new Set(),
+  }
+
+  function updateStatus() {
+    return {
+      current: state.current,
+      latest: state.latest?.version ?? null,
+      latestCommit: state.latest?.commit ?? null,
+      sourceKind: state.sourceKind,
+      updatable: state.updatable,
+      lastCheckAt: state.lastCheckAt,
+      error: state.error,
+    }
+  }
+
+  async function refreshInstalled() {
+    const bundles = await ctx.pluginManager.listBundles()
+    const bundle = bundles.find(item => item?.name === BUNDLE_NAME)
+    state.current = typeof bundle?.version === 'string' ? bundle.version : null
+    const source = typeof bundle?.source === 'string' ? bundle.source : ''
+    state.sourceKind = source.startsWith('git+') ? 'git' : source.startsWith('link:') ? 'link' : 'unknown'
+    state.updatable = bundle?.update === 'git'
+  }
+
+  /**
+   * DSH activation check. It runs once per plugin activation, never on a timer
+   * or from the panel, and remembers each advertised version so it is shown once.
+   */
+  function checkOnStartup() {
+    if (state.checked) return Promise.resolve(updateStatus())
+    if (state.inFlight !== null) return state.inFlight
+    const task = (async () => {
+      try {
+        state.reminded = readReminders(ctx)
+        await refreshInstalled()
+        const controller = new AbortController()
+        const timeout = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
+        try {
+          const response = await fetch(`${INDEX_URL}?t=${Date.now()}`, {
+            cache: 'no-store',
+            signal: controller.signal,
+          })
+          if (!response.ok) {
+            const error = new Error('index fetch failed')
+            error.status = response.status
+            throw error
+          }
+          const latest = readLatest(await response.text())
+          const candidate = latest !== null && isNewer(latest.version, state.current) ? latest : null
+          if (candidate !== null && !state.reminded.has(candidate.version)) {
+            state.latest = candidate
+            try {
+              const persisted = await persistReminder(ctx, candidate.version)
+              state.reminded.add(candidate.version)
+              if (!persisted) console.warn('[ck-control] update reminder stays in memory for this activation')
+            } catch (error) {
+              console.warn('[ck-control] could not persist the update reminder:', error?.code ?? 'internal')
+            }
+          } else {
+            state.latest = null
+          }
+          state.error = null
+        } finally {
+          clearTimeout(timeout)
+        }
+      } catch (error) {
+        state.error = errorCode(error)
+        console.warn('[ck-control] update check failed:', state.error)
+      } finally {
+        state.lastCheckAt = Date.now()
+        state.checked = true
+      }
+      return updateStatus()
+    })()
+    state.inFlight = task
+    void task.finally(() => { state.inFlight = null }).catch(() => {})
+    return task
+  }
+
+  async function applyUpdate() {
+    await refreshInstalled()
+    if (state.current === null) throw publicError('插件包未安装，无法更新。')
+    if (state.sourceKind !== 'git' || !state.updatable) {
+      throw publicError('当前是本地链接安装，不支持一键更新。请先用 GitHub 固定版本重新安装。')
+    }
+    if (state.latest === null) throw publicError('没有可用的已提醒更新。')
+    const result = await ctx.pluginManager.updateBundle(BUNDLE_NAME, state.latest.version, {
+      spec: state.latest.spec,
+    })
+    const application = result?.application ?? 'unknown'
+    if (application === 'applied' || application === 'restart-required') {
+      // The update is already submitted. Drop the cached candidate so the
+      // panel cannot offer the same version twice, and re-read what is
+      // installed. A restart-required result stays explained by the notice.
+      try {
+        await refreshInstalled()
+      } catch (error) {
+        console.warn('[ck-control] could not refresh the installed bundle after update:', error?.code ?? 'internal')
+      }
+      state.latest = null
+    }
+    return {
+      application,
+      needsRestart: application === 'restart-required',
+    }
+  }
+
+  const stopModules = registerSecureRoute(ctx, {
     path: PATH,
     handler: async (req, res) => {
       if (req.method === 'GET') {
         try {
-          sendJson(res, 200, { ok: true, modules: await listModules(ctx) })
+          sendJson(res, 200, { ok: true, modules: await listModules(ctx), update: updateStatus() })
         } catch (error) {
           fail(res, error, 'Internal error.')
         }
@@ -167,4 +428,49 @@ export function apply(ctx) {
       sendJson(res, STATUS_BY_CODE.methodNotAllowed, { ok: false, error: 'Method not allowed' })
     },
   })
+
+  const stopUpdate = registerSecureRoute(ctx, {
+    path: UPDATE_PATH,
+    handler: async (req, res) => {
+      if (req.method !== 'POST') {
+        sendJson(res, STATUS_BY_CODE.methodNotAllowed, { ok: false, error: 'Method not allowed' })
+        return
+      }
+      let body
+      try {
+        body = await readJsonBody(req, BODY_LIMIT)
+      } catch (error) {
+        console.error('[ck-control] update body read failed', error)
+        sendJson(res, Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest, {
+          ok: false,
+          error: typeof error?.publicMessage === 'string' ? error.publicMessage : 'Invalid JSON body',
+        })
+        return
+      }
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+        sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: 'Invalid body' })
+        return
+      }
+      if (body.action !== 'apply') {
+        sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: 'Unknown action' })
+        return
+      }
+      try {
+        const result = await applyUpdate()
+        sendJson(res, 200, { ok: true, ...result, update: updateStatus() })
+      } catch (error) {
+        fail(res, error, '更新操作失败。')
+      }
+    },
+  })
+
+  ctx.effect(() => {
+    void checkOnStartup().catch(() => {})
+    return () => {}
+  })
+
+  return () => {
+    stopModules()
+    stopUpdate()
+  }
 }

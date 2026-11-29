@@ -110,16 +110,16 @@ check(controlClient.includes("'sidebar.panellist'"), 'control Client sidebar slo
 check(controlClient.includes("key: PANEL_KEY"), 'control Client main panel slot')
 check(controlClient.includes("fetch(API"), 'control Client calls the Host API')
 
-// 6. session-subagent-models: storageDomain policy + one-time legacy sidecar import.
+// 6. session-subagent-models: global DSH setting, no per-session store or tools.
 const policy = readText('plugins/session-subagent-models/index.js')
-check(!policy.includes('session.append('), 'session-subagent-models no longer appends session events')
-check(policy.includes('ctx.storageDomain.open(POLICY_SPEC)'), 'session-subagent-models opens the policy storageDomain')
-check(policy.includes('const POLICY_SPEC') && policy.includes('tables:') && policy.includes("TABLE_NAME = 'policies'"),
-  'session-subagent-models declares POLICY_SPEC with the policies table')
-check(policy.includes("import { dshHome, importLegacySidecar } from '../../shared/compat.js'"),
-  'session-subagent-models imports importLegacySidecar from shared/compat.js')
-check(policy.includes('await importLegacySidecar({'), 'session-subagent-models runs the one-time sidecar import')
-check(policy.includes("'dsh-subagent-models-policies.json'"), 'legacy sidecar path is kept for migration')
+check(policy.includes("SETTINGS_NS = 'subagent-model-selection-settings'"), 'global DSH settings namespace')
+check(policy.includes("POLICY_EVENT = 'subagent/model-selection-policy'"), 'native session policy event')
+check(policy.includes('session.append(POLICY_EVENT'), 'live sessions receive the global policy')
+check(policy.includes("ctx.on('tools/pre-execute'"), 'first-delegation gate is registered')
+check(!policy.includes('storageDomain'), 'per-session storageDomain removed')
+check(!policy.includes('importLegacySidecar'), 'legacy sidecar import removed')
+check(!policy.includes("name: 'subagent_models'"), 'per-session model tool removed')
+check(!policy.includes("name: 'subagent-models'"), 'per-session command removed')
 check(!existsSync(join(root, 'plugins', 'plugin-exporter')), 'plugin-exporter removed')
 
 // 6b. The control panel list and the patch rows must name the same togglable modules.
@@ -168,7 +168,7 @@ const stripComments = source => {
 const pluginJs = []
 const collectJs = dir => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', '.git', '备份'].includes(entry.name)) continue
+    if (['node_modules', '.git', '.tmp', '备份'].includes(entry.name)) continue
     const target = join(dir, entry.name)
     if (entry.isDirectory()) collectJs(target)
     else if (entry.name.endsWith('.js')) pluginJs.push(target)
@@ -271,7 +271,7 @@ for (const dir of ['mcp-console', 'skills-manager']) {
 const jsFiles = []
 const walk = dir => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', '.git', '备份'].includes(entry.name)) continue
+    if (['node_modules', '.git', '.tmp', '备份'].includes(entry.name)) continue
     const target = join(dir, entry.name)
     if (entry.isDirectory()) walk(target)
     else if (entry.name.endsWith('.js') || entry.name.endsWith('.mjs')) jsFiles.push(target)

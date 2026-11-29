@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "ZhanJH的插件包控制",
-    "description": "ZhanJH的插件包的侧栏入口与逐个子包开关。"
+    "description": "侧栏控制面板：逐个子包开关与设置、插件包更新检查、全局子代理模型入口。"
   }
 }

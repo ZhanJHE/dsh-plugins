@@ -1,3 +1,5 @@
+# 迁移前遗留的子包 patch，不生效。
+# 真正的启用状态与入口路径在仓库根目录的 cordis.patch.yml。
 - insert:
     - id: turn-chime
       name: '@local/turn-chime'

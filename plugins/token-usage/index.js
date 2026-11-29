@@ -9,7 +9,7 @@
  * 说明：@deepseek-ai/schemastery 无法从本插件目录 import，因此不声明 Config；
  * 可调值保留为下方常量，由装配层传给各模块。
  */
-import { createCache } from './cache.js'
+import { createCache, clientErrorFile } from './cache.js'
 import { createEndpoints } from './endpoints.js'
 import { createRoutes } from './routes.js'
 import { createTokenUsageProjection, foldEvents } from './scan.js'
@@ -33,10 +33,11 @@ export function apply(ctx) {
     failures: 0,
     updatedAt: 0,
     dirty: false,
+    remapNeeded: false,
     scan: { live: 0, cached: 0, rescanned: 0, failed: 0, source: 'none', inheritedSessions: 0, inheritedEvents: 0 },
   }
 
-  const endpoints = createEndpoints()
+  const endpoints = createEndpoints(undefined, ctx)
   const keyOf = provider => endpoints.keyOf(provider)
   const cache = createCache(ctx, {
     state,
@@ -61,6 +62,7 @@ export function apply(ctx) {
         seen: Date.now(),
         assistantMessages: 0,
         noUsageMessages: 0,
+        inherited: 0,
       }
       state.sessions.set(id, entry)
     }
@@ -99,6 +101,7 @@ export function apply(ctx) {
     entry.surface = projected.surface
     entry.assistantMessages = projected.assistantMessages || 0
     entry.noUsageMessages = projected.noUsageMessages || 0
+    entry.inherited = projected.inherited || 0
     entry.sizeBytes = Number.isFinite(sizeBytes) ? sizeBytes : -1
     entry.seen = Date.now()
   }
@@ -130,9 +133,10 @@ export function apply(ctx) {
           try {
             adoptProjection(sessionEntry(session.id), projectionHandle.stateOf(session), sizes.get(session.id))
             state.scan.live += 1
-          } catch {
+          } catch (error) {
             state.failures += 1
             state.scan.failed += 1
+            ctx.logger?.warn?.(`token-usage: projection read failed for ${session.id}:`, error?.code || error?.message || error)
           }
         }
       }
@@ -156,9 +160,10 @@ export function apply(ctx) {
             state.scan.inheritedSessions += 1
             state.scan.inheritedEvents += read.inherited
           }
-        } catch {
+        } catch (error) {
           state.failures += 1
           state.scan.failed += 1
+          ctx.logger?.warn?.(`token-usage: persisted read failed for ${id}:`, error?.code || error?.message || error)
         }
       }
 
@@ -179,6 +184,7 @@ export function apply(ctx) {
     endpoints,
     sessionQuery: ctx.sessionQuery,
     maxHistoryDays: DEFAULTS.historyDays,
+    clientErrorFile: clientErrorFile(),
   })
   routes.registerAll()
 
@@ -228,6 +234,7 @@ export function apply(ctx) {
         entry.surface = projected.surface
         entry.assistantMessages = projected.assistantMessages || 0
         entry.noUsageMessages = projected.noUsageMessages || 0
+        entry.inherited = projected.inherited || 0
       } catch {
         // 投影还没就绪时只记录时间戳，下一次扫描会补齐。
       }
@@ -242,4 +249,31 @@ export function apply(ctx) {
     const entry = session && state.sessions.get(session.id)
     if (entry) entry.surface = undefined
   }))
+
+  // D1: both events are emitted by the installed DSH (verified against the Host
+  // Event catalog). Re-read the live provider map, mark that historical buckets
+  // still use the old mapping, and let the panel ask for a rescan. Never rewrite
+  // already folded days here: changing user-visible history needs an explicit act.
+  async function remapEndpoints() {
+    try {
+      await endpoints.refresh()
+      endpoints.configure(ctx.configEditor)
+      state.remapNeeded = true
+      state.dirty = true
+      cache.scheduleSave(0)
+    } catch (error) {
+      ctx.logger?.warn?.('token-usage: endpoint remap failed:', error?.code || error?.message || error)
+    }
+  }
+
+  const onRemapEvent = () => { void remapEndpoints() }
+
+  ctx.effect(() => {
+    const stopSettings = ctx.on('settings/document-updated', onRemapEvent)
+    const stopAdapters = ctx.on('llm/adapters-updated', onRemapEvent)
+    return () => {
+      stopSettings()
+      stopAdapters()
+    }
+  })
 }

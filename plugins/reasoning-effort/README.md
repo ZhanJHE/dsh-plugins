@@ -4,7 +4,7 @@ Composer control that switches the current Session's thinking level.
 
 ## What it does
 
-The composer tool row gets one compact chip: `思考 高 ▾`. It shares the material
+The composer tool row gets one compact chip: `推理 高 ▾`. It shares the material
 of its sibling chips (28px row, 13/20 text, `--dsw-radius-sm`, hover fill), and
 its dropdown is the same card DSH's own menus use: `--dsw-menu-surface-fill`
 with `--dsw-elevation-prominent` (whose hairline comes from
@@ -90,8 +90,19 @@ plugin records selections the supported way.
 ## Surfacing
 
 `conversation.input.left`, a list slot for compact composer controls. The
-dropdown is a DOM overlay on `document.body`, because that slot's docked
-composer clips its own row and a dynamic client half can only require `react`.
+dropdown registers into the root `shell.overlay` slot, so the shell owns
+stacking and the chip writes no DOM outside its own React components.
+
+## Interaction with model-selector-bigger
+
+`model-selector-bigger` also writes `model/selection`, through
+`modelDirectories.directoryFor(session).select()`. This plugin writes through
+the Host `sessionController.selectModel()` route and keeps a short-lived
+in-memory shadow so the chip can answer immediately. When both plugins are
+enabled, switching the level in the model browser can leave that shadow stale
+for up to five minutes, and picking a model card there resets the level to the
+model's default. Until a single write path is agreed, treat the two controls as
+eventually consistent rather than authoritative for each other.
 
 ## Files
 
