@@ -21,7 +21,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/ZhanJHE/dsh-plugins.git",
-            "commit": "a14bc0e17189089677d1550d6d310955c259fa3a"
+            "commit": "124c6409fc63ec9b6c27ff6750ae07f24a898e01"
           },
           "engines": { "dsh": ">=0.2.2-rc.5 <0.3.0" }
         }
