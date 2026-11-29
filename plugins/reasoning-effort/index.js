@@ -16,7 +16,7 @@
  * claims a level the next request would drop.
  */
 
-import { readJsonBody, registerSecureRoute } from '../../shared/http.js'
+import { readJsonBody, registerSecureRoute, sendJson } from '../../shared/http.js'
 
 export const inject = [
   'webServer', 'llm', 'connection',
@@ -27,6 +27,31 @@ const ROUTE_STATE = '/dsh-reasoning/state'
 const ROUTE_SET = '/dsh-reasoning/set'
 const ROUTE_PROBE = '/dsh-reasoning/probe'
 const EFFORT_TTL_MS = 5 * 60_000
+const PROJECTION_TIMEOUT_MS = 5_000
+
+/**
+ * A projection read is a remote call that can hang. Abort it and, when the
+ * carrier ignores the signal, still settle the caller so the fallback chain
+ * below keeps the chip responsive.
+ */
+async function readProjection(controller, sessionId) {
+  const abort = new AbortController()
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      abort.abort()
+      reject(Object.assign(new Error('Projection read timed out.'), {
+        publicMessage: 'Projection read timed out.',
+      }))
+    }, PROJECTION_TIMEOUT_MS)
+    timer.unref?.()
+  })
+  try {
+    return await Promise.race([controller.projections({ sessionId }, abort.signal), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 export function apply(ctx) {
   /** `${provider}|${model}` -> { at, efforts, ids, defaultEffort, modelName, failure } */
@@ -77,10 +102,14 @@ export function apply(ctx) {
       efforts: efforts.map((effort) => ({
         id: String(effort.id),
         name: String(effort.name || effort.id),
-        ...effort.description === undefined ? {} : { description: String(effort.description) },
+        ...effort.description === undefined || effort.description === null
+          ? {} : { description: String(effort.description) },
       })),
       ids: new Set(efforts.map((effort) => String(effort.id))),
-      defaultEffort: reasoning && reasoning.defaultEffort !== undefined ? String(reasoning.defaultEffort) : undefined,
+      // `null` means "no default"; never turn it into the literal id 'null'.
+      defaultEffort: reasoning && reasoning.defaultEffort !== undefined && reasoning.defaultEffort !== null
+        ? String(reasoning.defaultEffort)
+        : undefined,
       modelName: info && info.name ? String(info.name) : `${provider} · ${model}`,
       failure,
     }
@@ -100,7 +129,7 @@ export function apply(ctx) {
     if (controller && typeof controller.projections === 'function') {
       try {
         // The Remote carrier takes a cancellation signal as its second argument.
-        const value = await controller.projections({ sessionId }, new AbortController().signal)
+        const value = await readProjection(controller, sessionId)
         diag.projectionKind = value === null ? 'null' : String(value && value.kind)
         const state = value && value.kind === 'sequenced' ? value.values && value.values.modelSelection : undefined
         diag.projectionState = state === undefined ? 'absent' : JSON.stringify(state)
@@ -111,7 +140,8 @@ export function apply(ctx) {
           return {
             provider: String(picked.provider),
             model: String(picked.model),
-            effort: picked.reasoningEffort === undefined ? undefined : String(picked.reasoningEffort),
+            effort: picked.reasoningEffort === undefined || picked.reasoningEffort === null
+              ? undefined : String(picked.reasoningEffort),
             source: state.next || state.pending ? 'next' : 'lastUsed',
           }
         }
@@ -145,7 +175,8 @@ export function apply(ctx) {
         return {
           provider: String(config.provider),
           model: String(config.model),
-          effort: config.reasoningEffort === undefined ? undefined : String(config.reasoningEffort),
+          effort: config.reasoningEffort === undefined || config.reasoningEffort === null
+            ? undefined : String(config.reasoningEffort),
           source: 'header',
         }
       }
@@ -159,7 +190,8 @@ export function apply(ctx) {
       return {
         provider: String(fallback.provider),
         model: String(fallback.model),
-        effort: fallback.reasoningEffort === undefined ? undefined : String(fallback.reasoningEffort),
+        effort: fallback.reasoningEffort === undefined || fallback.reasoningEffort === null
+          ? undefined : String(fallback.reasoningEffort),
         source: 'default',
       }
     }
@@ -196,13 +228,6 @@ export function apply(ctx) {
       current: effort,
       failure: catalogue.failure,
     }
-  }
-
-  function sendJson(res, status, body) {
-    res.statusCode = status
-    res.setHeader('content-type', 'application/json; charset=utf-8')
-    res.setHeader('cache-control', 'no-store')
-    res.end(JSON.stringify(body))
   }
 
   registerSecureRoute(ctx, {
@@ -337,4 +362,22 @@ export function apply(ctx) {
     // Waterfall listener: observe only, never change the retry decision.
     return next()
   }), 'reasoning-effort: clear pending on request error')
+
+  // A cached effort catalogue must not outlive the adapter metadata it came
+  // from: a hand-declared route may gain reasoningEfforts after this plugin
+  // has already cached an empty list for it.
+  ctx.effect(() => ctx.on('llm/models-updated', (provider) => {
+    if (typeof provider !== 'string') {
+      modelCache.clear()
+      return
+    }
+    const prefix = `${provider}|`
+    for (const key of modelCache.keys()) {
+      if (key.startsWith(prefix)) modelCache.delete(key)
+    }
+  }), 'reasoning-effort: drop cached efforts on model catalog update')
+
+  ctx.effect(() => ctx.on('llm/adapters-updated', () => {
+    modelCache.clear()
+  }), 'reasoning-effort: drop cached efforts on adapter update')
 }

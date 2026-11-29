@@ -45,8 +45,15 @@ function ctxOf({ session, script = [], defaultModel, hasLlm = true, connection, 
       if (name === 'sessions') return session === undefined ? undefined : { get: () => session };
       if (name === 'agentDefaultModel') return { currentSelection: () => defaultModel };
       if (name === 'connection') return connection;
+      if (name === 'workingDirectory') return { get: () => '' };
       return undefined;
     },
+    effect(factory) {
+      if (typeof factory === 'function') factory();
+      return () => {};
+    },
+    tools: { register: () => () => {} },
+    systemPrompt: { section: () => () => {} },
     inject(_services, run) {
       const webServer = {
         getOrigin: () => 'http://127.0.0.1:2360',

@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-ollama-local",
-  "version": "1.8.4",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Register models served by a local Ollama daemon as a selectable provider in DeepSeek Harness.",

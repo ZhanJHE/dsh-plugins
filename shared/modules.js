@@ -70,8 +70,8 @@ export const MODULES = Object.freeze([
   },
   {
     id: 'session-subagent-models-host',
-    name: '会话子代理功能增强',
-    description: '按会话选择子代理可用模型路由，并提供并发子代理上限设置。',
+    name: '全局子代理模型',
+    description: '全局选择 Agent 可用的子代理模型路由，并在首次委派时引导配置。',
     options: [
       {
         key: 'maxActiveSubagents',
@@ -82,7 +82,7 @@ export const MODULES = Object.freeze([
         max: 64,
         step: 1,
         default: 8,
-        description: '全局生效。修改后下一次委派起生效，不需要重启。已运行的子代理不会被强制结束。',
+        description: '全局生效。修改后下一次委派起生效，不需要重启。已运行的子代理不会被强制结束。模型路由授权只影响新建会话，已打开会话保留原授权。',
       },
     ],
   },

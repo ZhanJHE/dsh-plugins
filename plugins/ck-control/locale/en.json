@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "ZhanJH plugin suite controls",
-    "description": "Sidebar entry with per-subpackage switches."
+    "description": "Sidebar control panel with per-subpackage switches and settings, suite update checks, and global subagent models."
   }
 }

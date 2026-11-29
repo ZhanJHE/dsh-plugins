@@ -1,13 +1,16 @@
 /**
- * 缓存 I/O：版本 7/8/9 → 10、单 promise 链串行保存、临时文件 + rename 原子落盘、
+ * 缓存 I/O：版本 7/8/9 → 10 → 11、单 promise 链串行保存、临时文件 + rename 原子落盘、
  * 落盘后复核快照，有更新则保留 dirty 续排，定时器统一由 ctx.timer 管理。
+ *
+ * v11 起折叠口径加入重试样本并把 cacheWriteTokens 计入总数；v10 的会话桶按旧口径
+ * 折叠，只读导入会留下低估历史，因此只保留端点注册表、丢弃会话桶，触发一次全量重扫。
  */
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { SEP, dayKeyShift, dayKeyOf, entriesOf, toCount } from './scan.js'
 
-export const CACHE_VERSION = 10
+export const CACHE_VERSION = 11
 const LEGACY_VERSION = 7
 
 export function dshHome() {
@@ -102,9 +105,16 @@ export function createCache(ctx, options = {}) {
         surface: undefined,
         assistantMessages: Number.isFinite(stored.a) ? stored.a : 0,
         noUsageMessages: Number.isFinite(stored.u) ? stored.u : 0,
+        inherited: Number.isFinite(stored.i) ? stored.i : 0,
       })
     }
     const endpoints = parsed.endpoints && typeof parsed.endpoints === 'object' ? parsed.endpoints : {}
+    // v10 → v11 changed the fold semantics (retry slots + cacheWriteTokens).
+    // Its day buckets were folded under the old rules, so drop only the session
+    // buckets and keep the endpoint registry for labels/addresses.
+    if (parsed.version === 10) {
+      return { version: parsed.version, migrated: true, sessions: new Map(), endpoints }
+    }
     return { version: parsed.version, migrated: legacy, sessions, endpoints }
   }
 
@@ -129,6 +139,7 @@ export function createCache(ctx, options = {}) {
         s: entry.seen,
         a: entry.assistantMessages || 0,
         u: entry.noUsageMessages || 0,
+        i: entry.inherited || 0,
         d: days,
       }
     }
@@ -172,6 +183,7 @@ export function createCache(ctx, options = {}) {
       for (const id of touched) state.dirtyIds.add(id)
       state.dirty = true
       state.failures += 1
+      ctx?.logger?.warn?.('token-usage: cache save failed:', error?.code || error?.message || error)
       await unlink(tmp).catch(() => {})
       throw error
     }

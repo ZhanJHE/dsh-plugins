@@ -1,15 +1,25 @@
 window.__ModuleLoader__.load({
   id: '@local/turn-chime',
   factory(require) {
-    const React = require('react');
+    // Tunables stay inside this subpackage; no shared Config is touched.
+    const TURNS_PATH = '/dsh-turn-chime/turns'
+    const SIGNAL_DELAY_MS = 150
+    const PULL_RETRY_MS = 300
+    const MAX_PULL_RETRIES = 2
+    const MAX_SEEN_KEYS = 400
+    const FAILED_REASONS = new Set(['error', 'failed', 'aborted', 'cancelled', 'canceled'])
 
+    // Runtime dictionaries live here because a Client bundle cannot import
+    // locale/*.json (those files only carry Plugin Manager `meta` copy).
     const zh = {
       'notify.title': 'DeepSeek Harness',
       'notify.body': '本轮已完成',
+      'notify.body.failure': '本轮执行失败',
     };
     const en = {
       'notify.title': 'DeepSeek Harness',
       'notify.body': 'The turn has finished.',
+      'notify.body.failure': 'The turn failed.',
     };
 
     /**
@@ -34,10 +44,23 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Two short sine tones, quiet enough to run beside other audio. */
-    function playChime(audioRef) {
+    /**
+     * Two short sine tones, quiet enough to run beside other audio.
+     * `onResolved(audible)` is called exactly once: false when the tones were
+     * scheduled, true when the browser refused or stalled the context.
+     */
+    function playChime(audioRef, onResolved) {
       const context = unlockAudio(audioRef);
-      if (context === null) return;
+      if (context === null) {
+        onResolved(true);
+        return;
+      }
+      let settled = false;
+      const resolve = audible => {
+        if (settled) return;
+        settled = true;
+        onResolved(audible);
+      };
       const play = () => {
         try {
           const start = context.currentTime + 0.02;
@@ -57,23 +80,31 @@ window.__ModuleLoader__.load({
             oscillator.start(start + offset);
             oscillator.stop(start + offset + 0.46);
           }
+          resolve(false);
         } catch {
-          /* A dead context only costs one chime. */
+          resolve(true);
         }
       };
-      if (context.state === 'suspended') context.resume().then(play, () => {});
-      else play();
+      if (context.state === 'suspended') {
+        context.resume().then(() => {
+          if (context.state === 'running') play();
+          else resolve(true);
+        }, () => resolve(true));
+        setTimeout(() => resolve(true), 500);
+      } else {
+        play();
+      }
     }
 
     /** Show a system notification when the page already holds that permission. */
-    function showNotification(translate) {
+    function showNotification(translate, audible, bodyText) {
       try {
-        if (typeof Notification === 'undefined') return;
-        if (Notification.permission !== 'granted') return;
+        if (typeof Notification === 'undefined') return false;
+        if (Notification.permission !== 'granted') return false;
         const notice = new Notification(translate('notify.title'), {
-          body: translate('notify.body'),
+          body: bodyText || translate('notify.body'),
           tag: 'turn-chime',
-          silent: true,
+          silent: !audible,
         });
         notice.onclick = () => {
           try {
@@ -83,8 +114,10 @@ window.__ModuleLoader__.load({
             /* Focus is best effort. */
           }
         };
+        return true;
       } catch {
         /* Notification is optional. */
+        return false;
       }
     }
 
@@ -108,36 +141,28 @@ window.__ModuleLoader__.load({
       return !document.hasFocus();
     }
 
-    /** Read the Session's running flag through the slot's selector hook. */
-    function readRunning(props) {
-      const value = typeof props.useSession === 'function'
-        ? props.useSession((snapshot) => (snapshot && typeof snapshot === 'object' ? snapshot.running : snapshot))
-        : undefined;
-      if (typeof value === 'boolean') return value;
-      if (value && typeof value === 'object' && typeof value.running === 'boolean') return value.running;
-      return undefined;
-    }
-
-    /** Renderless seat: it exists only to observe the running -> idle edge. */
-    function TurnChime(props) {
-      const running = readRunning(props);
-      const previous = React.useRef(undefined);
-      React.useEffect(() => {
-        const before = previous.current;
-        previous.current = running;
-        if (before !== true || running !== false) return;
-        if (!isAway()) return;
-        playChime(props.audioRef);
-        showNotification(props.translate);
-      }, [running, props.translate]);
-      return null;
-    }
-
     return {
-      inject: ['slots', 'locale'],
+      inject: ['locale', 'remote'],
       apply(ctx) {
         const translate = ctx.locale.bind('turn-chime');
         ctx.effect(() => ctx.locale.register('turn-chime', { zh, en }), 'turn-chime: dictionaries');
+
+        const seen = new Set();
+        const reported = new Set();
+        const reportOnce = (key, message) => {
+          if (reported.has(key)) return;
+          reported.add(key);
+          console.debug(`[turn-chime] ${message}`);
+        };
+        const timers = new Set();
+        const later = (fn, delay) => {
+          const timer = setTimeout(() => {
+            timers.delete(timer);
+            fn();
+          }, delay);
+          timers.add(timer);
+        };
+
         let audioRef = null;
         ctx.effect(() => {
           const state = { current: null, disposed: false };
@@ -145,6 +170,9 @@ window.__ModuleLoader__.load({
           const unlock = () => {
             unlockAudio(state);
             requestPermission();
+            if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+              reportOnce('notification-denied', 'desktop notifications are blocked; enable them in system settings');
+            }
           };
           window.addEventListener('pointerdown', unlock, { once: true });
           window.addEventListener('keydown', unlock, { once: true });
@@ -163,12 +191,59 @@ window.__ModuleLoader__.load({
             if (audioRef === state) audioRef = null;
           };
         }, 'turn-chime: gesture unlock');
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-          name: 'conversation.composer.dock',
-          id: 'turn-chime',
-          order: 90,
-          inject: () => ({ translate, audioRef }),
-        }, TurnChime));
+
+        const notifyTurn = turn => {
+          if (!isAway()) return;
+          const failed = FAILED_REASONS.has(turn.reason);
+          const body = failed ? translate('notify.body.failure') : translate('notify.body');
+          playChime(audioRef, audible => {
+            showNotification(translate, audible, body);
+          });
+        };
+
+        const pullTurns = async (sessionId, attempt) => {
+          try {
+            const response = await fetch(TURNS_PATH, { credentials: 'same-origin' });
+            if (!response.ok) return;
+            const payload = await response.json();
+            if (!payload || payload.ok !== true || !Array.isArray(payload.turns)) return;
+            let matched = false;
+            let hadSessionRecord = false;
+            for (const turn of payload.turns) {
+              if (!turn || typeof turn !== 'object') continue;
+              if (sessionId && turn.sessionId !== sessionId) continue;
+              hadSessionRecord = true;
+              const key = `${turn.sessionId}:${turn.seq}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              matched = true;
+              notifyTurn(turn);
+            }
+            if (seen.size > MAX_SEEN_KEYS) {
+              const iterator = seen.values();
+              for (let i = 0; i < MAX_SEEN_KEYS / 2 && !iterator.done; i += 1) seen.delete(iterator.next().value);
+            }
+            // The durable event can commit slightly after the status signal;
+            // retry a bounded number of times before giving up on this signal.
+            if (!matched && !hadSessionRecord && attempt < MAX_PULL_RETRIES) {
+              later(() => { void pullTurns(sessionId, attempt + 1); }, PULL_RETRY_MS);
+            }
+          } catch {
+            /* A failed pull is retried by the next status signal. */
+          }
+        };
+
+        ctx.effect(() => {
+          const stop = ctx.remote.$on('api-session/status', (sessionId, running) => {
+            if (running !== false) return;
+            later(() => { void pullTurns(sessionId, 0); }, SIGNAL_DELAY_MS);
+          });
+          return () => {
+            stop();
+            for (const timer of timers) clearTimeout(timer);
+            timers.clear();
+          };
+        }, 'turn-chime: completion signal');
       },
     };
   },

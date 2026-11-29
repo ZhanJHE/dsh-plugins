@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
     const NS = 'ck-control'
     const PANEL_KEY = 'ck-control'
     const API = '/ck-suite/modules'
+    const MODEL_API = '/subagent-models/global'
 
     const DICT = {
       en: {
@@ -45,6 +46,30 @@ window.__ModuleLoader__.load({
         noOptions: 'This subpackage has no independent settings.',
         saving: 'Saving',
         save: 'Save',
+        updateTitle: 'Plugin suite update',
+        updateCurrent: 'Installed: {version}',
+        updateLatest: 'Available: {version}',
+        updateUpToDate: 'Up to date',
+        updateLinkMode: 'Local-link install: updating from GitHub is unavailable. Reinstall from a pinned GitHub version first.',
+        updateApply: 'Update to {version}',
+        updateApplyConfirm: 'Confirm update',
+        updateApplying: 'Updating',
+        updateRestart: 'Update saved. Restart DSH to load it.',
+        updateApplied: 'Updated to {version}.',
+        updateFailed: 'The update did not apply. Please retry.',
+        updateErrTimeout: 'Update check timed out.',
+        updateErrHttp: 'Update check failed (HTTP {status}).',
+        updateErrIndex: 'The remote version index is invalid.',
+        updateErrGeneric: 'Update check failed.',
+        modelTitle: 'Global subagent models',
+        modelHint: 'Choose the provider/model routes Agent may select for subagents. Applies to every new session; sessions already open keep their current authorization.',
+        modelEmpty: 'No models are currently advertised.',
+        modelLoadFailed: 'Could not load the model list.',
+        modelSave: 'Save',
+        modelSaving: 'Saving',
+        modelSaved: 'Global subagent models saved.',
+        modelSaveFailed: 'The model list was not saved. Please retry.',
+        modelNeedOne: 'Select at least one model.',
       },
       zh: {
         title: 'ZhanJH的插件包',
@@ -70,12 +95,46 @@ window.__ModuleLoader__.load({
         noOptions: '这个子包没有独立设置项。',
         saving: '保存中',
         save: '保存',
+        updateTitle: '插件包更新',
+        updateCurrent: '已安装：{version}',
+        updateLatest: '可更新到：{version}',
+        updateUpToDate: '已是最新版本',
+        updateLinkMode: '当前是本地链接安装，无法从 GitHub 更新。请先用固定 commit 的 GitHub 版本重新安装。',
+        updateApply: '更新到 {version}',
+        updateApplyConfirm: '确认更新',
+        updateApplying: '更新中',
+        updateRestart: '更新已保存，重启 DSH 后生效。',
+        updateApplied: '已更新到 {version}。',
+        updateFailed: '更新未生效，请重试。',
+        updateErrTimeout: '检查更新超时。',
+        updateErrHttp: '检查更新失败（HTTP {status}）。',
+        updateErrIndex: '远端版本索引无效。',
+        updateErrGeneric: '检查更新失败。',
+        modelTitle: '全局子代理模型',
+        modelHint: '选择 Agent 可为子代理指定的模型路由。对之后新建的会话生效；已打开的会话仍用原有授权。',
+        modelEmpty: '当前没有可用的模型。',
+        modelLoadFailed: '无法读取模型列表。',
+        modelSave: '保存',
+        modelSaving: '保存中',
+        modelSaved: '全局子代理模型已保存。',
+        modelSaveFailed: '模型列表未保存，请重试。',
+        modelNeedOne: '请至少选择一个模型。',
       },
     }
 
     const READ_ONLY_KEY = {
       'management-required': 'readOnlyManagement',
       unaddressable: 'readOnlyUnaddressable',
+    }
+
+    const UPDATE_ERRORS = {
+      timeout: 'updateErrTimeout',
+      invalid_index: 'updateErrIndex',
+    }
+
+    function updateErrorText(t, code) {
+      if (typeof code === 'string' && code.startsWith('http_')) return t('updateErrHttp', { status: code.slice(5) })
+      return t(UPDATE_ERRORS[code] ?? 'updateErrGeneric')
     }
 
     function publicError(data, fallback) {
@@ -93,6 +152,23 @@ window.__ModuleLoader__.load({
 .ckctl-status{margin:0;position:sticky;top:0;padding:6px 0;font-size:12px;color:var(--dsw-alias-state-error-primary,#ff8b8b);background:var(--dsw-alias-bg-base,transparent)}
 .ckctl-ok{margin:0;position:sticky;top:0;padding:6px 0;font-size:12px;color:var(--dsw-alias-state-success-primary,#79d3a4);background:var(--dsw-alias-bg-base,transparent)}
 .ckctl-empty{font-size:12px;color:var(--dsw-alias-label-secondary,#9aa0aa)}
+.ckctl-update{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px;border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.12));border-radius:8px;background:var(--dsw-alias-bg-layer-1,rgba(255,255,255,.04))}
+.ckctl-update strong{font-size:12px;font-weight:600}
+.ckctl-update-meta{font-size:11px;color:var(--dsw-alias-label-secondary,#9aa0aa)}
+.ckctl-update-warn{font-size:11px;color:var(--dsw-alias-state-warn-primary,#e0b75a)}
+.ckctl-update-actions{display:flex;gap:8px;margin-left:auto}
+.ckctl-update-actions button{padding:5px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));border-radius:4px;background:transparent;color:var(--dsw-alias-label-primary,#e6e6e6);cursor:pointer;font:inherit;font-size:11px}
+.ckctl-update-actions button[disabled]{opacity:.5;cursor:default}
+.ckctl-models{padding:12px;border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.12));border-radius:8px;background:var(--dsw-alias-bg-layer-1,rgba(255,255,255,.04))}
+.ckctl-models-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ckctl-models-head strong{font-size:12px}
+.ckctl-models-hint{margin:4px 0 10px;font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary,#9aa0aa)}
+.ckctl-model-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:6px;max-height:180px;overflow:auto}
+.ckctl-model{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:4px;font-size:11px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.15));cursor:pointer}
+.ckctl-model input{margin:0;accent-color:var(--dsw-alias-brand-primary,#4f7cff)}
+.ckctl-models-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+.ckctl-models-actions button{padding:5px 10px;border:0;border-radius:4px;background:var(--dsw-alias-brand-primary,#4f7cff);color:var(--dsw-alias-bg-base,#1f2024);cursor:pointer;font:inherit;font-size:11px}
+.ckctl-models-actions button[disabled]{opacity:.5;cursor:default}
 .ckctl-retry{align-self:flex-start;padding:5px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));border-radius:4px;background:transparent;color:var(--dsw-alias-label-primary,#e6e6e6);cursor:pointer;font:inherit;font-size:11px}
 .ckctl-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,268px),1fr));gap:12px;align-items:start}
 .ckctl-section{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.12));border-left:3px solid transparent;border-radius:8px;background:var(--dsw-alias-bg-layer-1,rgba(255,255,255,.04));overflow:hidden;transition:border-color .15s,box-shadow .15s}
@@ -160,6 +236,12 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(() => new Set())
       const [expanded, setExpanded] = useState(null)
       const [drafts, setDrafts] = useState({})
+      const [update, setUpdate] = useState(null)
+      const [updateBusy, setUpdateBusy] = useState('')
+      const [confirmUpdate, setConfirmUpdate] = useState(false)
+      const [modelConfig, setModelConfig] = useState(null)
+      const [modelSelected, setModelSelected] = useState([])
+      const [modelBusy, setModelBusy] = useState(false)
 
       const markBusy = key => setBusy(prev => new Set(prev).add(key))
       const clearBusy = key => setBusy(prev => {
@@ -178,6 +260,7 @@ window.__ModuleLoader__.load({
           if (!data.ok) throw Object.assign(new Error('request rejected'), { data })
           const list = Array.isArray(data.modules) ? data.modules : []
           setModules(list)
+          setUpdate(data.update ?? null)
           const next = {}
           for (const module of list) {
             for (const option of module.options ?? []) next[`${module.id}:${option.key}`] = String(option.value ?? option.default ?? '')
@@ -250,6 +333,71 @@ window.__ModuleLoader__.load({
         }
       }, [drafts, t])
 
+      const requestUpdate = useCallback(async action => {
+        setUpdateBusy(action)
+        setError('')
+        setNotice('')
+        setConfirmUpdate(false)
+        try {
+          const response = await fetch('/ck-suite/update', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action }),
+          })
+          const data = await response.json()
+          if (!data.ok) throw Object.assign(new Error('request rejected'), { data })
+          setUpdate(data.update ?? update)
+          if (data.needsRestart) setNotice(t('updateRestart'))
+          else setNotice(t('updateApplied', { version: data.update?.current ?? '' }))
+        } catch (caught) {
+          setError(publicError(caught?.data, t('updateFailed')))
+        } finally {
+          setUpdateBusy('')
+        }
+      }, [t, update])
+
+      const loadModels = useCallback(async () => {
+        try {
+          const response = await fetch(MODEL_API, { credentials: 'same-origin' })
+          const data = await response.json()
+          if (!data.ok) throw new Error('rejected')
+          setModelConfig(data)
+          setModelSelected((data.settings?.allowedModels ?? []).map(route => `${route.provider}/${route.model}`))
+        } catch {
+          setModelConfig({ ok: false, available: [] })
+        }
+      }, [])
+
+      useEffect(() => { void loadModels() }, [loadModels])
+
+      const saveModels = useCallback(async () => {
+        if (modelSelected.length === 0) { setError(t('modelNeedOne')); return }
+        setModelBusy(true)
+        setError('')
+        setNotice('')
+        const routes = modelSelected.map(key => {
+          const cut = key.indexOf('/')
+          return { provider: key.slice(0, cut), model: key.slice(cut + 1) }
+        })
+        try {
+          const response = await fetch(MODEL_API, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ enabled: true, routes }),
+          })
+          const data = await response.json()
+          if (!data.ok) throw new Error('rejected')
+          setNotice(t('modelSaved'))
+          await loadModels()
+        } catch {
+          setError(t('modelSaveFailed'))
+        } finally {
+          setModelBusy(false)
+        }
+      }, [loadModels, modelSelected, t])
+
       return h('div', { className: 'ckctl-root' }, [
         h('style', { key: 'css', dangerouslySetInnerHTML: { __html: CSS } }),
         h('header', { key: 'head', className: 'ckctl-head' }, [
@@ -261,6 +409,60 @@ window.__ModuleLoader__.load({
           ? h('button', { key: 'retry', type: 'button', className: 'ckctl-retry', onClick: () => { void load() } }, t('retry'))
           : null,
         notice ? h('p', { key: 'notice', className: 'ckctl-ok', role: 'status' }, notice) : null,
+        h('section', { key: 'update', className: 'ckctl-update' }, [
+          h('strong', { key: 'title' }, t('updateTitle')),
+          h('span', { key: 'current', className: 'ckctl-update-meta' },
+            t('updateCurrent', { version: update?.current ?? '—' })),
+          update?.latest
+            ? h('span', { key: 'latest' }, t('updateLatest', { version: update.latest }))
+            : h('span', { key: 'latest', className: 'ckctl-update-meta' }, t('updateUpToDate')),
+          update?.sourceKind === 'link' || update?.updatable === false
+            ? h('span', { key: 'mode', className: 'ckctl-update-warn' }, t('updateLinkMode'))
+            : null,
+          update?.error
+            ? h('span', { key: 'error', className: 'ckctl-update-warn' }, updateErrorText(t, update.error))
+            : null,
+          h('div', { key: 'actions', className: 'ckctl-update-actions' }, [
+            update?.latest && update?.updatable === true && update?.sourceKind === 'git'
+              ? h('button', {
+                key: 'apply', type: 'button', disabled: updateBusy !== '',
+                onClick: () => {
+                  if (!confirmUpdate) { setConfirmUpdate(true); return }
+                  void requestUpdate('apply')
+                },
+              }, confirmUpdate
+                ? t('updateApplyConfirm')
+                : updateBusy === 'apply' ? t('updateApplying') : t('updateApply', { version: update.latest }))
+              : null,
+          ]),
+        ]),
+        h('section', { key: 'models', className: 'ckctl-models' }, [
+          h('div', { key: 'head', className: 'ckctl-models-head' }, [
+            h('strong', {}, t('modelTitle')),
+          ]),
+          h('p', { key: 'hint', className: 'ckctl-models-hint' }, t('modelHint')),
+          (modelConfig?.available ?? []).length === 0
+            ? h('p', { key: 'empty', className: 'ckctl-empty' }, t('modelEmpty'))
+            : h('div', { key: 'list', className: 'ckctl-model-list' }, modelConfig.available.map(route => {
+              const key = `${route.provider}/${route.model}`
+              return h('label', { key, className: 'ckctl-model' }, [
+                h('input', {
+                  type: 'checkbox',
+                  checked: modelSelected.includes(key),
+                  onChange: () => setModelSelected(previous => previous.includes(key)
+                    ? previous.filter(item => item !== key)
+                    : [...previous, key]),
+                }),
+                h('span', {}, key),
+              ])
+            })),
+          h('div', { key: 'actions', className: 'ckctl-models-actions' }, [
+            h('button', {
+              type: 'button', disabled: modelBusy,
+              onClick: () => { void saveModels() },
+            }, modelBusy ? t('modelSaving') : t('modelSave')),
+          ]),
+        ]),
         loading
           ? h('p', { key: 'loading', className: 'ckctl-empty' }, t('loading'))
           : h('div', { key: 'list', className: 'ckctl-list' }, modules.map(module => {

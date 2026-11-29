@@ -6,9 +6,13 @@
  */
 
 import { readJsonBody, registerSecureRoute } from '../../shared/http.js';
+import { applyNegotiation } from './negotiate.js';
 
-/** Services read by this Host half, including the ones used inside the handler. */
-export const inject = ['webServer', 'connection', 'sessions', 'agentDefaultModel', 'llm'];
+/** Services read by this Host half, including the negotiation routes and tools. */
+export const inject = [
+  'webServer', 'connection', 'sessions', 'agentDefaultModel', 'llm',
+  'tools', 'systemPrompt', 'workingDirectory',
+];
 
 /** Route the Client button posts to; the Web carrier matches it exactly. */
 const ROUTE_PATH = '/dsh-prompt-enhance';
@@ -266,6 +270,7 @@ export function apply(ctx) {
       handler: (req, res) => handleRoute(ctx, req, res),
     }, { label: 'prompt-enhancer: route' });
   });
+  applyNegotiation(ctx);
 }
 
 // Exported for the package's own checks; Cordis only reads `apply` from this module.

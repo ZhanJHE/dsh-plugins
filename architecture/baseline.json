@@ -1,27 +1,6 @@
 [
   {
     "rule": "BOUND-02",
-    "file": "plugins/local-cli-bridge/index.js",
-    "message": "DSH_HOME belongs in shared/compat.js",
-    "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
-    "expires": "2027-02-26"
-  },
-  {
-    "rule": "BOUND-02",
-    "file": "plugins/local-cli-bridge/index.js",
-    "message": "function sendJson duplicates shared/http.js",
-    "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
-    "expires": "2027-02-26"
-  },
-  {
-    "rule": "BOUND-02",
-    "file": "plugins/local-cli-bridge/index.js",
-    "message": "homedir( belongs in shared/compat.js",
-    "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
-    "expires": "2027-02-26"
-  },
-  {
-    "rule": "BOUND-02",
     "file": "plugins/ollama-local/index.js",
     "message": "DSH_INSTALL_DIR belongs in shared/compat.js",
     "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
@@ -58,13 +37,6 @@
   {
     "rule": "BOUND-02",
     "file": "plugins/prompt-enhancer/index.js",
-    "message": "function sendJson duplicates shared/http.js",
-    "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
-    "expires": "2027-02-26"
-  },
-  {
-    "rule": "BOUND-02",
-    "file": "plugins/reasoning-effort/index.js",
     "message": "function sendJson duplicates shared/http.js",
     "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
     "expires": "2027-02-26"
@@ -108,7 +80,21 @@
     "rule": "DATA-01",
     "file": "plugins/token-usage/client.js",
     "message": "client subscribes to api-session/status instead of reading the published view",
-    "reason": "会话结束是跨会话汇总数据唯一确定的刷新边界；已移除轮询并保留事件驱动刷新，改为 wire.view 需要先在 Host 发布全局投影。",
+    "reason": "status/activity 已降为兜底刷新信号，优先订阅 turn/end；判定数据仍由 Host durable session/event 折叠，改为 wire.view 需要先在 Host 发布全局投影。",
+    "expires": "2027-02-26"
+  },
+  {
+    "rule": "DATA-01",
+    "file": "plugins/token-usage/client.js",
+    "message": "client polling bypasses durable events and wire.view",
+    "reason": "5s /revision 探测仅在 turn/end 不可见时兜底，且只在 updatedAt 变化时刷新；Host 数据仍由 durable session/event 折叠，轮询不参与统计口径。",
+    "expires": "2027-02-26"
+  },
+  {
+    "rule": "DATA-01",
+    "file": "plugins/turn-chime/client.js",
+    "message": "client subscribes to api-session/status instead of reading the published view",
+    "reason": "status 仅作拉取信号，真正的回合结束判定来自 Host 订阅 turn/end 后 durable 记录并经 secure route 暴露；Client remote 白名单不转发自定义事件，route 是已验证的可行路径。",
     "expires": "2027-02-26"
   }
 ]

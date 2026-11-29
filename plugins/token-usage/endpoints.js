@@ -16,10 +16,24 @@ export function endpointsFile(home = dshHome()) {
   return join(home, 'dsh-token-usage-endpoints.json')
 }
 
+/**
+ * Only origin + pathname is a stable grouping key. userinfo, query and fragment
+ * are dropped: a baseURL carrying an API key must never become a cache key or a
+ * value returned by /dsh-token-usage/sources.
+ */
 export function normalizeAddress(value) {
   if (typeof value !== 'string') return null
-  const trimmed = value.trim().replace(/\/+$/u, '')
-  return trimmed.length > 0 && trimmed.startsWith('http') ? trimmed : null
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return null
+  let url
+  try {
+    url = new URL(trimmed)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  const path = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/u, '')
+  return `${url.origin}${path}`
 }
 
 function configObject(value) {
@@ -101,7 +115,7 @@ const ADAPTER_DEFAULTS = Object.freeze({
   'ollama-local': { address: 'http://127.0.0.1:11434/v1', label: 'Ollama (local)' },
 })
 
-export function createEndpoints(home = dshHome()) {
+export function createEndpoints(home = dshHome(), ctx = {}) {
   const file = endpointsFile(home)
   const endpoints = new Map()
   const providerKeys = new Map()
@@ -133,7 +147,8 @@ export function createEndpoints(home = dshHome()) {
     let parsed
     try {
       parsed = JSON.parse(await readFile(file, 'utf8'))
-    } catch {
+    } catch (error) {
+      ctx?.logger?.warn?.(`token-usage: cannot read endpoint overrides ${file}:`, error?.code || error?.message || error)
       overrides = {}
       providerKeys.clear()
       return

@@ -19,7 +19,6 @@ export const SLOTS = Object.freeze({
   inputModelLabel: 'conversation.input.model.label',
   inputModelOptions: 'conversation.input.model.options',
   inputLeft: 'conversation.input.left',
-  inputRight: 'conversation.input.right',
   toolView: 'tool.call.toolview',
   sessionHeaderUtilities: 'conversation.session.header.utilities',
   shellOverlay: 'shell.overlay',
@@ -43,7 +42,7 @@ export const EVENT_TYPES = Object.freeze({
   sessionEvent: 'session/event',
   sessionDisposed: 'session/disposed',
   /** Retired: see 开发文档/迁移方案.md. Never append a new event type. */
-  retiredSubagentPolicy: 'subagent/model-selection-policy',
+  subagentPolicy: 'subagent/model-selection-policy',
 })
 
 /** Fields inside session events that several plugins fold. */
@@ -92,19 +91,19 @@ export const PRIVATE_SEAMS = Object.freeze([
 
 /** Which plugin owns which sensitive surface. Used by the upgrade checklist. */
 export const TOUCHPOINTS = Object.freeze([
-  { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes', 'configEditor.configuration', 'cache v10'] },
+  { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes', 'revision route', 'configEditor.configuration', 'cache v11'] },
   { plugin: 'opening-injections', surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'session.openWorkspacePath Remote', 'webServer route'] },
-  { plugin: 'session-subagent-models', surfaces: ['sidecar policy', 'command registration', 'tool registration', 'llm service', 'subagent.maxActiveSubagents', 'tools/pre-execute waterfall', 'userQuestions.ask'] },
-  { plugin: 'model-selector-bigger', surfaces: ['conversation.input.model slot', 'modelDirectories service', 'portal to body'] },
+  { plugin: 'session-subagent-models', surfaces: ['subagent-model-selection-settings', 'subagent/model-selection-policy event', 'subagent.maxActiveSubagents', 'llm service', 'tools/pre-execute waterfall', 'userQuestions.ask'] },
+  { plugin: 'model-selector-bigger', surfaces: ['conversation.input.model slot', 'modelDirectories service', 'shell.overlay slot'] },
   { plugin: 'reasoning-effort', surfaces: ['conversation.input.left slot', 'webServer routes', 'projections', 'direct DOM writes'] },
-  { plugin: 'prompt-enhancer', surfaces: ['webServer route', 'llm.stream', 'requestContext/Header', 'composer dock slot'] },
+  { plugin: 'prompt-enhancer', surfaces: ['webServer route', 'POST /negotiation/adopt', 'approved-state cross-session adopt', 'llm.stream', 'requestContext/Header', 'composer dock slot', 'systemPrompt.section', 'tools.register', 'userQuestions.ask', 'shell.overlay', 'workingDirectory.get', 'session heartbeat', 'uiWorkspace archive/openSession', 'sessions.create/prompt'] },
   { plugin: 'svg-figure', surfaces: ['systemPrompt.section', 'tools.register', 'workingDirectory.get', 'tool.call.toolview slot'] },
   { plugin: 'ollama-local', surfaces: ['llm.registerAdapter', 'StreamChunk vocabulary', 'llm/models-updated'] },
   { plugin: 'local-cli-bridge', surfaces: ['sessionController.list/state/prompt/wait', 'assistant/message', 'DSH_HOME token files'] },
-  { plugin: 'turn-chime', surfaces: ['composer dock slot', 'AudioContext / Notification APIs'] },
+  { plugin: 'turn-chime', surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'] },
   { plugin: 'model-atlas', surfaces: ['sidebar.panellist slot', 'main slot', 'Client locale registration', 'model snapshot data'] },
   { plugin: 'skills-manager', surfaces: ['skills.list()', 'customSkillDirs settings', 'webServer route'] },
   { plugin: 'mcp-console', surfaces: ['mcpManager Remote', 'settings revision', 'credential templates', 'webServer route', 'credentialRef'] },
   { plugin: 'ps-inventory', surfaces: ['PowerShell execFile / PATH', 'webServer route'] },
-  { plugin: 'ck-control', surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service'] },
+  { plugin: 'ck-control', surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'raw GitHub index fetch', 'pluginManager.updateBundle'] },
 ])

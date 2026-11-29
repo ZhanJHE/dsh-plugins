@@ -6,15 +6,18 @@
  * - GET lists the global skill catalog: custom `customSkillDirs` roots plus
  *   the user DSH/agents roots. It deliberately passes no cwd, so no project
  *   or session-specific root is included.
- * - POST performs one of five actions: `refresh`, `setRoots`,
- *   `setEnabled`, `open`, `read`.
+ * - POST performs one of four actions: `refresh`, `setEnabled`, `open`,
+ *   `read`. Roots are read-only here: the current DSH release does not expose
+ *   `customSkillDirs` as a volatile setting, so no write action is registered.
  *
  * The enable switch writes both invocation keys in one pass, preserving every
  * other byte, and commits through a same-directory temporary file plus rename
- * so a reader never sees a partial file.
+ * so a reader never sees a partial file. Bundled skills live in the read-only
+ * app.asar and are flagged `writable: false` so the browser never offers a
+ * toggle that cannot succeed.
  */
-import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
 export const inject = ['webServer', 'skills', 'settings', 'connection']
@@ -70,13 +73,19 @@ async function listSkills(ctx) {
   const list = Array.isArray(rows) ? rows : []
   return list.filter(skill => skill && typeof skill === 'object').map(skill => {
     const invocation = skill.invocation && typeof skill.invocation === 'object' ? skill.invocation : {}
+    const source = typeof skill.source === 'string' ? skill.source : ''
+    const path = typeof skill.path === 'string' ? skill.path : ''
     return {
       name: typeof skill.name === 'string' ? skill.name : '',
       description: typeof skill.description === 'string' ? skill.description : '',
       whenToUse: typeof skill.whenToUse === 'string' ? skill.whenToUse : '',
-      source: typeof skill.source === 'string' ? skill.source : '',
+      source,
       provider: typeof skill.provider === 'string' ? skill.provider : '',
-      path: typeof skill.path === 'string' ? skill.path : '',
+      path,
+      // Bundled skills are mounted from the read-only app.asar; a toggle or
+      // system-open request for them can never succeed. Runtime skills have
+      // no file path at all. Expose this once so both halves agree.
+      writable: source !== 'bundled' && path.length > 0,
       modelInvocable: invocation.modelInvocable,
       userInvocable: invocation.userInvocable,
     }
@@ -87,7 +96,7 @@ async function listSkills(ctx) {
  * Locate the settings row by its exact namespace. Fuzzy matches would pick an
  * unrelated row that happens to carry a `customSkillDirs`-like key.
  */
-function readRoots(ctx) {
+export function readRoots(ctx) {
   let rows = []
   try {
     rows = ctx.settings?.describe?.() ?? []
@@ -101,15 +110,40 @@ function readRoots(ctx) {
     if (ns !== SETTINGS_NAMESPACE) continue
     const value = row.value
     const dirs = value && typeof value === 'object' && Array.isArray(value.customSkillDirs)
-      ? value.customSkillDirs.filter(item => typeof item === 'string')
+      ? value.customSkillDirs.filter(item => typeof item === 'string' && item.trim().length > 0)
       : []
     return { ns, customSkillDirs: dirs, revision: row.revision }
   }
   return { ns: '', customSkillDirs: [], revision: undefined }
 }
 
+/**
+ * Split a YAML scalar's trailing comment from its value. A `#` inside quotes
+ * is data, not a comment; the whitespace run before a real comment is kept so
+ * a rewrite changes only the boolean value.
+ */
+function trailingComment(valuePart) {
+  let quote = ''
+  for (let index = 0; index < valuePart.length; index += 1) {
+    const char = valuePart[index]
+    if (quote) {
+      if (char === quote) quote = ''
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      continue
+    }
+    if (char !== '#' || (index > 0 && !/\s/u.test(valuePart[index - 1]))) continue
+    let gapStart = index
+    while (gapStart > 0 && /\s/u.test(valuePart[gapStart - 1])) gapStart -= 1
+    return { gap: valuePart.slice(gapStart, index), comment: valuePart.slice(index) }
+  }
+  return { gap: '', comment: '' }
+}
+
 /** Replace the two invocation keys in YAML frontmatter; every other line stays verbatim. */
-function rewriteEnabled(text, enabled) {
+export function rewriteEnabled(text, enabled) {
   const entries = [
     ['disable-model-invocation', enabled ? 'false' : 'true'],
     ['user-invocable', enabled ? 'true' : 'false'],
@@ -133,17 +167,16 @@ function rewriteEnabled(text, enabled) {
 
   const head = lines.slice(1, close)
   for (const [key, desired] of entries) {
-    const pattern = new RegExp(`^(\\s*)${key}(\\s*:\\s*)(.*)$`)
+    // Only a top-level key carries invocation policy. An indented same-name
+    // key belongs to another mapping and must not be rewritten by mistake.
+    const pattern = new RegExp(`^${key}(\\s*:\\s*)(.*)$`)
     let changed = false
-    for (let index = 0; index < head.length; index += 1) {
+    for (let index = 0; index < head.length && !changed; index += 1) {
       const match = pattern.exec(head[index])
       if (!match) continue
-      const valuePart = match[3]
-      const commentAt = valuePart.indexOf(' #')
-      const comment = commentAt >= 0 ? valuePart.slice(commentAt) : ''
-      head[index] = `${match[1]}${key}${match[2]}${desired}${comment}`
+      const { gap, comment } = trailingComment(match[2])
+      head[index] = `${key}${match[1]}${desired}${comment ? `${gap || ' '}${comment}` : ''}`
       changed = true
-      break
     }
     if (!changed) head.unshift(`${key}: ${desired}`)
   }
@@ -166,26 +199,6 @@ async function atomicWrite(path, text) {
   }
 }
 
-async function setRoots(ctx, body) {
-  if (!Array.isArray(body.roots)) throw badRequest('roots 必须是字符串数组')
-  for (const root of body.roots) {
-    if (typeof root !== 'string' || root.trim().length === 0 || !isAbsolute(root)) {
-      throw badRequest('每个自定义技能目录都必须是非空绝对路径')
-    }
-    let info
-    try {
-      info = await stat(root)
-    } catch {
-      throw badRequest(`目录不存在：${root}`)
-    }
-    if (!info.isDirectory()) throw badRequest(`不是目录：${root}`)
-  }
-  const { ns, revision } = readRoots(ctx)
-  if (ns.length === 0) throw badRequest('找不到 skill-filesystem 设置命名空间')
-  await ctx.settings.update(ns, { customSkillDirs: body.roots }, revision)
-  return { ok: true }
-}
-
 async function setEnabled(ctx, body) {
   if (typeof body.name !== 'string' || body.name.trim().length === 0) {
     throw badRequest('缺少技能名称')
@@ -195,7 +208,11 @@ async function setEnabled(ctx, body) {
   const skills = await listSkills(ctx)
   const skill = skills.find(item => item.name === body.name)
   if (!skill) throw badRequest(`找不到技能：${body.name}`)
-  if (skill.path.length === 0) throw badRequest('该技能没有文件路径，无法切换启用状态')
+  if (!skill.writable) {
+    throw badRequest(skill.path.length === 0
+      ? '该技能没有文件路径，无法切换启用状态'
+      : '内置技能文件为只读，无法切换启用状态')
+  }
 
   const text = await readFile(skill.path, 'utf8')
   const next = rewriteEnabled(text, body.enabled)
@@ -213,20 +230,22 @@ async function readSkill(ctx, body) {
   const definition = await ctx.skills.get(body.name)
   if (!definition || typeof definition.content !== 'string') throw badRequest('该技能没有可预览的正文')
   const MAX = 8000
+  // Slice by code point so a surrogate pair at the boundary is not split.
+  const chars = [...definition.content]
   return {
     ok: true,
     name: body.name,
-    content: definition.content.slice(0, MAX),
-    truncated: definition.content.length > MAX,
+    content: chars.slice(0, MAX).join(''),
+    truncated: chars.length > MAX,
   }
 }
 
 async function openSkill(ctx, body) {
   if (typeof body.path !== 'string' || body.path.length === 0) throw badRequest('缺少文件路径')
   const skills = await listSkills(ctx)
-  if (!skills.some(item => item.path === body.path)) {
-    throw badRequest('该路径不是当前列出的技能文件')
-  }
+  const skill = skills.find(item => item.path === body.path)
+  if (!skill) throw badRequest('该路径不是当前列出的技能文件')
+  if (!skill.writable) throw badRequest('内置技能文件为只读，无法通过系统程序打开')
   return { ok: true, path: body.path }
 }
 
@@ -261,9 +280,6 @@ export function apply(ctx) {
           switch (body.action) {
             case 'refresh':
               result = { ok: true }
-              break
-            case 'setRoots':
-              result = await setRoots(ctx, body)
               break
             case 'setEnabled':
               result = await setEnabled(ctx, body)

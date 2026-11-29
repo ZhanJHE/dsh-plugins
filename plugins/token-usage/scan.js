@@ -4,6 +4,11 @@
  * 本模块不持有 Session 对象，不调用 eventAt / snapshotEvents / ownEvents。
  * 冷读由调用方通过 sessionPersistence.open(id,'read') 取得事件后传入；
  * 热路径由 sessionProjections 的纯同步 apply 调用同一套口径。
+ *
+ * 口径与官方 @deepseek-ai/dsh-token-meter 的 tokenUsage 投影对齐：
+ * - assistant/message 的 data.usage 与 assistant/attempt 的最后一个 usage chunk 都计；
+ * - llm/retry-started 关闭同一 (turn, step) 的替换槽，失败尝试与重试分别计；
+ * - cacheWriteTokens 计入总数。
  */
 export const SEP = '\t'
 export const UNKNOWN_SOURCE = 'unknown'
@@ -11,7 +16,9 @@ export const UNKNOWN_MODEL = 'unknown'
 // Must not collide with @deepseek-ai/dsh-token-meter's `tokenUsage` projection:
 // sessionProjections refuses to share one key at two stateVersions.
 export const PROJECTION_KEY = 'localTokenUsage'
-export const PROJECTION_VERSION = 1
+// v2: retry slots + cacheWriteTokens changed the fold semantics.
+export const PROJECTION_VERSION = 2
+export const RETRY_EVENT = 'llm/retry-started'
 
 export const SURFACE_TYPES = new Set([
   'system/message',
@@ -86,6 +93,10 @@ export function addSums(target, source) {
   return target
 }
 
+export function totalOf(sums) {
+  return sums.m + sums.h + sums.o + sums.cw
+}
+
 export function providerOfEvent(event) {
   const data = event && event.data
   if (!data || typeof data !== 'object') return UNKNOWN_SOURCE
@@ -150,6 +161,58 @@ export function applySurfaceNode(surface, event) {
   surface.chars = next.chars
 }
 
+/**
+ * 官方 usageOf 的等价实现：assistant/message 优先用 data.usage；
+ * assistant/attempt 从 data.stream 里倒序找最后一个 type='usage' 的原始 chunk。
+ */
+export function usageOfEvent(event) {
+  if (!event || typeof event !== 'object') return undefined
+  if (event.type === 'assistant/message' && event.data && event.data.usage !== undefined) {
+    return event.data.usage
+  }
+  if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') return undefined
+  const stream = event.data && Array.isArray(event.data.stream) ? event.data.stream : undefined
+  if (!stream) return undefined
+  for (let index = stream.length - 1; index >= 0; index -= 1) {
+    const record = stream[index]
+    if (record && record.type === 'chunk' && record.chunk && record.chunk.type === 'usage') {
+      return record.chunk.usage
+    }
+  }
+  return undefined
+}
+
+function bucketsOf(usage) {
+  return {
+    m: toCount(usage.inputTokens),
+    h: toCount(usage.cacheReadTokens),
+    o: toCount(usage.outputTokens),
+    cw: toCount(usage.cacheWriteTokens),
+  }
+}
+
+function sameBuckets(left, right) {
+  return left.m === right.m && left.h === right.h
+    && left.o === right.o && left.cw === right.cw
+}
+
+function adjust(sums, buckets, sign, ic, oc) {
+  sums.m += sign * buckets.m
+  sums.h += sign * buckets.h
+  sums.o += sign * buckets.o
+  sums.cw += sign * buckets.cw
+  sums.n += sign
+  if (ic !== undefined) {
+    sums.ic += sign * ic
+    sums.oc += sign * oc
+  }
+  return sums
+}
+
+function keyOfEvent(event, endpointKeyOf) {
+  return `${dayKeyOf(event.time)}${SEP}${endpointKeyOf(providerOfEvent(event))}${SEP}${modelOfEvent(event)}`
+}
+
 function sumsFor(days, key) {
   let sums = days.get(key)
   if (!sums) {
@@ -159,30 +222,42 @@ function sumsFor(days, key) {
   return sums
 }
 
-function addUsage(sums, usage) {
-  sums.m += toCount(usage.inputTokens)
-  sums.h += toCount(usage.cacheReadTokens)
-  sums.o += toCount(usage.outputTokens)
-  sums.cw += toCount(usage.cacheWriteTokens)
-  sums.n += 1
-}
-
-/** 把一个已解码事件折进 Map 形式的 day 桶；返回本次是否计入了 usage。 */
-export function foldEvent(days, surface, event, countUsage, endpointKeyOf = provider => provider) {
+/**
+ * 把一个已解码事件折进 Map 形式的 day 桶，返回本次是否计入 usage 以及新的替换槽。
+ * last 为同一 (turn, step) 的上一份 usage；llm/retry-started 会关闭它。
+ */
+export function foldEvent(days, surface, event, countUsage, endpointKeyOf = provider => provider, last = null) {
   let counted = false
-  if (countUsage && event && event.type === 'assistant/message' && event.data && event.data.usage) {
-    const key = `${dayKeyOf(event.time)}${SEP}${endpointKeyOf(providerOfEvent(event))}${SEP}${modelOfEvent(event)}`
-    const sums = sumsFor(days, key)
-    addUsage(sums, event.data.usage)
-    sums.ic += surface.chars
-    sums.oc += charsOfEvent(event)
-    counted = true
+  let nextLast = last
+  if (countUsage && event) {
+    if (event.type === RETRY_EVENT && nextLast
+      && nextLast.turn === event.data?.turn && nextLast.step === event.data?.step) {
+      nextLast = null
+    }
+    const usage = usageOfEvent(event)
+    if (usage) {
+      const buckets = bucketsOf(usage)
+      const turn = event.data && event.data.turn
+      const step = event.data && event.data.step
+      const sameSlot = nextLast && nextLast.turn === turn && nextLast.step === step
+      if (!(sameSlot && sameBuckets(nextLast.buckets, buckets))) {
+        if (sameSlot) {
+          adjust(sumsFor(days, nextLast.key), nextLast.buckets, -1, nextLast.ic, nextLast.oc)
+        }
+        const key = keyOfEvent(event, endpointKeyOf)
+        const ic = surface.chars
+        const oc = charsOfEvent(event)
+        adjust(sumsFor(days, key), buckets, 1, ic, oc)
+        nextLast = { turn, step, buckets, key, ic, oc }
+        counted = true
+      }
+    }
   }
   if (event && SURFACE_TYPES.has(event.type)) applySurfaceNode(surface, event)
-  return counted
+  return { counted, last: nextLast }
 }
 
-/** 冷读专用：事件数组 → day 桶、surface 与 usage 计数。 */
+/** 冷读专用：事件数组 → day 桶、surface、usage 计数与继承边界。 */
 export function foldEvents(events, options = {}) {
   const usageFromSeq = Number(options.usageFromSeq) || 0
   const endpointKeyOf = options.endpointKeyOf || (provider => provider)
@@ -190,14 +265,16 @@ export function foldEvents(events, options = {}) {
   const surface = { nodes: [], chars: 0 }
   let assistantMessages = 0
   let noUsageMessages = 0
+  let last = null
   for (const event of events) {
     if (event && event.type === 'assistant/message') {
       assistantMessages += 1
-      if (!event.data || !event.data.usage) noUsageMessages += 1
+      if (!usageOfEvent(event)) noUsageMessages += 1
     }
-    foldEvent(days, surface, event, Number(event.seq) >= usageFromSeq, endpointKeyOf)
+    const result = foldEvent(days, surface, event, Number(event.seq) >= usageFromSeq, endpointKeyOf, last)
+    last = result.last
   }
-  return { days, surface, assistantMessages, noUsageMessages }
+  return { days, surface, assistantMessages, noUsageMessages, last, inherited: usageFromSeq }
 }
 
 /**
@@ -231,12 +308,12 @@ function viewOf(state) {
       row = { tokens: 0, requests: 0 }
       endpoints.set(sums.endpoint, row)
     }
-    row.tokens += sums.m + sums.h + sums.o
+    row.tokens += totalOf(sums)
     row.requests += sums.n
   }
   const view = {
     requests: totals.n,
-    tokens: totals.m + totals.h + totals.o,
+    tokens: totalOf(totals),
     inputMiss: totals.m,
     inputHit: totals.h,
     output: totals.o,
@@ -270,32 +347,54 @@ export function createTokenUsageProjection(endpointKeyOf = provider => provider)
         surface: { nodes: [], chars: 0 },
         assistantMessages: 0,
         noUsageMessages: 0,
+        last: null,
       }
     },
     apply: (state, event) => {
       if (!event || typeof event !== 'object') return state
-      const relevant = SURFACE_TYPES.has(event.type) || event.type === 'assistant/message'
+      const type = event.type
+      const relevant = SURFACE_TYPES.has(type) || type === 'assistant/message'
+        || type === 'assistant/attempt' || type === RETRY_EVENT
       if (!relevant) return state
 
+      if (type === RETRY_EVENT && state.last
+        && state.last.turn === event.data?.turn && state.last.step === event.data?.step) {
+        return { ...state, last: null }
+      }
+
       let next = state
-      if (event.type === 'assistant/message') {
+      if (type === 'assistant/message') {
+        const usage = usageOfEvent(event)
         next = {
           ...next,
           assistantMessages: next.assistantMessages + 1,
-          noUsageMessages: next.noUsageMessages + (event.data && event.data.usage ? 0 : 1),
-        }
-        if (event.data && event.data.usage && Number(event.seq) >= next.inherited) {
-          const key = `${dayKeyOf(event.time)}${SEP}${endpointKeyOf(providerOfEvent(event))}${SEP}${modelOfEvent(event)}`
-          const previous = Object.hasOwn(next.days, key) ? next.days[key] : emptySums()
-          const sums = { ...previous }
-          addUsage(sums, event.data.usage)
-          // 字符数取本事件进入 surface 之前的上下文，和冷读口径一致。
-          sums.ic += state.surface.chars
-          sums.oc += charsOfEvent(event)
-          next = { ...next, days: { ...next.days, [key]: sums } }
+          noUsageMessages: next.noUsageMessages + (usage ? 0 : 1),
         }
       }
-      if (SURFACE_TYPES.has(event.type)) {
+
+      const usage = usageOfEvent(event)
+      let last = next.last
+      let days = next.days
+      if (usage && Number(event.seq) >= next.inherited) {
+        const buckets = bucketsOf(usage)
+        const turn = event.data && event.data.turn
+        const step = event.data && event.data.step
+        const sameSlot = last && last.turn === turn && last.step === step
+        if (!(sameSlot && sameBuckets(last.buckets, buckets))) {
+          days = { ...days }
+          if (sameSlot) {
+            const previous = days[last.key] ? { ...days[last.key] } : emptySums()
+            days[last.key] = adjust(previous, last.buckets, -1, last.ic, last.oc)
+          }
+          const key = keyOfEvent(event, endpointKeyOf)
+          const target = days[key] ? { ...days[key] } : emptySums()
+          days[key] = adjust(target, buckets, 1, state.surface.chars, charsOfEvent(event))
+          last = { turn, step, buckets, key, ic: state.surface.chars, oc: charsOfEvent(event) }
+        }
+      }
+      if (days !== next.days || last !== next.last) next = { ...next, days, last }
+
+      if (SURFACE_TYPES.has(type)) {
         next = { ...next, surface: surfaceAfter(next.surface, event) }
       }
       return next

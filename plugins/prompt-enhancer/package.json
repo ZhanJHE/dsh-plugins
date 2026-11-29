@@ -1,9 +1,9 @@
 {
   "name": "@local/prompt-enhancer",
-  "version": "1.8.4",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Adds an Enhance prompt button under the composer that rewrites the draft with the Session's current model.",
+  "description": "Composer button: left click rewrites the draft; right click opens pre-conversation requirement negotiation and hands the approved card to a new session.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -13,6 +13,7 @@
   "files": [
     "index.js",
     "client.js",
+    "negotiate.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",

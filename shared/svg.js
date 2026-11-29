@@ -15,6 +15,8 @@ const ALLOWED_TAGS = new Set([
   'text', 'tspan', 'textpath',
   'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask',
   'pattern', 'marker',
+  // Inert inside a <img> data URI; needed by real-world generated figures.
+  'use', 'symbol', 'a', 'style',
 ])
 
 /** Attributes kept, mirroring the Client's ALLOWED_ATTRS. */
@@ -34,6 +36,8 @@ const ALLOWED_ATTRS = new Set([
   'maskcontentunits', 'patternunits', 'patterncontentunits', 'patterntransform',
   'markerunits', 'markerwidth', 'markerheight', 'refx', 'refy', 'orient',
   'startoffset', 'method', 'spacing',
+  // `type` is used by <style> and <a>; scripts stay outside ALLOWED_TAGS.
+  'type',
 ])
 
 const FRAGMENT = /^#[A-Za-z_][\w.:-]*$/
@@ -65,6 +69,28 @@ function escapeAttribute(value) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+}
+
+/** XML entities that can survive a DOCTYPE-less SVG document. */
+const XML_ENTITY = /&(?:amp|lt|gt|quot|apos|#[0-9]+|#[xX][0-9a-fA-F]+);/g
+
+/**
+ * Escape bare ampersands and `>` in a text node while preserving real XML
+ * entities. The Client parses the result as XML; an unescaped `&` makes it
+ * report `parsererror` and drop the whole figure.
+ */
+function escapeText(value) {
+  let out = ''
+  let last = 0
+  for (const match of String(value).matchAll(XML_ENTITY)) {
+    out += escapeBare(String(value).slice(last, match.index)) + match[0]
+    last = match.index + match[0].length
+  }
+  return out + escapeBare(String(value).slice(last))
+}
+
+function escapeBare(part) {
+  return part.replace(/&/g, '&amp;').replace(/>/g, '&gt;')
 }
 
 /** Keep fragment-only url(...) references, drop every other target. */
@@ -156,7 +182,7 @@ function cleanAttributes(source) {
 /**
  * Sanitize one SVG document. Returns '' when the root is not `svg`, when a
  * disallowed element is left unclosed, or when the markup cannot be scanned.
- * Text nodes are kept as-is; they are inert inside a detached SVG document.
+ * Text nodes are XML-escaped; <style> text additionally loses active CSS.
  * @param {unknown} markup - raw SVG source.
  * @returns {string} sanitized markup, or '' if rejected.
  */
@@ -166,16 +192,21 @@ export function sanitizeSvg(markup) {
   let out = ''
   let cursor = 0
   let rootSeen = false
+  let styleDepth = 0
   /** Names of dropped elements whose subtree must still be skipped. */
   const suppressed = []
+  const appendText = (text) => {
+    if (suppressed.length !== 0) return
+    out += styleDepth > 0 ? escapeText(safeValue(text)) : escapeText(text)
+  }
 
   while (cursor < source.length) {
     const open = source.indexOf('<', cursor)
     if (open === -1) {
-      if (suppressed.length === 0) out += source.slice(cursor)
+      appendText(source.slice(cursor))
       break
     }
-    if (suppressed.length === 0) out += source.slice(cursor, open)
+    appendText(source.slice(cursor, open))
 
     if (source.startsWith('<!--', open)) {
       const end = source.indexOf('-->', open + 4)
@@ -250,6 +281,7 @@ export function sanitizeSvg(markup) {
       continue
     }
     if (closing) {
+      if (name === 'style' && styleDepth > 0) styleDepth -= 1
       out += `</${name}>`
       continue
     }
@@ -258,6 +290,7 @@ export function sanitizeSvg(markup) {
       rootSeen = true
     }
     const attrs = selfClosing ? attrText.replace(/\/\s*$/u, '') : attrText
+    if (name === 'style' && !selfClosing) styleDepth += 1
     out += `<${name}${cleanAttributes(attrs)}${selfClosing ? '/>' : '>'}`
   }
 

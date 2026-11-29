@@ -22,6 +22,8 @@ param(
 
   [switch]$Last,
 
+  # HTTP client timeout only. The Host wait stays at its 180s default; passing
+  # this value as the server timeoutMs would stretch the server wait to 295s.
   [int]$TimeoutSec = 300,
 
   [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
@@ -35,7 +37,9 @@ $dshHome = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFIL
 function Assert-Loopback {
   param([string]$Endpoint)
   $uri = [Uri]$Endpoint
-  $hostName = $uri.Host.ToLowerInvariant()
+  # DnsSafeHost drops IPv6 brackets: Uri.Host for http://[::1]/ is '[::1]',
+  # which would falsely reject the loopback whitelist entry '::1'.
+  $hostName = $uri.DnsSafeHost.ToLowerInvariant()
   if ($hostName -notin @('127.0.0.1', '::1', 'localhost')) {
     throw "命令行桥只接受回环地址，当前端点为 $Endpoint。"
   }
@@ -141,7 +145,7 @@ switch ($Command) {
     $target = $Session
     if (-not $target -and $Last) {
       $listed = Invoke-Bridge -Path '/local-cli/sessions'
-      $first = $listed.items | Select-Object -First 1
+      $first = $listed.items | Sort-Object -Property updatedAt -Descending | Select-Object -First 1
       if (-not $first) { throw '没有可用的会话。' }
       $target = $first.sessionId
     }

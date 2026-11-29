@@ -23,10 +23,10 @@
  */
 
 import { randomUUID, timingSafeEqual } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { registerTokenRoute } from '../../shared/http.js'
+import { dshHome } from '../../shared/compat.js'
+import { registerTokenRoute, sendJson } from '../../shared/http.js'
 
 export const name = 'local-cli-bridge'
 
@@ -36,14 +36,6 @@ const TOKEN_HEADER = 'x-local-cli-token'
 const MAX_BODY_BYTES = 64 * 1024
 const DEFAULT_WAIT_MS = 180_000
 const MAX_WAIT_MS = 600_000
-
-/** The DSH home this Host uses. */
-function dshHome() {
-  const home = typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.trim() !== ''
-    ? process.env.DSH_HOME.trim()
-    : join(homedir(), '.dsh')
-  return home
-}
 
 /** Credential record that owns this Host's bridge token. */
 const TOKEN_KEY = 'local-cli-bridge/token'
@@ -60,9 +52,33 @@ function endpointFile() {
 function publishEndpoint(webServer) {
   try {
     const origin = webServer.getOrigin()
-    if (typeof origin === 'string' && origin !== '') writeFileSync(endpointFile(), `${origin}\n`)
+    if (typeof origin === 'string' && origin !== '') {
+      const file = endpointFile()
+      writeFileSync(file, `${origin}\n`)
+      return { origin, mtimeMs: statSync(file).mtimeMs }
+    }
   } catch {
     // Not listening yet; the next activation publishes it.
+  }
+  return undefined
+}
+
+/**
+ * Archive the endpoint on unload so a stale origin cannot steer a later CLI
+ * call into whatever process took over that port. Only a file this activation
+ * wrote is archived; the archive is kept, never deleted.
+ */
+function archiveEndpoint(published) {
+  if (published === undefined) return
+  try {
+    const file = endpointFile()
+    if (statSync(file).mtimeMs !== published.mtimeMs) return
+    if (readFileSync(file, 'utf8').trim() !== published.origin) return
+    const base = `${file}.stale`
+    const target = existsSync(base) ? `${base}.${randomUUID()}` : base
+    renameSync(file, target)
+  } catch {
+    // Already archived, or DSH_HOME is gone; nothing else to do.
   }
 }
 
@@ -121,17 +137,6 @@ function sameToken(expected, provided) {
   return timingSafeEqual(left, right)
 }
 
-/** Answer one request with JSON, no caching. */
-function sendJson(response, status, value) {
-  const body = JSON.stringify(value)
-  response.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'content-length': Buffer.byteLength(body),
-  })
-  response.end(body)
-}
-
 /** Parse a bounded JSON request body. */
 async function readBody(request) {
   const chunks = []
@@ -147,12 +152,12 @@ async function readBody(request) {
 }
 
 /**
- * Fold the assistant text out of one batch of Session records: the last
- * `assistant/message` event that still carries text wins.
+ * Fold the assistant text out of one batch of Session records. `wait()` returns
+ * assistant records newest first, so the first non-empty message is the latest
+ * answer. Scanning forward and overwriting would return the oldest one.
  */
 function assistantText(records) {
   if (!Array.isArray(records)) return ''
-  let text = ''
   for (const record of records) {
     const event = record?.event
     if (event?.type !== 'assistant/message') continue
@@ -163,12 +168,12 @@ function assistantText(records) {
         .filter(part => part && part.type === 'text' && typeof part.text === 'string')
         .map(part => part.text)
       const joined = parts.join('')
-      if (joined.trim() !== '') text = joined
+      if (joined.trim() !== '') return joined
       continue
     }
-    if (typeof message?.text === 'string' && message.text.trim() !== '') text = message.text
+    if (typeof message?.text === 'string' && message.text.trim() !== '') return message.text
   }
-  return text
+  return ''
 }
 
 /** Reject with a stable JSON error instead of letting the web carrier answer 400. */
@@ -190,7 +195,10 @@ export function guard(response, run) {
  * @param ctx - the plugin context carrying `webServer` and `sessionController`.
  */
 export function apply(ctx) {
-  publishEndpoint(ctx.webServer)
+  const published = publishEndpoint(ctx.webServer)
+  if (published !== undefined) {
+    ctx.effect(() => () => archiveEndpoint(published), 'local-cli-bridge:endpoint')
+  }
   // Publish the secret before the first request so a command line can start
   // using the bridge without first provoking a 401.
   const token = resolveToken(ctx).catch(error => {
@@ -223,7 +231,7 @@ export function apply(ctx) {
       guard(response, async () => {
         const listed = await ctx.sessionController.list({}, AbortSignal.timeout(30_000))
         const items = (listed?.items ?? [])
-          .filter(item => item.origin !== 'subagent')
+          .filter(item => item?.origin !== 'subagent')
           .map(item => ({
             sessionId: item.sessionId,
             cwd: item.cwd ?? null,
@@ -259,10 +267,6 @@ export function apply(ctx) {
           : DEFAULT_WAIT_MS
         const signal = AbortSignal.timeout(timeoutMs + 60_000)
 
-        // The cursor before admission bounds the answer to this prompt only.
-        const before = await ctx.sessionController.state({ sessionId }, signal)
-        const afterSeq = before?.cursor ?? 0
-
         await ctx.sessionController.prompt({
           requestId: randomUUID(),
           sessionId,
@@ -272,6 +276,13 @@ export function apply(ctx) {
             ? { clientTimeZone: body.clientTimeZone }
             : {}),
         }, signal)
+
+        // Sample the cursor after admission. Assistant work already running
+        // when this prompt arrived then stays outside the answer window. A
+        // reply committed in the gap between admission and this read is the
+        // narrow miss case documented in docs/DETAIL.md.
+        const admitted = await ctx.sessionController.state({ sessionId }, signal)
+        const afterSeq = admitted?.cursor ?? 0
 
         const settled = await ctx.sessionController.wait({
           sessionId,

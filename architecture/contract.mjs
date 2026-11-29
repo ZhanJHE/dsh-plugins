@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 3
+export const CONTRACT_VERSION = 6
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -30,11 +30,14 @@ export const ROOT = Object.freeze({
 export const SUBPACKAGES = Object.freeze([
   {
     id: 'turn-chime', dir: 'turn-chime', client: true, disabled: false, togglable: true,
-    surfaces: ['composer dock slot', 'AudioContext / Notification APIs'],
+    surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'],
   },
   {
     id: 'prompt-enhancer', dir: 'prompt-enhancer', client: true, disabled: false, togglable: true,
-    surfaces: ['webServer route', 'llm.stream', 'requestContext/Header', 'composer dock slot'],
+    surfaces: ['webServer route', 'POST /negotiation/adopt', 'approved-state cross-session adopt',
+      'llm.stream', 'requestContext/Header', 'composer dock slot',
+      'systemPrompt.section', 'tools.register', 'userQuestions.ask', 'shell.overlay',
+      'workingDirectory.get', 'session heartbeat', 'uiWorkspace archive/openSession', 'sessions.create/prompt'],
   },
   {
     id: 'svg-figure', dir: 'svg-figure', client: true, disabled: true, togglable: true,
@@ -43,7 +46,7 @@ export const SUBPACKAGES = Object.freeze([
   {
     id: 'token-usage', dir: 'token-usage', client: true, disabled: false, togglable: true,
     surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes',
-      'sessionProjections contract', 'storage cache v10'],
+      'revision route', 'sessionProjections contract', 'storage cache v11'],
   },
   {
     id: 'skills-manager', dir: 'skills-manager', client: true, disabled: false, togglable: true,
@@ -63,7 +66,7 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'model-selector-bigger', dir: 'model-selector-bigger', client: true, disabled: false, togglable: true,
-    surfaces: ['conversation.input.model slot', 'modelDirectories service', 'portal to body'],
+    surfaces: ['conversation.input.model slot', 'modelDirectories service', 'shell.overlay slot'],
   },
   {
     id: 'model-atlas', dir: 'model-atlas', client: true, disabled: false, togglable: true,
@@ -71,8 +74,8 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'session-subagent-models-host', dir: 'session-subagent-models', client: true, disabled: false, togglable: true,
-    surfaces: ['sidecar policy', 'command registration', 'tool registration', 'llm service',
-      'subagent.maxActiveSubagents', 'storageDomain spec', 'tools/pre-execute waterfall', 'userQuestions.ask'],
+    surfaces: ['subagent-model-selection-settings', 'subagent/model-selection-policy event',
+      'subagent.maxActiveSubagents', 'llm service', 'tools/pre-execute waterfall', 'userQuestions.ask'],
   },
   {
     id: 'reasoning-effort', dir: 'reasoning-effort', client: true, disabled: true, togglable: true,
@@ -88,7 +91,7 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'ck-control', dir: 'ck-control', client: true, disabled: false, togglable: false,
-    surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'card grid UI'],
+    surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'card grid UI', 'raw GitHub index fetch', 'pluginManager.updateBundle'],
   },
 ])
 
@@ -120,7 +123,6 @@ export function packageNameOf(dir) {
  */
 export const ALLOW_UNUSED_CATALOG = Object.freeze({
   'plugins.add.actions': '观察槽，本包不贡献也不消费，仅作升级核对项',
-  'turn/end': '留档事件名，当前无插件读写，仅作升级核对项',
   'data.message.source.provider': 'session 事件字段的升级核对项，当前消费方通过投影取值，源码不出现该路径字面量',
   'data.message.source.replayState.response.provider': 'session 事件字段的升级核对项，当前消费方通过投影取值',
   'listSessions': 'sessionQuery 服务方法留档；本包当前只用 listEvents/readSession/readTitle',
@@ -150,7 +152,7 @@ export const HEX_ALLOW_FILES = Object.freeze([
  */
 export const BASELINE_REASONS = Object.freeze({
   'BOUND-02': '迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。',
-  'DATA-01': '现有刷新与投影读取路径；改 wire.view 涉及行为回归测试，单独排期。',
+  'DATA-01': '刷新判定已优先用 durable 事件（turn/end），status/轮询仅作兜底；改 wire.view 需要 Host 先发布全局投影，单独排期。',
   'LIFE-01': '两处长驻进程缓存；卸载清理需要重构 apply 闭包。',
   'LIFE-02': '迁移期遗留：部分 Host 服务仍用 ctx.get 动态读取；补 inject 后逐项关闭。',
   'UI-01': '浮层遗留的字面 zIndex；迁到 shell.overlay 后关闭。',

@@ -3,12 +3,13 @@
  *
  * Registers the `svg_figure` tool: the model hands over SVG source (or an
  * existing `.svg` path), the Host validates it, archives it under the Session
- * workspace, and returns a short acknowledgement. The Client half reads the
- * call arguments back from the Session log and renders the figure card with its
- * image/source toggle, so the returned text stays small.
+ * workspace, and returns a short structured acknowledgement. The Client half
+ * reads the call arguments back from the Session log and renders the figure
+ * card with its image/source toggle.
  *
- * The tool result carries the source only in path mode — that is the one case
- * where the Client cannot recover it from the arguments alone.
+ * The canonical result never carries the SVG body. For path mode, a bounded
+ * preview is projected into tool/result.meta for the card; large files are
+ * archived only and the card shows the archive path.
  */
 
 import { realpathSync } from 'node:fs'
@@ -33,12 +34,29 @@ const TOOL_DESCRIPTION = [
 ].join(' ')
 
 const MAX_SOURCE_BYTES = 1_000_000
-/** Path mode echoes the source back for the Client to render; keep that bounded. */
-const MAX_ECHO_BYTES = 200_000
+/** Bounded card preview projected into result.meta; never part of model-visible text. */
+const MAX_META_SOURCE_BYTES = 64_000
 
 const FIGURES_DIR = '.figures'
 
 export const inject = ['tools', 'systemPrompt', 'workingDirectory']
+
+/**
+ * Expected failure with a stable, machine-routable code. A profile-local
+ * plugin cannot import DSH's HarnessError, so the code is also prefixed into
+ * the message; the Client reads either form.
+ */
+class SvgFigureError extends Error {
+  constructor(code, message, options) {
+    super(message, options)
+    this.code = code
+    this.name = new.target.name
+  }
+}
+
+function fail(code, message, options) {
+  throw new SvgFigureError(code, `[${code}] ${message}`, options)
+}
 
 /** Two-digit zero padding. */
 function pad(value) {
@@ -53,10 +71,29 @@ function figureFileName(now) {
   return `fig-${stamp}-${salt}.svg`
 }
 
+/** UTF-8 byte length: every size limit is measured in bytes, not code units. */
+function byteLength(value) {
+  return Buffer.byteLength(value, 'utf8')
+}
+
 /** Human-readable size for the acknowledgement line. */
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`
   return `${(bytes / 1024).toFixed(1)} KB`
+}
+
+/**
+ * Honour tool cancellation. A cancelled call must not start or continue file I/O.
+ * Keep the registry's AbortError vocabulary so it records TOOL_ABORTED.
+ */
+function ensureActive(exec) {
+  const signal = exec === undefined || exec === null ? undefined : exec.signal
+  if (signal === undefined || signal.aborted !== true) return
+  const reason = signal.reason
+  const error = new Error(reason instanceof Error ? reason.message : 'svg_figure 已取消')
+  error.name = 'AbortError'
+  if (reason !== undefined) error.cause = reason
+  throw error
 }
 
 /**
@@ -75,10 +112,27 @@ function resolveCwd(ctx, exec) {
       const cwd = workingDirectory.get(session)
       if (typeof cwd === 'string' && cwd !== '') return cwd
     } catch {
-      // Fall through to the process directory.
+      // Fall through to the service default, then the process directory.
     }
   }
+  if (workingDirectory !== undefined && typeof workingDirectory.defaultDirectory === 'string'
+      && workingDirectory.defaultDirectory !== '') {
+    return workingDirectory.defaultDirectory
+  }
   return process.cwd()
+}
+
+/** Validate the mutually exclusive arguments before any I/O. */
+function readArgs(args) {
+  const value = args !== null && typeof args === 'object' ? args : {}
+  if (value.title !== undefined && typeof value.title !== 'string') {
+    fail('ARGS_CONFLICT', 'title 必须是字符串。')
+  }
+  const svg = typeof value.svg === 'string' ? value.svg.trim() : ''
+  const path = typeof value.path === 'string' ? value.path.trim() : ''
+  if (svg !== '' && path !== '') fail('ARGS_CONFLICT', 'svg 与 path 只能给一个。')
+  if (svg === '' && path === '') fail('ARGS_CONFLICT', '需要给出 svg 源码或 path 路径，二者选一个。')
+  return { svg, path }
 }
 
 /**
@@ -99,11 +153,13 @@ function isContained(root, target) {
  * @returns an absolute path contained by `cwd`.
  */
 function resolveWorkspacePath(rawPath, cwd) {
-  if (isAbsolute(rawPath)) throw new Error(`只接受工作区内的相对路径：${rawPath}`)
+  if (isAbsolute(rawPath)) {
+    fail('PATH_OUTSIDE_WORKSPACE', `只接受工作区内的相对路径：${rawPath}`)
+  }
   const absolute = resolve(cwd, rawPath)
   const inside = relative(cwd, absolute)
   if (inside === '' || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
-    throw new Error(`路径超出工作区：${rawPath}`)
+    fail('PATH_OUTSIDE_WORKSPACE', `路径超出工作区：${rawPath}`)
   }
 
   let cwdReal
@@ -111,7 +167,7 @@ function resolveWorkspacePath(rawPath, cwd) {
     cwdReal = realpathSync(cwd)
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    throw new Error(`无法解析工作区路径：${reason}`)
+    fail('PATH_OUTSIDE_WORKSPACE', `无法解析工作区路径：${reason}`)
   }
   let targetReal = null
   try {
@@ -120,53 +176,56 @@ function resolveWorkspacePath(rawPath, cwd) {
     const code = error && typeof error === 'object' ? error.code : undefined
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
       const reason = error instanceof Error ? error.message : String(error)
-      throw new Error(`路径校验失败：${rawPath}（${reason}）`)
+      fail('PATH_OUTSIDE_WORKSPACE', `路径校验失败：${rawPath}（${reason}）`)
     }
   }
   if (targetReal !== null && !isContained(cwdReal, targetReal)) {
-    throw new Error(`路径超出工作区：${rawPath}`)
+    fail('PATH_OUTSIDE_WORKSPACE', `路径超出工作区：${rawPath}`)
   }
   return absolute
 }
 
 /**
- * Read the SVG markup for this call.
- * @param args - validated tool arguments.
+ * Read and sanitize the SVG markup for this call.
+ * @param args - validated `{ svg, path }` arguments.
  * @param cwd - the Session working directory.
- * @returns the markup and, in path mode, its echoed copy for the Client.
+ * @returns the sanitized markup, the original path, and a bounded preview.
  */
-async function loadSource(args, cwd) {
-  const inline = typeof args.svg === 'string' ? args.svg.trim() : ''
-  if (inline !== '') {
-    if (inline.length > MAX_SOURCE_BYTES) {
-      throw new Error(`SVG 源码超过 ${formatSize(MAX_SOURCE_BYTES)}，请拆分成多张图。`)
+async function loadSource({ svg, path }, cwd) {
+  if (svg !== '') {
+    if (byteLength(svg) > MAX_SOURCE_BYTES) {
+      fail('SVG_TOO_LARGE', `SVG 源码超过 ${formatSize(MAX_SOURCE_BYTES)}，请拆分成多张图。`)
     }
-    if (!inline.includes('<svg')) throw new Error('svg 参数里没有找到 <svg 根元素。')
-    const clean = sanitizeSvg(inline)
-    if (clean === '') throw new Error('SVG 净化后为空或含有不允许的元素，已拒绝。')
-    return { source: clean, echoed: '' }
+    if (!svg.includes('<svg')) fail('SVG_REJECTED', 'svg 参数里没有找到 <svg 根元素。')
+    const clean = sanitizeSvg(svg)
+    if (clean === '') fail('SVG_REJECTED', 'SVG 净化后为空或含有不允许的元素，已拒绝。')
+    return { source: clean, path: '', preview: '' }
   }
 
-  const rawPath = typeof args.path === 'string' ? args.path.trim() : ''
-  if (rawPath === '') throw new Error('需要给出 svg 源码或 path 路径，二者选一个。')
-
-  const absolute = resolveWorkspacePath(rawPath, cwd)
+  if (!path.toLowerCase().endsWith('.svg')) {
+    fail('SVG_REJECTED', `只接受 .svg 文件：${path}`)
+  }
+  const absolute = resolveWorkspacePath(path, cwd)
   let source
   try {
     source = await readFile(absolute, 'utf8')
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    throw new Error(`读取 SVG 文件失败：${rawPath}（${reason}）`)
+    fail('SVG_NOT_FOUND', `读取 SVG 文件失败：${path}（${reason}）`)
   }
-  if (source.length > MAX_SOURCE_BYTES) {
-    throw new Error(`SVG 文件超过 ${formatSize(MAX_SOURCE_BYTES)}，请拆分成多张图。`)
+  if (byteLength(source) > MAX_SOURCE_BYTES) {
+    fail('SVG_TOO_LARGE', `SVG 文件超过 ${formatSize(MAX_SOURCE_BYTES)}，请拆分成多张图。`)
   }
-  if (!source.includes('<svg')) throw new Error(`文件里没有找到 <svg 根元素：${rawPath}`)
+  if (!source.includes('<svg')) fail('SVG_REJECTED', `文件里没有找到 <svg 根元素：${path}`)
   // Sanitize before the archive write: the file on disk must never carry
   // scripts, external references or unknown elements from the supplied source.
   const clean = sanitizeSvg(source)
-  if (clean === '') throw new Error(`SVG 净化后为空或含有不允许的元素，已拒绝：${rawPath}`)
-  return { source: clean, echoed: clean.length <= MAX_ECHO_BYTES ? clean : '' }
+  if (clean === '') fail('SVG_REJECTED', `SVG 净化后为空或含有不允许的元素，已拒绝：${path}`)
+  return {
+    source: clean,
+    path,
+    preview: byteLength(clean) <= MAX_META_SOURCE_BYTES ? clean : '',
+  }
 }
 
 export function apply(ctx) {
@@ -199,14 +258,39 @@ export function apply(ctx) {
       additionalProperties: false,
     },
     output: {
-      schema: { type: 'string' },
+      schema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Original .svg argument, or empty for inline source.' },
+          archived: { type: 'string', description: 'Archive path relative to the workspace.' },
+          bytes: { type: 'integer', description: 'Archived SVG size in UTF-8 bytes.' },
+          source: {
+            type: 'string',
+            description: 'Bounded sanitized preview for the card only; not shown to the model.',
+          },
+        },
+        required: ['path', 'archived', 'bytes'],
+        additionalProperties: false,
+      },
       render(_args, value) {
-        return [{ type: 'text', text: typeof value === 'string' ? value : '' }]
+        const result = value !== null && typeof value === 'object' ? value : {}
+        const bytes = Number.isInteger(result.bytes) ? result.bytes : 0
+        return [{ type: 'text', text: `图已渲染：${result.archived || ''}（${formatSize(bytes)}）。` }]
+      },
+      presentationMeta(_args, value) {
+        const result = value !== null && typeof value === 'object' ? value : {}
+        return {
+          archived: typeof result.archived === 'string' ? result.archived : '',
+          bytes: Number.isInteger(result.bytes) ? result.bytes : 0,
+          source: typeof result.source === 'string' ? result.source : '',
+        }
       },
     },
     async execute(args, exec) {
+      ensureActive(exec)
       const cwd = resolveCwd(ctx, exec)
-      const { source, echoed } = await loadSource(args, cwd)
+      const { source, path, preview } = await loadSource(readArgs(args), cwd)
+      ensureActive(exec)
 
       const directory = join(cwd, FIGURES_DIR)
       const fileName = figureFileName(new Date())
@@ -215,17 +299,15 @@ export function apply(ctx) {
         await writeFile(join(directory, fileName), source, 'utf8')
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
-        throw new Error(`写入 ${FIGURES_DIR}/ 失败：${reason}`)
+        fail('SVG_ARCHIVE_FAILED', `写入 ${FIGURES_DIR}/ 失败：${reason}`)
       }
 
-      const bytes = Buffer.byteLength(source, 'utf8')
-      const archiveRelative = `${FIGURES_DIR}/${fileName}`
-      const header = `图已渲染：${archiveRelative}（${formatSize(bytes)}）。`
-      if (echoed !== '') return `${header}\n${echoed}`
-      if (typeof args.path === 'string' && args.path.trim() !== '' && echoed === '') {
-        return `${header}文件超过 ${formatSize(MAX_ECHO_BYTES)}，卡片里只显示路径，不内联渲染。`
+      return {
+        path,
+        archived: `${FIGURES_DIR}/${fileName}`,
+        bytes: byteLength(source),
+        source: preview,
       }
-      return header
     },
   }))
 }

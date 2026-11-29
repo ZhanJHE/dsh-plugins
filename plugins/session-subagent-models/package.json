@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-session-subagent-models",
-  "version": "1.8.4",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Per-session picker for the LLM routes that delegated subagents may use.",
+  "description": "Global subagent model allowlist with a first-delegation gate and live policy application.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -22,9 +22,7 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-conversation"
-      ]
+      "inject": []
     }
   }
 }

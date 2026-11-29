@@ -19,6 +19,13 @@ window.__ModuleLoader__.load({
       'card.empty': '这次调用没有可渲染的 SVG。',
       'card.failed': '图渲染失败',
       'card.fileOnly': '文件过大，未内联渲染',
+      'error.SVG_TOO_LARGE': 'SVG 超过大小上限，请拆分成多张图。',
+      'error.PATH_OUTSIDE_WORKSPACE': '路径超出工作区，或不是工作区内的相对路径。',
+      'error.SVG_REJECTED': 'SVG 净化后为空，或含有不允许的元素/属性。',
+      'error.SVG_NOT_FOUND': '找不到 SVG 文件，或读取失败。',
+      'error.ARGS_CONFLICT': '请在 svg 与 path 中只给一个，且不要给空值。',
+      'error.SVG_ARCHIVE_FAILED': '归档 SVG 失败，请检查工作区是否可写。',
+      'error.unknown': '图渲染失败',
     };
 
     const en = {
@@ -32,6 +39,13 @@ window.__ModuleLoader__.load({
       'card.empty': 'This call carried no renderable SVG.',
       'card.failed': 'The figure could not be rendered',
       'card.fileOnly': 'File too large to inline',
+      'error.SVG_TOO_LARGE': 'The SVG exceeds the size limit. Split it into smaller figures.',
+      'error.PATH_OUTSIDE_WORKSPACE': 'The path is absolute or escapes the workspace.',
+      'error.SVG_REJECTED': 'The SVG was empty or contained disallowed elements/attributes after sanitizing.',
+      'error.SVG_NOT_FOUND': 'The SVG file was not found or could not be read.',
+      'error.ARGS_CONFLICT': 'Provide exactly one of svg and path, with a non-empty value.',
+      'error.SVG_ARCHIVE_FAILED': 'Archiving the SVG failed. Check that the workspace is writable.',
+      'error.unknown': 'The figure could not be rendered',
     };
 
     const CSS = [
@@ -88,13 +102,34 @@ window.__ModuleLoader__.load({
       return parts.join('\n');
     }
 
-    /** Recover markup echoed by path mode. */
+    /** Recover markup echoed by older builds (kept for session-log replay). */
     function echoedSource(block) {
       const text = resultText(block);
       const start = text.indexOf('<svg');
       if (start === -1) return '';
       const end = text.lastIndexOf('</svg>');
       return end === -1 ? text.slice(start) : text.slice(start, end + 6);
+    }
+
+    /**
+     * Stable failure code from the persisted error field, with a fallback to
+     * the `[CODE]` prefix the Host includes in its message. The prefix is
+     * portable: a profile-local plugin cannot import DSH's HarnessError class.
+     */
+    function errorCode(block) {
+      if (!block || typeof block !== 'object') return '';
+      const error = block.error;
+      if (error && typeof error === 'object' && typeof error.code === 'string'
+          && /^[A-Z][A-Z0-9_]*$/.test(error.code)) return error.code;
+      const match = /^\s*\[([A-Z][A-Z0-9_]*)\]/.exec(resultText(block));
+      return match === null ? '' : match[1];
+    }
+
+    /** Bounded card facts carried on tool/result.meta by presentationMeta. */
+    function resultMeta(block) {
+      if (!block || typeof block !== 'object' || block.meta === null
+          || typeof block.meta !== 'object') return {};
+      return block.meta;
     }
 
     /**
@@ -108,6 +143,8 @@ window.__ModuleLoader__.load({
       'text', 'tspan', 'textpath',
       'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask',
       'pattern', 'marker',
+      // Mirror of shared/svg.js: inert inside a data-URI <img>, needed by real figures.
+      'use', 'symbol', 'a', 'style',
     ]);
     const ALLOWED_ATTRS = new Set([
       'xmlns', 'xmlns:xlink', 'version', 'id', 'class', 'style', 'transform',
@@ -125,6 +162,8 @@ window.__ModuleLoader__.load({
       'maskcontentunits', 'patternunits', 'patterncontentunits', 'patterntransform',
       'markerunits', 'markerwidth', 'markerheight', 'refx', 'refy', 'orient',
       'startoffset', 'method', 'spacing',
+      // `type` is used by <style> and <a>; scripts stay outside ALLOWED_TAGS.
+      'type',
     ]);
     const FRAGMENT = /^#[A-Za-z_][\w.:-]*$/;
     const ACTIVE_CSS = /@import|url\s*\(|javascript\s*:|data\s*:|expression\s*\(/i;
@@ -210,6 +249,11 @@ window.__ModuleLoader__.load({
         }
       };
       prune(root);
+      // <style> text is inert as markup, but its CSS still needs active-content
+      // filtering. Keep the same rule as shared/svg.js.
+      for (const style of Array.from(root.querySelectorAll('style'))) {
+        style.textContent = safeValue(style.textContent);
+      }
       try {
         return new XMLSerializer().serializeToString(root);
       } catch {
@@ -297,10 +341,16 @@ window.__ModuleLoader__.load({
         if (typeof args.svg !== 'string') return '';
         return args.svg.indexOf('<svg') === -1 ? '' : args.svg;
       }, [args.svg]);
+      const meta = React.useMemo(() => (isResult ? resultMeta(block) : {}), [isResult, block]);
       const source = React.useMemo(() => {
         if (inlineSource !== '') return inlineSource;
-        return isResult ? echoedSource(block) : '';
-      }, [inlineSource, isResult, block]);
+        if (!isResult) return '';
+        // New builds carry a bounded source on tool/result.meta; the echoed
+        // text is only a fallback for sessions recorded by older builds.
+        if (typeof meta.source === 'string' && meta.source.indexOf('<svg') !== -1) return meta.source;
+        return echoedSource(block);
+      }, [inlineSource, isResult, block, meta]);
+      const archived = typeof meta.archived === 'string' ? meta.archived : '';
       const clean = React.useMemo(() => (source === '' ? '' : sanitize(source)), [source]);
       const title = typeof args.title === 'string' && args.title.trim() !== ''
         ? args.title.trim()
@@ -357,16 +407,21 @@ window.__ModuleLoader__.load({
       }
 
       if (failed || clean === '') {
+        const code = failed ? errorCode(block) : '';
+        const KNOWN_CODES = ['SVG_TOO_LARGE', 'PATH_OUTSIDE_WORKSPACE', 'SVG_REJECTED',
+          'SVG_NOT_FOUND', 'ARGS_CONFLICT', 'SVG_ARCHIVE_FAILED'];
         const note = failed
-          ? translate('card.failed')
+          ? translate(KNOWN_CODES.includes(code) ? `error.${code}` : 'error.unknown')
           : translate('card.empty');
-        const fileOnly = !failed && source === '' && typeof args.path === 'string' && args.path.trim() !== '';
+        const fileOnly = !failed && source === ''
+          && ((typeof args.path === 'string' && args.path.trim() !== '') || archived !== '');
+        const target = archived !== '' ? archived : (typeof args.path === 'string' ? args.path : '');
         return h(React.Fragment, null,
           h('style', { dangerouslySetInnerHTML: { __html: CSS } }),
           h('div', { className: 'sf-card' },
             h('div', { className: 'sf-head' }, h('span', { className: 'sf-title' }, title)),
             h('div', { className: 'sf-note', 'data-kind': failed ? 'error' : undefined },
-              fileOnly ? `${translate('card.fileOnly')}：${args.path}` : note),
+              fileOnly ? `${translate('card.fileOnly')}：${target}` : note),
           ),
         );
       }

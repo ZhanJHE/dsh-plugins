@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-token-usage",
-  "version": "1.8.4",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Counts token consumption by API endpoint and model, across every Session and subagent: a bottom status strip for today plus a panel with a model ranking, a two-level endpoint table and daily history.",
@@ -13,9 +13,11 @@
   "files": [
     "index.js",
     "scan.js",
+    "aggregate.js",
     "cache.js",
     "endpoints.js",
     "routes.js",
+    "client-error.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",

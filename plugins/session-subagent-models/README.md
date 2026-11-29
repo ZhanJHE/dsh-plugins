@@ -1,9 +1,11 @@
-# Session subagent models
+# Global subagent models
 
-Adds a **Subagent models** button to the composer tool row. Click it to pick the LLM routes that delegated subagents may use in the current session. The selection is stored as a record in a `storageDomain` table keyed by session id; DSH's delegation tools then restrict explicit child-model selection to those routes.
+This subpackage provides a profile-wide allowlist of provider/model routes for delegated subagents. The setting is stored in DSH's native `subagent-model-selection-settings` namespace as `{ enabled, allowedModels }`; the control panel edits it.
 
-A session policy is written once; a second selection in the same session is rejected. Start a new session to choose different models. Older `$DSH_HOME` JSON sidecars are imported once at activation and archived as `.imported`. Policies are not inherited by forked sessions.
+When an Agent calls a delegation tool before the allowlist is configured, `tools/pre-execute` blocks the call and asks the user to pick models once. The answer is written to the global setting and appended as a `subagent/model-selection-policy` event to live top-level Sessions that have no policy yet, so those Sessions can delegate immediately.
 
-The `subagent_models` tool is hidden from delegated subagents with a registration `when` filter on the child session's `origin` header. Only top-level sessions can set or read the policy.
+DSH folds that event once per Session and ignores later ones. Later edits to the global setting therefore affect only Sessions created afterwards; an already-authorized Session keeps its original allowlist until it is recreated. The gate skips appending to Sessions that already have a recorded policy.
 
-Model routes come from the Host's live model catalog. Only registered providers and resolvable models are accepted by the `/subagent-models provider/model ...` command. Running `/subagent-models` with no argument reports the current policy.
+There is no per-session policy store, `/subagent-models` command, `subagent_models` tool, or composer button. Old JSON sidecars under `$DSH_HOME` are no longer imported.
+
+The `subagent_models` and `list_subagent_models` tools are not registered by this package. Delegation tools are never gated when the caller is itself a subagent.

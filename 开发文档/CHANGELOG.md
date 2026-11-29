@@ -1,5 +1,44 @@
 # 变更记录
 
+## 子包质量修补（未发布）
+
+本轮审计覆盖全部 15 个子包，其中 12 个做了缺陷修复与可靠性加固，先合入源码，发布版本与索引 commit 另行登记。未改动的 3 个是 mcp-console、ps-inventory、opening-injections。改动子包的审计报告见 `.tmp/插件探究/`（12 份）。
+
+- `turn-chime`：回合结束判定从 running 边沿改为 Host 订阅 `turn/end`（含 reason/seq），经 secure route `/dsh-turn-chime/turns` 供 Client 拉取；新增失败分类与音频回退。Client remote 白名单不转发自定义事件，故走 route 方案。
+- `token-usage`：统计口径对齐官方 tokenMeter（`llm/retry-started` 替换槽 + `assistant/attempt` usage，`cacheWriteTokens` 计入 total），`PROJECTION_VERSION` 1→2、`CACHE_VERSION` 10→11，v10 会话桶丢弃、端点注册表保留以触发全量重扫；`normalizeAddress` 用 `new URL()` 剥离 userinfo/query/fragment 防凭据泄漏；新增 `/revision`、5s 兜底探测与 D1 映射重载；拆出 `aggregate.js` 与 `client-error.js`。
+- `svg-figure`：工具结果改结构化（path/bytes/archived + ≤64KB 净化源码预览），按 UTF-8 字节限额，错误稳定 code 化；共享净化器白名单加入 use/symbol/a/style/type，文本裸 `&` 转义，`<style>` 走活动 CSS 过滤；保持停用。
+- `prompt-enhancer`：写盘失败不再伪装批准成功，`approve` 抛 `persist-failed` 并使面板显示可见错误；新增 `POST /negotiation/adopt` 把批准态复制到新会话，`handoff` 改 create→prompt→adopt→archive→open；切会话即关面板并丢弃过期轮询响应；`MAX_QUESTIONS` 统一为 3。
+- `skills-manager`：内置技能标记只读并禁用开关/打开，Host 拒绝 bundled 写入；`customSkillDirs` 删除不可达的增删表单与 setRoots action，改只读展示；frontmatter 改写只匹配顶层键并保留注释与 CRLF。
+- `model-selector-bigger`：卡片整块可点且可键盘激活，大列表加 content-visibility 优化；补 aria 标签与焦点陷阱；搜索词生效时忽略提供商筛选；跨模型强度按钮用明确文案区分「设置」与「选择并使用」。
+- `session-subagent-models`：路由去重、投影写一次感知跳过无效追加、共享问答改自有 AbortController（首个调用者取消不连坐）；文档改为「全局改动只影响新建会话」。
+- `reasoning-effort`：`null` 取值归一，缓存随 `llm/models-updated` 失效，浮层按视口上下翻转、投影读取加 5s 超时，删重复的 `sendJson`（对应 BOUND-02 豁免已移除）；保持停用。
+- `ollama-local`：空完成改为 `EMPTY_RESPONSE` 错误并触发重试，预取消信号直接终止，流处理加 try/finally 清理；新增 8 项离线 mock 测试；保持停用，未改动本机 Ollama。
+- `local-cli-bridge`：助手文本按 newest-first 取最新一条（原实现取到最旧）；游标采样移到投递之后缩小串话窗口；端点文件卸载时改名归档 `.stale` 避免陈旧 origin；PowerShell loopback 校验改 `DnsSafeHost` 支持 IPv6；`dshHome`/`sendJson` 收拢到 shared，消除 4 条 BOUND-02 豁免；保持停用。
+- `model-atlas`：两页标签改为「云端在售 / 开放权重可部署」并说明可重叠；卡片加 tier 徽标与第二个来源链接，`ModelCard` 加 memo，搜索补 tier；清理 company 冗余括注；新增 34 模型一致性测试。
+- `ck-control`：更新提醒持久化从 settings 改为 `configEditor.edit` 并加重启幂等，保留 settings 回退；并发上限校验改为要求 number 类型，堵住 `Number(true)` 绕过；更新成功后对账刷新；门禁开关按拍板不加，只改诚实文案。
+- 架构契约升到 v6，本条即 `架构契约` v6 的变更记录；turn-chime/prompt-enhancer/token-usage 的敏感面、CATALOG 例外与 DATA-01 基线豁免同步；model-selector-bigger 的 `portal to body` 统一为 `shell.overlay slot`；local-cli-bridge 的 3 条 BOUND-02 豁免移除。
+
+## 1.9.0 — 2026-11-28
+
+- `prompt-enhancer` 增加右键协商模式：左键仍是「优化提示词」，右键或 Shift+Enter 拉起开工前需求协商面板。`negotiate_ask` 逐题提问，`negotiate_challenge` 把矛盾与权衡交回面板继续协商，`negotiate_brief` 提交需求卡；只有明确「确认开工」才写批准态。
+- 批准后的交接走 DSH 原生会话 API：`sessions.create` 建新会话，`session.prompt` 把最终需求卡作为首条消息发出，然后 `uiWorkspace.archiveSession` 归档当前会话，`uiWorkspace.openSession` 打开新会话。先发后归档，避免建会话失败丢掉原会话；已发出但打开失败时提示从会话列表进入，不重复发送。会话导航能力缺失时只写批准态并给出提示。
+- 面板每题独立选项与输入框，状态在宿主；`GET /pending` 兼作心跳，15 秒无面板退回 DSH 原生提问，一次一题。子 Agent 走同一回退通道。
+- 新增确定性规则：同 `topic` 答案冲突判为硬冲突，混合肯定/否定判为提醒；需求卡按目标、交付物、验收方式与清单可勾选性给分，硬性问题挡住确认按钮。
+- 需求卡落盘到 `<工作区>/.dsh/prompt-enhancer/`，批准态与最近 8 张卡写 `$DSH_HOME/prompt-enhancer/negotiation/`；原子写、串行化、容量裁剪。
+- 架构契约升到 v5，本条即 `架构契约` v5 的变更记录；`prompt-enhancer` 的敏感面增加 `systemPrompt.section`、`tools.register`、8 条协商路由、`userQuestions.ask`、`shell.overlay`、`workingDirectory.get`、会话心跳、`uiWorkspace.archiveSession/openSession` 与 `sessions.create/prompt`。
+- 新增 `plugins/prompt-enhancer/negotiate.js` 与 `plugins/prompt-enhancer/test/negotiation.mjs`（15 项纯函数分支）。子包数保持 15、可切换 14、client 13；根 patch、共享清单、smoke、README、locale 与开发文档保持同步。
+
+## 1.8.5 — 2026-11-28
+
+- `ck-control`：内置 GitHub 更新检查。固定读取 `https://raw.githubusercontent.com/ZhanJHE/dsh-plugins/main/market/index.json`，只在 DSH 启动、插件激活时检查一次；只提醒，不自动安装。每个新版本只提醒一次，提醒记录写在 `ck-control.remindedVersions`。
+- 控制面板新增「插件包更新」卡片：显示已安装版本、可更新版本、安装形态、启动检查时间与稳定错误码；没有手动检查按钮。有新版本且为 Git 安装时，「更新到 x.y.z」需二次确认后调用 `pluginManager.updateBundle`，spec 固定到索引里的 commit。
+- 本地 link 安装只显示提醒，更新按钮不可用并说明原因。切换到 GitHub 固定 commit 安装的尝试被 Windows EPERM 阻止，已恢复 link 安装；本机仍可用。
+- 新增 `test/auto-update.mjs`，覆盖启动检查只跑一次、新版本发现、相同/更旧版本、已提醒版本不再出现、网络失败、本地 link 阻止、固定 commit spec 与重启提示；`test/control-api.mjs` 增加新路由用例。
+- 架构契约升到 v4，本条即 `架构契约` v4 的变更记录；新增 raw GitHub 索引与 `pluginManager.updateBundle` 两个敏感点。
+- `session-subagent-models` 改为全局功能：删除每会话的 `/subagent-models` 命令、`subagent_models` 工具、`storageDomain` 策略表和输入框按钮。配置写入 DSH 原生的 `subagent-model-selection-settings` 全局设置，并在控制面板提供多选卡片。
+- 首次委派门禁改为全局：未配置时弹一次多选，保存后给当前存活的顶层会话追加 DSH 原生 `subagent/model-selection-policy` 事件，本次会话立即按新模型委派。子代理自身调用委派工具不触发门禁。
+- `test/subagent-gate.mjs` 重写为覆盖全局设置、当前会话事件、空选择拒绝、子代理绕过与面板保存。1.8.4 的每会话实现已被替换，仅作历史记录。
+
 ## 1.8.4 — 2026-11-28
 
 - `session-subagent-models`：Agent 首次调用委派工具且本会话还没有模型策略时，`tools/pre-execute` 会阻塞这次调用，通过 `userQuestions` 弹出可多选的模型列表。用户勾选后写入本会话策略，委派继续；不选或取消则拒绝本次调用并给出稳定错误码。

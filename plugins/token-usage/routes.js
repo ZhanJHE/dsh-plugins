@@ -2,16 +2,7 @@
  * 所有 Web 路由集中在此：统一走 shared/http.js 的安全包装。
  * 错误不回传 error.message，客户端异常日志在写入前剥离换行并限频限量。
  */
-import { appendFile, mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
-import {
-  registerSecureRoute,
-  readJsonBody,
-  sendJson,
-  sendFailure,
-  STATUS_BY_CODE,
-} from '../../shared/http.js'
-import { clientErrorFile } from './cache.js'
+import { registerSecureRoute, sendJson } from '../../shared/http.js'
 import {
   SEP,
   addSums,
@@ -19,101 +10,27 @@ import {
   dayKeyOf,
   emptySums,
   entriesOf,
+  foldEvents,
   splitBucket,
+  totalOf,
 } from './scan.js'
+import {
+  addToAggregate,
+  emptyAggregate,
+  emptyPoint,
+  modelRow,
+  sourceRow,
+} from './aggregate.js'
+import { createClientErrorHandler } from './client-error.js'
 
 const OK = 200
-const RATE_LIMITED = 429
-const ERROR_BODY_LIMIT = 16_384
-const ERROR_LINE_LIMIT = 8_000
-const ERROR_MIN_GAP_MS = 1_000
-const ERROR_WINDOW_MS = 60_000
-const ERROR_WINDOW_MAX = 12
-
-function cleanText(value, limit) {
-  return String(value === undefined || value === null ? '' : value)
-    .replace(/[\r\n\u2028\u2029]+/gu, ' ')
-    .slice(0, limit)
-}
-
-function sourceRow(endpoints, key, sums, extra) {
-  const facts = endpoints.facts(key)
-  const total = sums.m + sums.h + sums.o
-  const prompt = sums.m + sums.h
-  return {
-    ...facts,
-    selectKey: `e:${key}`,
-    total,
-    inputMiss: sums.m,
-    inputHit: sums.h,
-    output: sums.o,
-    cacheWrite: sums.cw,
-    inputChars: sums.ic,
-    outputChars: sums.oc,
-    requests: sums.n,
-    cacheHitRate: prompt > 0 ? sums.h / prompt : null,
-    tokensPerRequest: sums.n > 0 ? Math.round(total / sums.n) : 0,
-    first: extra ? extra.first : null,
-    last: extra ? extra.last : null,
-    series: extra && extra.series ? extra.series : undefined,
-  }
-}
-
-function modelRow(model, endpoint, sums, extra) {
-  const total = sums.m + sums.h + sums.o
-  const prompt = sums.m + sums.h
-  return {
-    key: model,
-    model,
-    endpoint,
-    label: model,
-    selectKey: `m:${endpoint}${SEP}${model}`,
-    total,
-    inputMiss: sums.m,
-    inputHit: sums.h,
-    output: sums.o,
-    cacheWrite: sums.cw,
-    inputChars: sums.ic,
-    outputChars: sums.oc,
-    requests: sums.n,
-    cacheHitRate: prompt > 0 ? sums.h / prompt : null,
-    tokensPerRequest: sums.n > 0 ? Math.round(total / sums.n) : 0,
-    first: extra ? extra.first : null,
-    last: extra ? extra.last : null,
-    series: extra && extra.series ? extra.series : undefined,
-  }
-}
-
-function emptyAggregate(keys) {
-  return {
-    sums: emptySums(),
-    first: null,
-    last: null,
-    series: keys.map(date => ({ date, total: 0, inputMiss: 0, inputHit: 0, output: 0 })),
-  }
-}
-
-function addToAggregate(aggregate, day, position, sums) {
-  addSums(aggregate.sums, sums)
-  if (!aggregate.first || day < aggregate.first) aggregate.first = day
-  if (!aggregate.last || day > aggregate.last) aggregate.last = day
-  const point = aggregate.series[position]
-  if (point) {
-    point.inputMiss += sums.m
-    point.inputHit += sums.h
-    point.output += sums.o
-    point.total += sums.m + sums.h + sums.o
-  }
-}
 
 export function createRoutes(ctx, options = {}) {
   const state = options.state
   const endpoints = options.endpoints
   const sessionQuery = options.sessionQuery
   const maxHistoryDays = Number(options.maxHistoryDays) || 400
-  let lastErrorAt = 0
-  let errorWindowStart = Date.now()
-  let errorWindowCount = 0
+  const clientError = createClientErrorHandler(options)
 
   function snapshotToday() {
     const day = dayKeyOf(Date.now())
@@ -139,11 +56,11 @@ export function createRoutes(ctx, options = {}) {
           perModel.set(model, modelSums)
         }
         addSums(modelSums, sums)
-        if (sums.m || sums.h || sums.o) contributed = true
+        if (sums.m || sums.h || sums.o || sums.cw) contributed = true
       }
       if (contributed) contributing += 1
     }
-    const total = totals.m + totals.h + totals.o
+    const total = totalOf(totals)
     const chars = totals.ic + totals.oc
     return {
       day,
@@ -167,6 +84,7 @@ export function createRoutes(ctx, options = {}) {
         .slice(0, 8),
       scanning: state.scanning,
       updatedAt: state.updatedAt,
+      remapNeeded: state.remapNeeded,
       scan: state.scan,
     }
   }
@@ -176,23 +94,10 @@ export function createRoutes(ctx, options = {}) {
     return { keys, index: new Map(keys.map((key, position) => [key, position])) }
   }
 
-  function emptyPoint(date) {
-    return {
-      date,
-      inputMiss: 0,
-      inputHit: 0,
-      output: 0,
-      total: 0,
-      inputChars: 0,
-      outputChars: 0,
-      requests: 0,
-    }
-  }
-
   function snapshotHistory(count) {
     const { keys, index } = windowKeys(count)
     const points = keys.map(emptyPoint)
-    const totals = { inputMiss: 0, inputHit: 0, output: 0, total: 0, inputChars: 0, outputChars: 0, requests: 0 }
+    const totals = { inputMiss: 0, inputHit: 0, output: 0, cacheWrite: 0, total: 0, inputChars: 0, outputChars: 0, requests: 0 }
     for (const entry of state.sessions.values()) {
       for (const [bucket, sums] of entriesOf(entry.days)) {
         const tab = String(bucket).indexOf(SEP)
@@ -203,7 +108,8 @@ export function createRoutes(ctx, options = {}) {
         point.inputMiss += sums.m
         point.inputHit += sums.h
         point.output += sums.o
-        point.total += sums.m + sums.h + sums.o
+        point.cacheWrite += sums.cw
+        point.total += totalOf(sums)
         point.inputChars += sums.ic
         point.outputChars += sums.oc
         point.requests += sums.n
@@ -226,6 +132,7 @@ export function createRoutes(ctx, options = {}) {
       },
       scanning: state.scanning,
       updatedAt: state.updatedAt,
+      remapNeeded: state.remapNeeded,
     }
   }
 
@@ -263,7 +170,8 @@ export function createRoutes(ctx, options = {}) {
         point.inputMiss += sums.m
         point.inputHit += sums.h
         point.output += sums.o
-        point.total += sums.m + sums.h + sums.o
+        point.cacheWrite += sums.cw
+        point.total += totalOf(sums)
         point.inputChars += sums.ic
         point.outputChars += sums.oc
         point.requests += sums.n
@@ -273,12 +181,12 @@ export function createRoutes(ctx, options = {}) {
       totals.inputMiss += point.inputMiss
       totals.inputHit += point.inputHit
       totals.output += point.output
+      totals.cacheWrite += point.cacheWrite
       totals.total += point.total
       totals.inputChars += point.inputChars
       totals.outputChars += point.outputChars
       totals.requests += point.requests
     }
-    for (const aggregate of perSource.values()) totals.cacheWrite += aggregate.sums.cw
     const chars = totals.inputChars + totals.outputChars
     return {
       from: keys[0],
@@ -304,6 +212,7 @@ export function createRoutes(ctx, options = {}) {
       },
       scanning: state.scanning,
       updatedAt: state.updatedAt,
+      remapNeeded: state.remapNeeded,
     }
   }
 
@@ -319,7 +228,7 @@ export function createRoutes(ctx, options = {}) {
         const text = String(bucket)
         const tab = text.indexOf(SEP)
         const day = tab < 0 ? text : text.slice(0, tab)
-        tokens += sums.m + sums.h + sums.o
+        tokens += totalOf(sums)
         requests += sums.n
         chars += sums.ic + sums.oc
         if (!first || day < first) first = day
@@ -348,7 +257,8 @@ export function createRoutes(ctx, options = {}) {
   }
 
   /**
-   * 独立读路径复核：两侧都只按 data.usage 过滤；无 usage 的 assistant/message 单列。
+   * 独立读路径复核：除请求数外，还按 m/h/o/cw 逐项重算 token 并比对。
+   * 两侧都使用 scan.js 的同一套折叠，继承边界取会话自己的 inherited cut。
    */
   async function verifyAudit() {
     const rows = []
@@ -356,7 +266,7 @@ export function createRoutes(ctx, options = {}) {
       let tokens = 0
       let requests = 0
       for (const [, sums] of entriesOf(entry.days)) {
-        tokens += sums.m + sums.h + sums.o
+        tokens += totalOf(sums)
         requests += sums.n
       }
       if (tokens > 0) rows.push({ id, tokens, requests })
@@ -366,8 +276,15 @@ export function createRoutes(ctx, options = {}) {
     for (const row of rows.slice(0, 5)) {
       try {
         const events = await sessionQuery.listEvents(row.id)
+        const folded = foldEvents(events, { usageFromSeq: state.sessions.get(row.id)?.inherited || 0 })
         let withUsage = 0
         let withoutUsage = 0
+        let recomputedTokens = 0
+        let recomputedRequests = 0
+        for (const [, sums] of entriesOf(folded.days)) {
+          recomputedTokens += totalOf(sums)
+          recomputedRequests += sums.n
+        }
         for (const event of events) {
           if (!event || event.type !== 'assistant/message') continue
           if (event.data && event.data.usage) withUsage += 1
@@ -376,11 +293,15 @@ export function createRoutes(ctx, options = {}) {
         checks.push({
           id: row.id,
           counted: row.requests,
+          countedTokens: row.tokens,
+          recomputed: recomputedRequests,
+          recomputedTokens,
+          tokenDiff: recomputedTokens - row.tokens,
           assistantMessagesWithUsage: withUsage,
           assistantMessagesWithoutUsage: withoutUsage,
         })
-      } catch {
-        checks.push({ id: row.id, counted: row.requests, error: 'read-failed' })
+      } catch (error) {
+        checks.push({ id: row.id, counted: row.requests, error: 'read-failed', reason: error?.code || 'error' })
       }
     }
     return checks
@@ -395,53 +316,6 @@ export function createRoutes(ctx, options = {}) {
       // 参数坏掉时用默认值。
     }
     return fallback
-  }
-
-  function errorLine(body) {
-    const record = {
-      at: new Date().toISOString(),
-      message: cleanText(body.message || body.error || '', 1_000),
-      stack: cleanText(body.stack || '', 4_000),
-      componentStack: cleanText(body.componentStack || '', 2_000),
-    }
-    const json = JSON.stringify(record).replace(/[\r\n\u2028\u2029]+/gu, ' ')
-    return `${json.slice(0, ERROR_LINE_LIMIT)}\n`
-  }
-
-  async function clientError(req, res) {
-    let body
-    try {
-      body = await readJsonBody(req, ERROR_BODY_LIMIT)
-    } catch (error) {
-      const tooLarge = error && error.code === 'body-too-large'
-      sendFailure(
-        res,
-        tooLarge ? STATUS_BY_CODE.payloadTooLarge : STATUS_BY_CODE.badRequest,
-        tooLarge ? 'body-too-large' : 'bad-request',
-        tooLarge ? 'Report is too large.' : 'Invalid report.',
-      )
-      return
-    }
-    const now = Date.now()
-    if (now - errorWindowStart >= ERROR_WINDOW_MS) {
-      errorWindowStart = now
-      errorWindowCount = 0
-    }
-    if (now - lastErrorAt < ERROR_MIN_GAP_MS || errorWindowCount >= ERROR_WINDOW_MAX) {
-      sendFailure(res, RATE_LIMITED, 'rate-limited', 'Too many reports.')
-      return
-    }
-    const file = options.clientErrorFile || clientErrorFile()
-    try {
-      await mkdir(dirname(file), { recursive: true })
-      await appendFile(file, errorLine(body), 'utf8')
-    } catch {
-      sendFailure(res, STATUS_BY_CODE.serviceUnavailable, 'write-failed', 'Report could not be saved.')
-      return
-    }
-    lastErrorAt = now
-    errorWindowCount += 1
-    sendJson(res, OK, { ok: true })
   }
 
   function registerAll() {
@@ -459,6 +333,15 @@ export function createRoutes(ctx, options = {}) {
       path: '/dsh-token-usage/sources',
       handler: (req, res) => sendJson(res, OK, snapshotSources(requestedDays(req, 30, '/dsh-token-usage/sources'))),
     }, 'token-usage:sources')
+
+    registerSecureRoute(ctx, {
+      path: '/dsh-token-usage/revision',
+      handler: (_req, res) => sendJson(res, OK, {
+        updatedAt: state.updatedAt,
+        scanning: state.scanning,
+        remapNeeded: state.remapNeeded,
+      }),
+    }, 'token-usage:revision')
 
     registerSecureRoute(ctx, {
       path: '/dsh-token-usage/audit',

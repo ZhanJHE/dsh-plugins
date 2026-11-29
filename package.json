@@ -1,6 +1,6 @@
 {
   "name": "@local/ck-plugin-suite",
-  "version": "1.8.4",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "ZhanJH的插件包 — 15 个本地 DSH 插件合并成的单个 bundle。",
@@ -8,7 +8,7 @@
     "dsh": ">=0.2.2-rc.5 <0.3.0"
   },
   "scripts": {
-    "test": "node test/smoke.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/credentials.mjs && node test/cache.mjs && node test/bridge-guard.mjs && node test/audit.mjs && node test/versions.mjs && node test/subagent-gate.mjs && node plugins/prompt-enhancer/test/branches.mjs && node audit/run.mjs",
+    "test": "node test/smoke.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/credentials.mjs && node test/cache.mjs && node test/bridge-guard.mjs && node test/audit.mjs && node test/versions.mjs && node test/subagent-gate.mjs && node test/auto-update.mjs && node plugins/prompt-enhancer/test/branches.mjs && node plugins/prompt-enhancer/test/negotiation.mjs && node plugins/token-usage/test/scan.mjs && node plugins/turn-chime/test/client-branches.mjs && node plugins/turn-chime/test/host-branches.mjs && node plugins/svg-figure/test/svg-figure.mjs && node plugins/skills-manager/test/rewrite.mjs && node plugins/reasoning-effort/test/host-branches.mjs && node plugins/ollama-local/test/offline.mjs && node plugins/session-subagent-models/test/subagent-gate-concurrency.mjs && node plugins/model-atlas/test/snapshot.mjs && node plugins/ck-control/test/reminder-persistence.mjs && node audit/run.mjs",
     "version:sync": "node scripts/sync-versions.mjs",
     "audit": "node audit/run.mjs",
     "audit:strict": "node audit/run.mjs --strict",
@@ -17,6 +17,7 @@
     "test:smoke": "node test/smoke.mjs",
     "test:api": "node test/control-api.mjs",
     "test:catalog": "node test/catalog.mjs",
+    "test:negotiator": "node plugins/prompt-enhancer/test/negotiation.mjs",
     "test:credentials": "node test/credentials.mjs",
     "test:parity": "node plugins/token-usage/test/parity.mjs"
   },

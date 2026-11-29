@@ -315,14 +315,26 @@ window.__ModuleLoader__.load({
       const anchor = menu.anchorRect || { left: 0, top: 0, width: 0 }
       const width = clamp(Math.round(anchor.width), MENU_MIN_WIDTH, MENU_MAX_WIDTH)
       const left = clamp(Math.round(anchor.left), 8, Math.max(8, window.innerWidth - width - 8))
-      const roomAbove = Math.max(120, Math.min(window.innerHeight - 24, Math.round(anchor.top - MENU_GAP)))
+      // Keep the whole menu inside the viewport. Prefer upward when that side
+      // has at least as much room as below or fits the whole menu; otherwise
+      // flip below the trigger.
+      const EDGE = 8
+      const anchorBottom = typeof anchor.bottom === 'number' ? anchor.bottom : anchor.top + 28
+      const roomAbove = Math.max(0, Math.round(anchor.top - MENU_GAP - EDGE))
+      const roomBelow = Math.max(0, Math.round(window.innerHeight - anchorBottom - MENU_GAP - EDGE))
       const naturalHeight = 8 + menu.rows.length * 34 + 8
-      const height = Math.min(MENU_MAX_HEIGHT, naturalHeight, roomAbove)
-      const bottom = Math.round(window.innerHeight - anchor.top + MENU_GAP)
-      const style = {
-        left: `${left}px`, bottom: `${bottom}px`,
-        width: `${width}px`, maxHeight: `${height}px`,
-      }
+      const wanted = Math.min(MENU_MAX_HEIGHT, naturalHeight)
+      const openAbove = roomAbove >= roomBelow || roomAbove >= wanted
+      const height = Math.min(wanted, openAbove ? roomAbove : roomBelow)
+      const style = openAbove
+        ? {
+          left: `${left}px`, bottom: `${Math.round(window.innerHeight - anchor.top + MENU_GAP)}px`,
+          width: `${width}px`, maxHeight: `${height}px`,
+        }
+        : {
+          left: `${left}px`, top: `${Math.round(anchorBottom + MENU_GAP)}px`,
+          width: `${width}px`, maxHeight: `${height}px`,
+        }
 
       const onKeyDown = (event) => {
         if (menu.rows.length === 0) return
@@ -436,13 +448,13 @@ window.__ModuleLoader__.load({
         }, [directory, refresh])
 
         React.useEffect(() => {
-          if (!sessionId) return undefined
+          if (!sessionId || directory) return undefined
           const onVisible = () => {
             if (document.visibilityState === 'visible') void refresh()
           }
           document.addEventListener('visibilitychange', onVisible)
           return () => document.removeEventListener('visibilitychange', onVisible)
-        }, [refresh, sessionId])
+        }, [directory, refresh, sessionId])
 
         const state = directory && directoryState
           ? stateFromDirectory(directoryState, sessionId)
@@ -501,7 +513,7 @@ window.__ModuleLoader__.load({
           const rect = anchor.getBoundingClientRect()
           setMenu({
             rows,
-            anchorRect: { left: rect.left, top: rect.top, width: rect.width },
+            anchorRect: { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width },
             onPick: (id) => void pick(id),
             close: closeMenu,
           })

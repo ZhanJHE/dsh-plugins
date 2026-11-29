@@ -12,12 +12,14 @@
  *      createPersistence / getPersistence / sessionPersistence / default 之一；
  *   3. 以上都没有时，明确报告 UNVERIFIED，绝不把旧读路径的结果当成新读通过。
  *
- * rawlog.js 删除后，脚本用文件末尾内嵌的同版解码器，保证旧口径仍可复算。
+ * rawlog.js 删除后，脚本用文件末尾内嵌的同版解码器；折叠口径直接 import
+ * ../scan.js，避免与插件实现漂移。
  */
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { foldEvents, splitBucket } from '../scan.js'
 
 const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
 const SESSION_ROOT = join(DSH_HOME, 'sessions')
@@ -149,59 +151,35 @@ async function readPersisted(persistence, id) {
   }
 }
 
-function textOf(value) {
-  return typeof value === 'string' && value.length > 0 ? value : undefined
-}
-
-function providerOf(event) {
-  const data = event?.data
-  const source = data?.message?.source
-  if (!source || typeof source !== 'object') return 'unknown'
-  return textOf(source.provider) || textOf(source.replayState?.response?.provider) || 'unknown'
-}
-
-function modelOf(event) {
-  const data = event?.data
-  const source = data?.message?.source
-  if (!source || typeof source !== 'object') return 'unknown'
-  const replay = source.replayState?.response
-  return textOf(source.model) || textOf(replay?.model) || textOf(replay?.responseModel) || 'unknown'
-}
-
-function countOf(value) {
-  const n = Number(value)
-  return Number.isFinite(n) && n > 0 ? n : 0
-}
-
-/** 与插件口径一致：只有带 usage 且不在继承前缀里的 assistant/message 计入统计。 */
+/**
+ * 两条读路径共用 scan.js 的同一套折叠，parity 只负责比较结果。
+ * 旧实现自带一套 providerOf/modelOf/summarize，容易与插件口径漂移。
+ */
 function summarize(events, usageFromSeq) {
+  const folded = foldEvents(events, { usageFromSeq })
   const byPair = new Map()
   let requests = 0
-  let assistantMessages = 0
-  let withoutUsage = 0
-  for (const event of events) {
-    if (!event || event.type !== 'assistant/message') continue
-    assistantMessages += 1
-    const usage = event.data && event.data.usage
-    if (!usage) {
-      withoutUsage += 1
-      continue
+  for (const [bucket, sums] of folded.days) {
+    const parts = splitBucket(bucket)
+    const key = `${parts.endpoint}\t${parts.model}`
+    let row = byPair.get(key)
+    if (!row) {
+      row = { m: 0, h: 0, o: 0, cw: 0, n: 0 }
+      byPair.set(key, row)
     }
-    if (Number(event.seq) < usageFromSeq) continue
-    const key = `${providerOf(event)}\t${modelOf(event)}`
-    let sums = byPair.get(key)
-    if (!sums) {
-      sums = { m: 0, h: 0, o: 0, cw: 0, n: 0 }
-      byPair.set(key, sums)
-    }
-    sums.m += countOf(usage.inputTokens)
-    sums.h += countOf(usage.cacheReadTokens)
-    sums.o += countOf(usage.outputTokens)
-    sums.cw += countOf(usage.cacheWriteTokens)
-    sums.n += 1
-    requests += 1
+    row.m += sums.m
+    row.h += sums.h
+    row.o += sums.o
+    row.cw += sums.cw
+    row.n += sums.n
+    requests += sums.n
   }
-  return { byPair, requests, assistantMessages, withoutUsage }
+  return {
+    byPair,
+    requests,
+    assistantMessages: folded.assistantMessages,
+    withoutUsage: folded.noUsageMessages,
+  }
 }
 
 function diffOf(oldStats, newStats) {
