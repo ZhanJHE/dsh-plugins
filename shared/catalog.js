@@ -33,9 +33,18 @@ export const EVENT_TYPES = Object.freeze({
   developerMessage: 'developer/message',
   userMessage: 'user/message',
   requestHeader: 'request/header',
+  requestContext: 'request/context',
   turnStart: 'turn/start',
   turnEnd: 'turn/end',
   stepStart: 'step/start',
+  toolCall: 'tool/call',
+  toolResult: 'tool/result',
+  agentInboxSpliced: 'agent/inbox/spliced',
+  compactionPrune: 'compaction/prune',
+  compactionStart: 'compaction/start',
+  compactionSummary: 'compaction/summary',
+  compactionEnd: 'compaction/end',
+  modelSelection: 'model/selection',
   sessionEvent: 'session/event',
   sessionDisposed: 'session/disposed',
 })
@@ -49,6 +58,15 @@ export const SESSION_FIELDS = Object.freeze({
   runtimeContextForm: 'snapshot',
   surfaceReplace: 'replace',
   inheritedEventCount: 'inheritedEventCount',
+  headerSystem: 'header.system',
+  headerTools: 'header.tools',
+  contextWindow: 'contextWindow',
+  inputTokens: 'inputTokens',
+  cacheReadTokens: 'cacheReadTokens',
+  cacheWriteTokens: 'cacheWriteTokens',
+  shadowedSeqs: 'shadowedSeqs',
+  shadowedTokenCount: 'shadowedTokenCount',
+  toolCallId: 'toolCallId',
 })
 
 /** Context-injected sources that opening-injections labels by package. */
@@ -82,7 +100,7 @@ export const PRIVATE_SEAMS = Object.freeze([
 /** Which plugin owns which sensitive surface. Used by the upgrade checklist. */
 export const TOUCHPOINTS = Object.freeze([
   { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes', 'revision route', 'configEditor.configuration', 'cache v11'] },
-  { plugin: 'opening-injections', surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'session.openWorkspacePath Remote', 'webServer route'] },
+  { plugin: 'opening-injections', surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'session.openWorkspacePath Remote', 'webServer route', 'request/header header.system/tools', 'request/context contextWindow', 'assistant/message usage', 'compaction events', 'agent/inbox/spliced', 'tool/call', 'tool/result'] },
   { plugin: 'model-selector-bigger', surfaces: ['conversation.input.model slot', 'modelDirectories service', 'shell.overlay slot'] },
   { plugin: 'prompt-quickfill', surfaces: ['webServer route /dsh-prompt-quickfill', 'DSH_HOME preset JSON store', 'composer dock slot', 'shell.overlay slot', 'InputActions.setDraft'] },
   { plugin: 'turn-chime', surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'] },

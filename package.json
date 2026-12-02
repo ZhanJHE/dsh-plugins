@@ -13,7 +13,7 @@
     "dsh": ">=0.2.2-rc.5 <0.3.0"
   },
   "scripts": {
-    "test": "node test/smoke.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/credentials.mjs && node test/cache.mjs && node test/audit.mjs && node test/versions.mjs && node test/inject.mjs && node test/lifecycle.mjs && node test/auto-update.mjs && node plugins/prompt-quickfill/test/store.mjs && node plugins/token-usage/test/scan.mjs && node plugins/turn-chime/test/client-branches.mjs && node plugins/turn-chime/test/host-branches.mjs && node plugins/skills-manager/test/rewrite.mjs && node plugins/ck-control/test/reminder-persistence.mjs && node test/merged-client.mjs && node audit/run.mjs",
+    "test": "node test/smoke.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/credentials.mjs && node test/cache.mjs && node test/audit.mjs && node test/versions.mjs && node test/inject.mjs && node test/lifecycle.mjs && node test/auto-update.mjs && node plugins/prompt-quickfill/test/store.mjs && node plugins/token-usage/test/scan.mjs && node plugins/turn-chime/test/client-branches.mjs && node plugins/turn-chime/test/host-branches.mjs && node plugins/skills-manager/test/rewrite.mjs && node plugins/opening-injections/test/context.mjs && node plugins/opening-injections/test/route.mjs && node plugins/ck-control/test/reminder-persistence.mjs && node test/merged-client.mjs && node audit/run.mjs",
     "version:sync": "node scripts/sync-versions.mjs",
     "audit": "node audit/run.mjs",
     "audit:strict": "node audit/run.mjs --strict",
@@ -23,6 +23,7 @@
     "test:api": "node test/control-api.mjs",
     "test:catalog": "node test/catalog.mjs",
     "test:quickfill": "node plugins/prompt-quickfill/test/store.mjs",
+    "test:context": "node plugins/opening-injections/test/context.mjs && node plugins/opening-injections/test/route.mjs",
     "build:client": "node scripts/merge-clients.mjs",
     "test:credentials": "node test/credentials.mjs",
     "test:parity": "node plugins/token-usage/test/parity.mjs",

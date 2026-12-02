@@ -7,18 +7,20 @@
  * instruction baseline, and every other injected message together with the
  * `source.kind` that produced it.
  *
- * Two routes are served on the private local web server: the inspection JSON,
- * and a read/write handle for the user-global `$DSH_HOME/AGENTS.md`, which the
- * Client half edits in place. Both are fixed to that one directory; no request
- * may name another path.
+ * Three routes are served on the private local web server: the opening
+ * inspection JSON, the context summary/detail JSON, and a read/write handle for
+ * the user-global `$DSH_HOME/AGENTS.md`, which the Client half edits in place.
+ * All are fixed to that one directory; no request may name another path.
  */
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { registerSecureRoute } from '../../shared/http.js'
+import { buildContextReport, buildStepDetail } from './context.js'
 
 const ROUTE = '/dsh-opening-injections/inspect'
+const CONTEXT_ROUTE = '/dsh-opening-injections/context'
 const AGENTS_ROUTE = '/dsh-opening-injections/agent-instructions'
 
 /** Longest system prompt body returned, in characters. */
@@ -136,6 +138,11 @@ async function inspectSession(ctx, sessionId) {
         tools = header && Array.isArray(header.tools)
           ? header.tools.map(tool => (tool && typeof tool.name === 'string' ? tool.name : '')).filter(Boolean)
           : []
+        // Current DSH stores the rendered system prompt on the request header;
+        // older logs used a system/message event, handled below.
+        if (systemPrompt === undefined && header && typeof header.system === 'string' && header.system.length > 0) {
+          systemPrompt = capText(header.system, SYSTEM_LIMIT)
+        }
       }
     } else if (event.type === 'system/message') {
       if (systemPrompt === undefined) {
@@ -272,6 +279,91 @@ async function handle(ctx, req, res) {
   }
 }
 
+/** Session identity and live state shared by the summary and detail views. */
+async function sessionInfo(ctx, sessionId, log, events) {
+  const session = log.session || {}
+  let title
+  try {
+    const snapshot = await ctx.sessionQuery.readTitle(sessionId)
+    title = snapshot && typeof snapshot.title === 'string' ? snapshot.title : undefined
+  } catch {
+    title = undefined
+  }
+  let live = false
+  try {
+    const sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
+    live = sessions !== undefined && typeof sessions.get === 'function' && sessions.get(sessionId) !== undefined
+  } catch {
+    live = false
+  }
+  return {
+    id: String(session.id ?? sessionId),
+    title,
+    cwd: typeof session.cwd === 'string' ? session.cwd : undefined,
+    createdAt: Number(session.createdAt) || undefined,
+    agentPreset: typeof session.agentPreset === 'string' ? session.agentPreset : undefined,
+    origin: typeof session.origin === 'string' ? session.origin : undefined,
+    inheritedEventCount: Number(log.inheritedEventCount ?? 0),
+    events: events.length,
+    live,
+  }
+}
+
+/**
+ * Serve the context summary or one step detail.
+ * @param ctx - plugin context.
+ * @param req - Node request.
+ * @param res - Node response.
+ * @param cache - bounded summary cache owned by this plugin activation.
+ */
+async function handleContext(ctx, req, res, cache) {
+  try {
+    const url = new URL(req.url || CONTEXT_ROUTE, 'http://localhost')
+    const sessionId = url.searchParams.get('session')
+    if (sessionId === null || sessionId === '') {
+      sendJson(res, 400, { error: 'missing session parameter' })
+      return
+    }
+    const view = url.searchParams.get('view') ?? 'summary'
+    if (view !== 'summary' && view !== 'step') {
+      sendJson(res, 400, { error: 'unknown view' })
+      return
+    }
+
+    const log = await ctx.sessionQuery.readSession(sessionId)
+    const events = Array.isArray(log.events) ? log.events : []
+    const session = await sessionInfo(ctx, sessionId, log, events)
+
+    if (view === 'step') {
+      const seq = Number(url.searchParams.get('seq'))
+      if (!Number.isInteger(seq) || seq < 0) {
+        sendJson(res, 400, { error: 'invalid step sequence' })
+        return
+      }
+      const detail = buildStepDetail(events, seq)
+      if (detail === null) {
+        sendJson(res, 404, { error: 'step not found' })
+        return
+      }
+      sendJson(res, 200, { session, ...detail })
+      return
+    }
+
+    const cached = cache.get(sessionId)
+    let report
+    if (cached !== undefined && cached.eventsLength === events.length) {
+      report = cached.report
+    } else {
+      report = buildContextReport(events)
+      cache.set(sessionId, { eventsLength: events.length, report })
+      while (cache.size > 20) cache.delete(cache.keys().next().value)
+    }
+    sendJson(res, 200, { session, ...report })
+  } catch (error) {
+    console.error(`[${CONTEXT_ROUTE}]`, error)
+    sendJson(res, 500, { error: 'Unable to read this Session context.' })
+  }
+}
 /**
  * The user-global instruction file this plugin may edit: `$DSH_HOME/AGENTS.md`.
  * @returns the absolute path, resolved from the process home like
@@ -314,10 +406,12 @@ async function handleAgents(req, res) {
 export const inject = ['webServer', 'sessionQuery', 'connection', 'sessions']
 
 /**
- * Register the inspection and instruction-file routes on the composed web server.
+ * Register the inspection, context and instruction-file routes on the composed
+ * web server.
  * @param ctx - plugin context.
  */
 export function apply(ctx) {
+  const contextCache = new Map()
   registerSecureRoute(ctx, {
     kind: 'exact',
     path: ROUTE,
@@ -325,7 +419,13 @@ export function apply(ctx) {
   })
   registerSecureRoute(ctx, {
     kind: 'exact',
+    path: CONTEXT_ROUTE,
+    handler: (req, res) => handleContext(ctx, req, res, contextCache),
+  })
+  registerSecureRoute(ctx, {
+    kind: 'exact',
     path: AGENTS_ROUTE,
     handler: (req, res) => handleAgents(req, res),
   }, { jsonMethods: [] })
+  ctx.effect(() => () => contextCache.clear(), 'opening-injections: clear context cache')
 }
