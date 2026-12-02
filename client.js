@@ -4243,6 +4243,7 @@ const openingInjections = ((require) => {
     const h = React.createElement
 
     const ROUTE = '/dsh-opening-injections/inspect'
+    const CONTEXT_ROUTE = '/dsh-opening-injections/context'
     const AGENTS_ROUTE = '/dsh-opening-injections/agent-instructions'
     const NS = 'opening-injections'
 
@@ -4331,12 +4332,12 @@ const openingInjections = ((require) => {
 
     const BASE = {
       zh: {
-        open: '查看开局注入',
-        openHint: '查看本会话开局收到的提示词',
-        title: '开局注入',
+        open: '上下文洞察',
+        openHint: '查看本会话的上下文构成、时间线和逐步骤明细',
+        title: '上下文洞察',
         close: '关闭',
         loading: '读取会话日志…',
-        empty: '本会话还没有发出请求，暂无开局注入。',
+        empty: '本会话还没有发出请求，暂无上下文数据。',
         retry: '重试',
         failed: '读取失败',
         statSystem: '系统提示词',
@@ -4345,7 +4346,7 @@ const openingInjections = ((require) => {
         statTools: '工具',
         chars: '字符',
         systemTitle: '系统提示词',
-        systemNote: '整段渲染文本，来自 system/message；段落名只在运行时注册表里存在，日志不保存。',
+        systemNote: '整段渲染文本，优先来自 request/header 的 system；段落名只在运行时注册表里存在，日志不保存。',
         contextTitle: '运行时上下文快照',
         injectTitle: '注入消息',
         laterTitle: '开局之后的注入',
@@ -4364,7 +4365,7 @@ const openingInjections = ((require) => {
         tokens: 'Token 估算',
         turnStep: '轮/步',
         eventCount: '事件',
-        systemMissing: '本会话日志中没有 system/message。',
+        systemMissing: '本会话日志中没有 system/message 或 request/header.system。',
         none: '这一项为空。',
         showMore: '展开全文',
         showLess: '收起',
@@ -4384,14 +4385,54 @@ const openingInjections = ((require) => {
         saveFailed: '保存失败',
         editorNote: '保存后，新建会话的首个请求会带上新内容；已经开场的会话不重读。',
         editorUnsaved: '有未保存的修改',
+        tabOverview: '概览',
+        tabTimeline: '时间线',
+        tabDetail: '明细',
+        ctxOverviewStats: '上下文概览',
+        ctxLoading: '分析上下文…',
+        ctxFailed: '上下文分析失败',
+        ctxEmpty: '还没有可分析的请求。',
+        ctxRefresh: '刷新',
+        ctxLive: '会话进行中，数据可能不完整。',
+        ctxPrompt: '当前上下文',
+        ctxWindow: '窗口上限',
+        ctxCache: '缓存命中',
+        ctxCompactions: '压缩',
+        ctxSteps: '步骤',
+        ctxActual: '实际',
+        ctxEstimated: '估算',
+        ctxTokens: 'token',
+        ctxWindowShare: '窗口占比',
+        ctxCacheRead: '缓存读',
+        ctxAttempts: '尝试',
+        ctxSelectStep: '选择步骤',
+        ctxNoSteps: '没有可显示的步骤。',
+        ctxTruncatedSteps: '仅显示最近 {n} 步',
+        ctxTruncatedItems: '条目已截断',
+        ctxDetailLoading: '读取步骤明细…',
+        ctxDetailFailed: '步骤明细读取失败',
+        ctxTimelineNote: '柱高按上下文窗口或本会话最大值归一；点击柱子查看该步骤明细。',
+        ctxLegend: '分类',
+        ctxCategorySystem: '系统提示词',
+        ctxCategoryInstructions: '指令',
+        ctxCategoryRuntime: '运行时上下文',
+        ctxCategorySkills: '技能',
+        ctxCategoryTools: '工具 schema',
+        ctxCategoryHistory: '历史消息',
+        ctxCategoryToolResults: '工具结果',
+        ctxCategoryInjections: '注入',
+        ctxCategoryCompaction: '压缩摘要',
+        ctxCategoryAttachments: '附件',
+        ctxCategoryUnattributed: '未归因',
+        ctxNoUsage: '该步骤缺少 provider usage，以下为估算。',
       },
       en: {
-        open: 'View opening injections',
-        openHint: 'Show the prompts this Session received before its first request',
-        title: 'Opening injections',
+        open: 'Context insights',
+        openHint: 'Inspect this Session\'s context composition, timeline and per-step detail',
+        title: 'Context insights',
         close: 'Close',
         loading: 'Reading the Session log…',
-        empty: 'This Session has not sent a request yet, so nothing was injected.',
+        empty: 'This Session has not sent a request yet, so there is no context to show.',
         retry: 'Retry',
         failed: 'Read failed',
         statSystem: 'System prompt',
@@ -4400,7 +4441,7 @@ const openingInjections = ((require) => {
         statTools: 'Tools',
         chars: 'chars',
         systemTitle: 'System prompt',
-        systemNote: 'The rendered text from system/message; section names exist only in the live registry and are not stored in the log.',
+        systemNote: 'The rendered text, taken from request/header system first; section names exist only in the live registry and are not stored in the log.',
         contextTitle: 'Runtime context snapshot',
         injectTitle: 'Injected messages',
         laterTitle: 'Injections after the opening',
@@ -4419,7 +4460,7 @@ const openingInjections = ((require) => {
         tokens: 'token estimate',
         turnStep: 'turn/step',
         eventCount: 'events',
-        systemMissing: 'No system/message in this Session log.',
+        systemMissing: 'No system/message or request/header.system in this Session log.',
         none: 'Nothing here.',
         showMore: 'Show full text',
         showLess: 'Collapse',
@@ -4439,6 +4480,46 @@ const openingInjections = ((require) => {
         saveFailed: 'Save failed',
         editorNote: 'After saving, the next new Session receives the new text; Sessions already under way do not reload it.',
         editorUnsaved: 'Unsaved changes',
+        tabOverview: 'Overview',
+        tabTimeline: 'Timeline',
+        tabDetail: 'Detail',
+        ctxOverviewStats: 'Context overview',
+        ctxLoading: 'Analysing context…',
+        ctxFailed: 'Context analysis failed',
+        ctxEmpty: 'No request available for analysis yet.',
+        ctxRefresh: 'Refresh',
+        ctxLive: 'Session is running; values may be incomplete.',
+        ctxPrompt: 'Current context',
+        ctxWindow: 'Window limit',
+        ctxCache: 'Cache hit',
+        ctxCompactions: 'Compactions',
+        ctxSteps: 'Steps',
+        ctxActual: 'actual',
+        ctxEstimated: 'estimated',
+        ctxTokens: 'tokens',
+        ctxWindowShare: 'window',
+        ctxCacheRead: 'cache read',
+        ctxAttempts: 'attempts',
+        ctxSelectStep: 'Select a step',
+        ctxNoSteps: 'No steps to show.',
+        ctxTruncatedSteps: 'Showing the latest {n} steps',
+        ctxTruncatedItems: 'Items truncated',
+        ctxDetailLoading: 'Reading step detail…',
+        ctxDetailFailed: 'Step detail failed',
+        ctxTimelineNote: 'Bar height is normalised to the context window or this Session\'s maximum; click a bar for that step.',
+        ctxLegend: 'Categories',
+        ctxCategorySystem: 'System prompt',
+        ctxCategoryInstructions: 'Instructions',
+        ctxCategoryRuntime: 'Runtime context',
+        ctxCategorySkills: 'Skills',
+        ctxCategoryTools: 'Tool schemas',
+        ctxCategoryHistory: 'History',
+        ctxCategoryToolResults: 'Tool results',
+        ctxCategoryInjections: 'Injections',
+        ctxCategoryCompaction: 'Compaction summaries',
+        ctxCategoryAttachments: 'Attachments',
+        ctxCategoryUnattributed: 'Unattributed',
+        ctxNoUsage: 'This step has no provider usage; values below are estimates.',
       },
     }
 
@@ -4663,6 +4744,108 @@ const openingInjections = ((require) => {
         fontFamily: 'inherit',
         cursor: 'pointer',
       },
+      tabs: {
+        display: 'flex',
+        gap: '2px',
+        padding: '0 14px',
+        borderBottom: '1px solid var(--dsw-alias-border-l1)',
+        flex: 'none',
+      },
+      tab: {
+        border: 'none',
+        borderBottom: '2px solid transparent',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary)',
+        padding: '10px 12px 8px',
+        fontSize: '12px',
+        fontFamily: 'inherit',
+        cursor: 'pointer',
+      },
+      tabActive: {
+        border: 'none',
+        borderBottom: '2px solid var(--dsw-alias-brand-primary)',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-primary)',
+        padding: '10px 12px 8px',
+        fontSize: '12px',
+        fontWeight: '600',
+        fontFamily: 'inherit',
+        cursor: 'pointer',
+      },
+      chartWrap: {
+        overflowX: 'auto',
+        padding: '6px 2px 2px',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        borderRadius: '8px',
+        background: 'var(--dsw-alias-bg-module-platform)',
+      },
+      chart: {
+        display: 'flex',
+        alignItems: 'flex-end',
+        gap: '2px',
+        height: '170px',
+        minWidth: '100%',
+        padding: '8px 8px 0',
+        boxSizing: 'border-box',
+      },
+      chartBar: {
+        position: 'relative',
+        width: '10px',
+        minWidth: '10px',
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'flex-end',
+        border: 'none',
+        padding: '0',
+        background: 'transparent',
+        cursor: 'pointer',
+      },
+      chartSeg: { width: '100%' },
+      chartMark: {
+        position: 'absolute',
+        top: '-2px',
+        left: '50%',
+        width: '4px',
+        height: '4px',
+        marginLeft: '-2px',
+        borderRadius: '50%',
+        background: 'var(--dsw-alias-state-warn-primary)',
+      },
+      legend: { display: 'flex', flexWrap: 'wrap', gap: '8px 14px', padding: '4px 0' },
+      legendItem: { display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' },
+      legendSwatch: { width: '9px', height: '9px', borderRadius: '2px', flex: 'none' },
+      detailHead: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        flexWrap: 'wrap',
+        padding: '8px 10px',
+        borderRadius: '8px',
+        border: '1px solid var(--dsw-alias-border-l1)',
+        background: 'var(--dsw-alias-bg-module-platform)',
+      },
+      select: {
+        height: '28px',
+        padding: '0 8px',
+        borderRadius: '6px',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        background: 'var(--dsw-alias-bg-layer-2)',
+        color: 'var(--dsw-alias-label-primary)',
+        fontSize: '12px',
+        fontFamily: 'inherit',
+      },
+      item: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '2px',
+        padding: '6px 8px',
+        borderBottom: '1px solid var(--dsw-alias-border-l1)',
+      },
+      itemHead: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
+      itemLabel: { fontSize: '12px', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '60%' },
+      itemMeta: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' },
+      itemPreview: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
     }
 
     function formatTime(time) {
@@ -4823,8 +5006,215 @@ const openingInjections = ((require) => {
       ])
     }
 
-    function Report(props) {
+    function formatTokens(n) {
+      if (!Number.isFinite(n)) return '—'
+      if (n < 1000) return String(n)
+      if (n < 1000000) return `${(n / 1000).toFixed(1)}k`
+      return `${(n / 1000000).toFixed(2)}m`
+    }
+
+    function formatPercent(value) {
+      if (!Number.isFinite(value)) return '—'
+      return `${Math.round(value * 100)}%`
+    }
+
+    /** Theme-token colours for the stacked timeline. */
+    const CATEGORY_COLORS = {
+      system: 'var(--dsw-alias-chart-system, var(--dsw-alias-brand-primary))',
+      instructions: 'var(--dsw-alias-chart-messages, var(--dsw-alias-label-secondary))',
+      runtime: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-brand-primary))',
+      skills: 'var(--dsw-alias-state-warn-primary, var(--dsw-alias-brand-primary))',
+      tools: 'var(--dsw-alias-chart-tools, var(--dsw-alias-brand-primary))',
+      history: 'var(--dsw-alias-chart-messages, var(--dsw-alias-label-secondary))',
+      toolResults: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-brand-primary))',
+      injections: 'var(--dsw-alias-state-warn-primary, var(--dsw-alias-brand-primary))',
+      compaction: 'var(--dsw-alias-state-error-primary, var(--dsw-alias-brand-primary))',
+      attachments: 'var(--dsw-alias-label-secondary, var(--dsw-alias-brand-primary))',
+      unattributed: 'var(--dsw-alias-label-secondary, var(--dsw-alias-brand-primary))',
+    }
+
+    const CATEGORY_LABELS = {
+      system: 'ctxCategorySystem',
+      instructions: 'ctxCategoryInstructions',
+      runtime: 'ctxCategoryRuntime',
+      skills: 'ctxCategorySkills',
+      tools: 'ctxCategoryTools',
+      history: 'ctxCategoryHistory',
+      toolResults: 'ctxCategoryToolResults',
+      injections: 'ctxCategoryInjections',
+      compaction: 'ctxCategoryCompaction',
+      attachments: 'ctxCategoryAttachments',
+      unattributed: 'ctxCategoryUnattributed',
+    }
+
+    function categoryLabel(t, key) {
+      return t(CATEGORY_LABELS[key] || 'ctxCategoryUnattributed')
+    }
+
+    function Tabs(props) {
+      const items = [
+        ['overview', 'tabOverview'],
+        ['timeline', 'tabTimeline'],
+        ['detail', 'tabDetail'],
+      ]
+      return h('div', { style: S.tabs, role: 'tablist', 'aria-label': props.t('title') }, items.map(([key, label]) => h('button', {
+        key,
+        type: 'button',
+        role: 'tab',
+        'aria-selected': props.tab === key,
+        style: props.tab === key ? S.tabActive : S.tab,
+        onClick: () => props.onChange(key),
+      }, props.t(label))))
+    }
+
+    function ContextStats(props) {
       const { t, data } = props
+      const steps = data.steps || []
+      const last = steps[steps.length - 1]
+      const prompt = last ? last.promptTokens : undefined
+      const window = data.window && data.window.contextWindow
+      const totals = data.totals || {}
+      return h('div', { style: S.statsRow }, [
+        h(Stat, {
+          key: 'prompt',
+          label: t('ctxPrompt'),
+          value: prompt === null || prompt === undefined ? '—' : formatTokens(prompt),
+          meta: last && last.estimated ? t('ctxEstimated') : t('ctxActual'),
+        }),
+        h(Stat, {
+          key: 'window',
+          label: t('ctxWindow'),
+          value: Number.isFinite(window) ? formatTokens(window) : '—',
+          meta: prompt !== null && prompt !== undefined && Number.isFinite(window) && window > 0
+            ? `${formatPercent(prompt / window)} ${t('ctxWindowShare')}`
+            : undefined,
+        }),
+        h(Stat, {
+          key: 'cache',
+          label: t('ctxCache'),
+          value: formatPercent(totals.cacheReadRate),
+          meta: t('ctxCacheRead'),
+        }),
+        h(Stat, {
+          key: 'steps',
+          label: t('ctxSteps'),
+          value: String(totals.steps ?? steps.length),
+          meta: `${totals.compactions || 0} ${t('ctxCompactions')}`,
+        }),
+      ])
+    }
+
+    function Timeline(props) {
+      const { t, data, selected, onSelect } = props
+      const steps = data.steps || []
+      if (steps.length === 0) return h('div', { style: S.empty }, t('ctxEmpty'))
+      const windowSize = data.window && data.window.contextWindow
+      const maximum = Number.isFinite(windowSize) && windowSize > 0
+        ? windowSize
+        : Math.max(1, ...steps.map(step => step.promptTokens || 0))
+      const present = Object.keys(CATEGORY_COLORS).filter(key => steps.some(step => (step.categories || {})[key] > 0))
+      const bars = steps.map(step => {
+        const total = step.promptTokens || Object.values(step.categories || {}).reduce((sum, value) => sum + value, 0)
+        const height = total > 0 ? Math.max(2, Math.min(100, (total / maximum) * 100)) : 2
+        const title = `${t('turnStep')} ${step.turn}/${step.step} · ${formatTokens(total)} ${t('ctxTokens')}${step.estimated ? ` · ${t('ctxEstimated')}` : ''}`
+        const segments = present.filter(key => (step.categories || {})[key] > 0)
+        return h('button', {
+          key: step.seq,
+          type: 'button',
+          style: {
+            ...S.chartBar,
+            outline: selected === step.seq ? '1px solid var(--dsw-alias-brand-primary)' : 'none',
+          },
+          title,
+          'aria-label': title,
+          onClick: () => onSelect(step.seq),
+        }, [
+          (step.markers || []).length > 0
+            ? h('span', { key: 'mark', style: S.chartMark, title: (step.markers || []).join(', ') })
+            : null,
+          h('span', {
+            key: 'stack',
+            style: { display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: `${height}%` },
+          }, segments.map(key => h('span', {
+            key,
+            style: {
+              ...S.chartSeg,
+              height: `${(step.categories[key] / total) * 100}%`,
+              background: CATEGORY_COLORS[key],
+            },
+          }))),
+        ])
+      })
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, [
+        h('div', { key: 'note', style: S.note }, t('ctxTimelineNote')),
+        h('div', { key: 'chart', style: S.chartWrap }, h('div', { style: S.chart }, bars)),
+        h('div', { key: 'legend', style: S.legend }, present.map(key => h('span', { key, style: S.legendItem }, [
+          h('span', { style: { ...S.legendSwatch, background: CATEGORY_COLORS[key] } }),
+          categoryLabel(t, key),
+        ]))),
+        data.totals && data.totals.truncatedSteps > 0
+          ? h('div', { key: 'trunc', style: S.note }, t('ctxTruncatedSteps', { n: data.totals.truncatedSteps }))
+          : null,
+      ])
+    }
+
+    function StepDetail(props) {
+      const { t, data, steps, selected, onSelect, loading, error, onRetry } = props
+      const head = h('div', { style: S.detailHead }, [
+        h('span', { key: 'label', style: S.itemMeta }, t('ctxSelectStep')),
+        h('select', {
+          key: 'select',
+          style: S.select,
+          value: selected === null ? '' : String(selected),
+          onChange: event => onSelect(Number(event.target.value)),
+        }, steps.map(step => h('option', { key: step.seq, value: step.seq },
+          `${step.turn}/${step.step} · ${formatTokens(step.promptTokens ?? 0)} ${t('ctxTokens')}`))),
+        data && data.step && data.step.estimated
+          ? h('span', { key: 'est', style: S.badgeMuted }, t('ctxEstimated'))
+          : null,
+        data && data.step
+          ? h('span', { key: 'model', style: S.itemMeta }, `${data.step.model.provider || ''}${data.step.model.model ? `:${data.step.model.model}` : ''}`)
+          : null,
+      ])
+      if (loading) return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } }, [head, h('div', { key: 'loading', style: S.empty }, t('ctxDetailLoading'))])
+      if (error) {
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } }, [
+          head,
+          h('div', { key: 'error', style: S.error }, `${t('ctxDetailFailed')}: ${error}`),
+          h('button', { key: 'retry', type: 'button', style: S.close, onClick: onRetry }, t('retry')),
+        ])
+      }
+      if (!data) return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } }, [head, h('div', { key: 'empty', style: S.empty }, t('ctxNoSteps'))])
+      const categories = data.categories || []
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } }, [
+        head,
+        data.step && data.step.estimated ? h('div', { key: 'note', style: S.note }, t('ctxNoUsage')) : null,
+        data.truncated && data.truncated.items ? h('div', { key: 'trunc', style: S.note }, t('ctxTruncatedItems')) : null,
+        ...categories.map(category => h(Section, {
+          key: category.key,
+          title: categoryLabel(t, category.key),
+          meta: `${formatTokens(category.tokens)} ${t('ctxTokens')}`,
+          defaultOpen: category.key === 'system' || category.key === 'tools',
+        }, category.items.length === 0
+          ? [h('div', { key: 'none', style: S.note }, t('none'))]
+          : category.items.map((item, index) => h('div', { key: `i${index}`, style: S.item }, [
+            h('div', { key: 'head', style: S.itemHead }, [
+              h('span', { key: 'label', style: S.itemLabel, title: item.label },
+                item.label === 'system' ? t('ctxCategorySystem') : item.label || categoryLabel(t, category.key)),
+              item.source ? h('span', { key: 'src', style: S.badgeMuted }, item.source) : null,
+              h('span', { key: 'chars', style: S.itemMeta }, `${formatChars(item.chars)} ${t('chars')}`),
+              h('span', { key: 'tokens', style: S.itemMeta }, `${formatTokens(item.tokens)} ${t('ctxTokens')}`),
+              item.meta && item.meta.turn
+                ? h('span', { key: 'pos', style: S.itemMeta }, `#${item.meta.seq ?? ''} ${item.meta.turn}/${item.meta.step ?? 0}`)
+                : null,
+            ]),
+            item.preview ? h('div', { key: 'preview', style: S.itemPreview }, item.preview) : null,
+          ])))),
+      ])
+    }
+
+    function Report(props) {
+      const { t, data, context } = props
       const totals = data.totals || {}
       const segments = [
         { value: totals.systemChars || 0, color: 'var(--dsw-alias-chart-system)' },
@@ -4842,6 +5232,12 @@ const openingInjections = ((require) => {
       if (session.events) metaParts.push(`${session.events} ${t('eventCount')}`)
 
       return h('div', { style: S.body }, [
+        context && context.steps && context.steps.length > 0
+          ? h('div', { key: 'ctx', style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, [
+            h('div', { key: 'title', style: S.sectionTitle }, t('ctxOverviewStats')),
+            h(ContextStats, { key: 'stats', t, data: context }),
+          ])
+          : null,
         h('div', { key: 'stats', style: S.statsRow }, [
           h(Stat, { key: 'sys', label: t('statSystem'), value: formatChars(totals.systemChars), meta: t('chars') }),
           h(Stat, { key: 'ctx', label: t('statContext'), value: String((data.runtimeContext || []).length), meta: `${formatChars(totals.contextChars)} ${t('chars')}` }),
@@ -4915,10 +5311,14 @@ const openingInjections = ((require) => {
 
     /** Panel shown from the Session header; reads one Session report per click. */
     function makePanel(ctx, t, store) {
-      const { get, subscribe, publish, reports } = store
+      const { get, subscribe, publish, reports, contexts, details } = store
       return function Panel() {
         const [snapshot, setSnapshot] = React.useState(get())
         const [state, setState] = React.useState({ status: 'idle' })
+        const [contextState, setContextState] = React.useState({ status: 'idle' })
+        const [detailState, setDetailState] = React.useState({ status: 'idle' })
+        const [tab, setTab] = React.useState('overview')
+        const [selectedSeq, setSelectedSeq] = React.useState(null)
         const [nonce, setNonce] = React.useState(0)
         const [notice, setNotice] = React.useState('')
 
@@ -4931,6 +5331,12 @@ const openingInjections = ((require) => {
         }, [snapshot.open])
 
         const sessionId = snapshot.sessionId
+        React.useEffect(() => {
+          setTab('overview')
+          setSelectedSeq(null)
+          setContextState({ status: 'idle' })
+          setDetailState({ status: 'idle' })
+        }, [sessionId])
         React.useEffect(() => {
           if (!snapshot.open || !sessionId) return undefined
           const cached = reports.get(sessionId)
@@ -4960,6 +5366,69 @@ const openingInjections = ((require) => {
           return () => controller.abort()
         }, [snapshot.open, sessionId, nonce])
 
+        React.useEffect(() => {
+          if (!snapshot.open || !sessionId) return undefined
+          const cached = contexts.get(sessionId)
+          if (cached !== undefined) {
+            setContextState({ status: 'ok', value: cached })
+            return undefined
+          }
+          const controller = new AbortController()
+          setContextState({ status: 'loading' })
+          fetch(`${CONTEXT_ROUTE}?session=${encodeURIComponent(sessionId)}&view=summary`, { cache: 'no-store', signal: controller.signal })
+            .then((response) => response.json().then((body) => ({ response, body })))
+            .then(({ response, body }) => {
+              if (!response.ok) {
+                setContextState({ status: 'error', message: (body && body.error) || response.statusText })
+                return
+              }
+              contexts.set(sessionId, body)
+              setContextState({ status: 'ok', value: body })
+            })
+            .catch((error) => {
+              if (error && error.name === 'AbortError') return
+              setContextState({ status: 'error', message: t('ctxFailed') })
+            })
+          return () => controller.abort()
+        }, [snapshot.open, sessionId, tab, nonce])
+
+        React.useEffect(() => {
+          if (tab !== 'detail' || selectedSeq !== null) return
+          if (contextState.status !== 'ok') return
+          const steps = contextState.value.steps || []
+          if (steps.length > 0) setSelectedSeq(steps[steps.length - 1].seq)
+        }, [tab, contextState, selectedSeq])
+
+        React.useEffect(() => {
+          if (!snapshot.open || !sessionId || tab !== 'detail' || selectedSeq === null) return undefined
+          const key = `${sessionId}:${selectedSeq}`
+          const cached = details.get(key)
+          if (cached !== undefined) {
+            setDetailState({ status: 'ok', value: cached })
+            return undefined
+          }
+          const controller = new AbortController()
+          setDetailState({ status: 'loading' })
+          fetch(`${CONTEXT_ROUTE}?session=${encodeURIComponent(sessionId)}&view=step&seq=${encodeURIComponent(selectedSeq)}`, {
+            cache: 'no-store',
+            signal: controller.signal,
+          })
+            .then((response) => response.json().then((body) => ({ response, body })))
+            .then(({ response, body }) => {
+              if (!response.ok) {
+                setDetailState({ status: 'error', message: (body && body.error) || response.statusText })
+                return
+              }
+              details.set(key, body)
+              setDetailState({ status: 'ok', value: body })
+            })
+            .catch((error) => {
+              if (error && error.name === 'AbortError') return
+              setDetailState({ status: 'error', message: t('ctxDetailFailed') })
+            })
+          return () => controller.abort()
+        }, [snapshot.open, sessionId, tab, selectedSeq, nonce])
+
         const openAgents = async () => {
           setNotice('')
           try {
@@ -4970,11 +5439,29 @@ const openingInjections = ((require) => {
           }
         }
 
+        const refresh = () => {
+          if (sessionId) contexts.delete(sessionId)
+          details.clear()
+          setDetailState({ status: 'idle' })
+          setNonce(nonce + 1)
+        }
+
+        const selectStep = (seq) => {
+          setSelectedSeq(seq)
+          setDetailState({ status: 'idle' })
+        }
+
+        const retryDetail = () => {
+          if (sessionId && selectedSeq !== null) details.delete(`${sessionId}:${selectedSeq}`)
+          setDetailState({ status: 'idle' })
+          setNonce(nonce + 1)
+        }
+
         if (!snapshot.open) return null
 
-        const headerTitle = state.status === 'ok' && state.value && state.value.session && state.value.session.title
-          ? state.value.session.title
-          : String(sessionId)
+        const headerTitle = (state.value && state.value.session && state.value.session.title)
+          || (contextState.value && contextState.value.session && contextState.value.session.title)
+          || String(sessionId)
 
         const children = [
           h('div', { key: 'head', style: S.head }, [
@@ -4994,24 +5481,70 @@ const openingInjections = ((require) => {
               onClick: () => publish({ open: false }),
             }, t('close')),
           ]),
+          h(Tabs, { key: 'tabs', t, tab, onChange: setTab }),
         ]
 
-        if (state.status === 'loading') {
-          children.push(h('div', { key: 'body', style: S.body }, h('div', { style: S.empty }, t('loading'))))
-        } else if (state.status === 'error') {
-          children.push(h('div', { key: 'body', style: S.body }, [
-            h('div', { key: 'error', style: S.error }, `${t('failed')}: ${state.message || ''}`),
-            h('button', {
-              key: 'retry',
-              type: 'button',
-              style: S.close,
-              onClick: () => { reports.delete(sessionId); setNonce(nonce + 1) },
-            }, t('retry')),
-          ]))
-        } else if (state.status === 'ok') {
-          children.push(h(Report, { key: 'report', t, data: state.value, sessionId }))
+        if (tab === 'overview') {
+          if (state.status === 'loading') {
+            children.push(h('div', { key: 'body', style: S.body }, h('div', { style: S.empty }, t('loading'))))
+          } else if (state.status === 'error') {
+            children.push(h('div', { key: 'body', style: S.body }, [
+              h('div', { key: 'error', style: S.error }, `${t('failed')}: ${state.message || ''}`),
+              h('button', {
+                key: 'retry',
+                type: 'button',
+                style: S.close,
+                onClick: () => { reports.delete(sessionId); setNonce(nonce + 1) },
+              }, t('retry')),
+            ]))
+          } else if (state.status === 'ok') {
+            children.push(h(Report, {
+              key: 'report',
+              t,
+              data: state.value,
+              sessionId,
+              context: contextState.status === 'ok' ? contextState.value : null,
+            }))
+          } else {
+            children.push(h('div', { key: 'body', style: S.body }, h('div', { style: S.empty }, t('empty'))))
+          }
         } else {
-          children.push(h('div', { key: 'body', style: S.body }, h('div', { style: S.empty }, t('empty'))))
+          const body = []
+          if (contextState.status === 'loading') {
+            body.push(h('div', { key: 'loading', style: S.empty }, t('ctxLoading')))
+          } else if (contextState.status === 'error') {
+            body.push(h('div', { key: 'error', style: S.error }, `${t('ctxFailed')}: ${contextState.message || ''}`))
+            body.push(h('button', { key: 'retry', type: 'button', style: S.close, onClick: refresh }, t('retry')))
+          } else if (contextState.status === 'ok') {
+            body.push(h('div', { key: 'actions', style: S.legend }, [
+              h('button', { key: 'refresh', type: 'button', style: S.close, onClick: refresh }, t('ctxRefresh')),
+              contextState.value.session && contextState.value.session.live
+                ? h('span', { key: 'live', style: S.itemMeta }, t('ctxLive'))
+                : null,
+            ]))
+            if (tab === 'timeline') {
+              body.push(h(Timeline, {
+                key: 'timeline',
+                t,
+                data: contextState.value,
+                selected: selectedSeq,
+                onSelect: (seq) => { selectStep(seq); setTab('detail') },
+              }))
+            } else {
+              body.push(h(StepDetail, {
+                key: 'detail',
+                t,
+                data: detailState.status === 'ok' ? detailState.value : null,
+                steps: contextState.value.steps || [],
+                selected: selectedSeq,
+                onSelect: selectStep,
+                loading: detailState.status === 'loading',
+                error: detailState.status === 'error' ? detailState.message || '' : '',
+                onRetry: retryDetail,
+              }))
+            }
+          }
+          children.push(h('div', { key: 'body', style: S.body }, body))
         }
         if (notice) children.push(h('div', { key: 'notice', style: S.small }, notice))
 
@@ -5039,6 +5572,8 @@ const openingInjections = ((require) => {
         let shared = { open: false, sessionId: null }
         const listeners = new Set()
         const reports = createBoundedMap(REPORT_LIMIT)
+        const contexts = createBoundedMap(20)
+        const details = createBoundedMap(100)
         const publish = (patch) => {
           shared = { ...shared, ...patch }
           for (const listener of listeners) listener(shared)
@@ -5050,6 +5585,8 @@ const openingInjections = ((require) => {
         ctx.effect(() => () => {
           listeners.clear()
           reports.clear()
+          contexts.clear()
+          details.clear()
           shared = { open: false, sessionId: null }
         }, 'opening-injections: reset state')
 
@@ -5073,6 +5610,8 @@ const openingInjections = ((require) => {
           subscribe,
           publish,
           reports,
+          contexts,
+          details,
         })
 
         ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({

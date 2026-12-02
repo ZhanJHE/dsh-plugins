@@ -19,7 +19,7 @@
 | `plugins/skills-manager` | `skills-manager` | 启用 | Skills 管理：浏览、切换、打开 Skill 与自定义根目录 |
 | `plugins/mcp-console` | `mcp-console` | 启用 | MCP 管理：服务器状态、配置增删改、重启与探测 |
 | `plugins/ps-inventory` | `ps-inventory` | 新增 | 左侧栏入口：只读统计 PowerShell 命令、模块、PATH、工具与已安装包 |
-| `plugins/opening-injections` | `opening-injections` | 启用 | 查看会话首请求前模型收到的全部注入 |
+| `plugins/opening-injections` | `opening-injections` | 启用 | 上下文洞察：开局注入、上下文时间线、逐步骤构成与压缩事件 |
 | `plugins/model-selector-bigger` | `model-selector-bigger` | 启用 | 替换模型菜单为分组大窗口浏览器 |
 | `plugins/ck-control` | `ck-control` | 新增 | 侧栏入口与逐个子包开关 |
 

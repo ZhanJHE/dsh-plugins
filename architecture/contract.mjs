@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 10
+export const CONTRACT_VERSION = 11
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -94,7 +94,10 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'opening-injections', dir: 'opening-injections', client: true, disabled: false, togglable: true,
-    surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'webServer route'],
+    surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'webServer route',
+      'request/header header.system/tools', 'request/context contextWindow',
+      'assistant/message usage', 'compaction/prune|start|summary|end',
+      'agent/inbox/spliced', 'tool/call', 'tool/result'],
   },
   {
     id: 'model-selector-bigger', dir: 'model-selector-bigger', client: true, disabled: false, togglable: true,

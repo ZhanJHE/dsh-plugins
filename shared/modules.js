@@ -46,8 +46,8 @@ export const MODULES = Object.freeze([
   },
   {
     id: 'opening-injections',
-    name: '查看开局注入',
-    description: '会话标题栏入口，查看首请求前的全部注入；可用默认应用打开 AGENTS.md。',
+    name: '上下文洞察',
+    description: '会话上下文面板：开局注入、上下文时间线、逐步骤构成、压缩与工具占用。',
     options: [],
   },
   {
