@@ -17,11 +17,11 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1795925186,
+          "publishTimestamp": 1796216886,
           "source": {
             "type": "git",
             "url": "https://github.com/ZhanJHE/dsh-plugins.git",
-            "commit": "124c6409fc63ec9b6c27ff6750ae07f24a898e01"
+            "commit": "bc3d8fee91dd9a506865074654866c09b46868ba"
           },
           "engines": { "dsh": ">=0.2.2-rc.5 <0.3.0" }
         }
