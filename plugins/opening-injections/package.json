@@ -6,7 +6,6 @@
   "description": "Shows, for the Session you have open, which prompts the model received before its first request: the assembled system prompt, the runtime-context snapshot, the AGENTS.md instruction baseline, and every other plugin injection, each with its source and purpose.",
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
@@ -17,14 +16,5 @@
     "locale/*.json",
     "icon.svg",
     "README.md"
-  ],
-  "dsh": {
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-conversation"
-      ]
-    }
-  }
+  ]
 }

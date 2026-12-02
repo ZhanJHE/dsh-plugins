@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Quick prompts",
+    "description": "A Quick prompts button under the composer opens a custom prompt library; one click fills the draft. Presets live in a Host-side JSON file, so they survive browser changes."
+  }
+}

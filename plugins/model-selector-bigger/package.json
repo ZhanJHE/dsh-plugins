@@ -5,7 +5,6 @@
   "type": "module",
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
@@ -16,14 +15,5 @@
     "locale/*.json",
     "docs",
     "icon.svg"
-  ],
-  "dsh": {
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-model-selection"
-      ]
-    }
-  }
+  ]
 }

@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Session subagent enhancements",
-    "description": "Global subagent models: on the first delegation before configuration, the Agent asks the user to pick models. The choice is written to DSH's native subagent-model-selection-settings namespace and synced to live top-level Sessions that have no policy yet. The global subagent concurrency limit is configured in the ZhanJH plugin suite panel."
-  }
-}

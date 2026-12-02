@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Ollama local models",
-    "description": "Adds a provider that streams chat and tool calls from a local Ollama daemon to DeepSeek Harness. Model IDs are read from Ollama's OpenAI-compatible /v1/models endpoint, so models added in Ollama appear in the model selector. Configure the endpoint and model capacities in the bundle's cordis.patch.yml; the route is registered under ollama-local. Requires Ollama to be running on 127.0.0.1:11434. Does not upload prompts to a remote service. Disabling the plugin removes the provider from the catalog and stops local inference."
-  }
-}

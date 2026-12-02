@@ -1,20 +1,6 @@
 [
   {
     "rule": "BOUND-02",
-    "file": "plugins/ollama-local/index.js",
-    "message": "DSH_INSTALL_DIR belongs in shared/compat.js",
-    "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
-    "expires": "2027-02-26"
-  },
-  {
-    "rule": "BOUND-02",
-    "file": "plugins/ollama-local/index.js",
-    "message": "DSH_USER_AGENT_SUFFIX belongs in shared/compat.js",
-    "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
-    "expires": "2027-02-26"
-  },
-  {
-    "rule": "BOUND-02",
     "file": "plugins/opening-injections/index.js",
     "message": "DSH_HOME belongs in shared/compat.js",
     "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
@@ -31,13 +17,6 @@
     "rule": "BOUND-02",
     "file": "plugins/opening-injections/index.js",
     "message": "homedir( belongs in shared/compat.js",
-    "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
-    "expires": "2027-02-26"
-  },
-  {
-    "rule": "BOUND-02",
-    "file": "plugins/prompt-enhancer/index.js",
-    "message": "function sendJson duplicates shared/http.js",
     "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
     "expires": "2027-02-26"
   },
@@ -67,13 +46,6 @@
     "file": "plugins/token-usage/endpoints.js",
     "message": "homedir( belongs in shared/compat.js",
     "reason": "迁移期遗留：路径接缝与 JSON helper 尚未收拢到 shared/compat.js 和 shared/http.js，按插件逐个整改。",
-    "expires": "2027-02-26"
-  },
-  {
-    "rule": "DATA-01",
-    "file": "plugins/reasoning-effort/client.js",
-    "message": "client folds a Host projection; move the fold into wire.view",
-    "reason": "现有刷新与投影读取路径；改 wire.view 涉及行为回归测试，单独排期。",
     "expires": "2027-02-26"
   },
   {

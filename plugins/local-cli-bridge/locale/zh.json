@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "命令行桥接",
-    "description": "在本机回环地址上加两条 HTTP 路由，让命令行把消息投进正在运行的会话，并读回答案。",
-    "detail": "docs/DETAIL.md"
-  }
-}

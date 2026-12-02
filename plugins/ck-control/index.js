@@ -23,9 +23,34 @@ const BY_ID = new Map(MODULES.map(module => [module.id, module]))
 const INDEX_URL = 'https://raw.githubusercontent.com/ZhanJHE/dsh-plugins/main/market/index.json'
 const REPO_URL = 'https://github.com/ZhanJHE/dsh-plugins.git'
 const BUNDLE_NAME = '@local/ck-plugin-suite'
+const BUNDLE_ID = 'ck-plugin-suite'
 const SETTINGS_NS = 'ck-control'
 const REMINDED_KEY = 'remindedVersions'
 const CHECK_TIMEOUT_MS = 8000
+
+// After the single-package merge, feature switches live in this row's config,
+// not in per-row plugin enablement. Map the panel's module id to its config key.
+const CONFIG_KEY_OF = Object.freeze({
+  'turn-chime': 'turnChime',
+  'prompt-quickfill': 'promptQuickfill',
+  'token-usage': 'tokenUsage',
+  'skills-manager': 'skillsManager',
+  'mcp-console': 'mcpConsole',
+  'ps-inventory': 'psInventory',
+  'opening-injections': 'openingInjections',
+  'model-selector-bigger': 'modelSelector',
+})
+
+const DEFAULTS = Object.freeze({
+  turnChime: true, promptQuickfill: true, tokenUsage: true,
+  skillsManager: true, mcpConsole: true, psInventory: true, openingInjections: true,
+  modelSelector: true,
+})
+
+function isFeatureEnabled(config, key) {
+  const value = config?.[key]
+  return typeof value === 'boolean' ? value : DEFAULTS[key] === true
+}
 
 /**
  * Versions whose reminder write was started in this process. Writing the
@@ -47,7 +72,7 @@ function ownConfig(ctx) {
   const editor = configEditorOf(ctx)
   if (editor !== undefined && typeof editor.configuration === 'function') {
     try {
-      const row = editor.configuration().find(item => item?.entry?.options?.id === SETTINGS_NS)
+      const row = editor.configuration().find(item => item?.entry?.options?.id === BUNDLE_ID)
       const override = row?.override
       if (override !== null && typeof override === 'object' && !Array.isArray(override)) return override
     } catch {
@@ -207,11 +232,19 @@ function settingValues(ctx) {
   return result
 }
 
+// The root assembler publishes its per-feature mount failures as a context
+// value, not a service: a diagnostic must not gate activation. Read it without
+// the inject requirement so a missing value is just "nothing failed".
+function loadErrorsOf(ctx) {
+  const value = ctx.get('ckSuiteLoadErrors', false)
+  return value instanceof Map ? value : new Map()
+}
+
 async function listModules(ctx) {
-  const rows = await ctx.pluginManager.listPlugins()
   const values = settingValues(ctx)
+  const config = ownConfig(ctx) ?? {}
+  const loadErrors = loadErrorsOf(ctx)
   return MODULES.map(module => {
-    const row = rows.find(item => item.entryId === entryIdOf(module.id))
     const options = (module.options ?? []).map(option => ({
       ...option,
       value: values.get(option.namespace)?.value?.[option.key] ?? option.default,
@@ -220,9 +253,9 @@ async function listModules(ctx) {
       id: module.id,
       name: module.name,
       description: module.description,
-      enabled: row?.enabled ?? false,
-      readOnlyReason: row?.readOnlyReason ?? null,
+      enabled: isFeatureEnabled(config, CONFIG_KEY_OF[module.id]),
       options,
+      loadError: loadErrors.get(module.id) ?? null,
     }
   })
 }
@@ -404,22 +437,21 @@ export function apply(ctx) {
             sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: 'Invalid enabled value' })
             return
           }
-          const result = await ctx.pluginManager.setPluginEnabled(entryIdOf(module.id), body.enabled)
-          const application = result?.application
-          const needsRestart = application === 'restart-required'
-          if (application === 'applied' || needsRestart) {
-            sendJson(res, 200, { ok: true, needsRestart, application, result })
+          const key = CONFIG_KEY_OF[module.id]
+          if (key === undefined) {
+            sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: 'Unknown module' })
             return
           }
-          sendJson(res, 200, {
-            ok: false,
-            needsRestart: false,
-            application,
-            error: application === 'overridden'
-              ? '该开关被更高优先级的配置覆盖，本次修改未生效。'
-              : '开关修改未生效，请查看插件管理页的状态。',
-            result,
-          })
+          const editor = configEditorOf(ctx)
+          const entry = ctx.fiber?.entry
+          if (editor === undefined || entry === undefined) {
+            sendJson(res, STATUS_BY_CODE.internal, { ok: false, error: '配置编辑器不可用，无法保存开关。' })
+            return
+          }
+          await editor.edit(entry, current => ({ ...current, [key]: body.enabled }))
+          // A normal config field restarts this plugin's fiber, so the new
+          // apply() rebuilds both Host and Client from the updated flags.
+          sendJson(res, 200, { ok: true, needsRestart: true, application: 'applied' })
         } catch (error) {
           fail(res, error, 'Internal error.')
         }

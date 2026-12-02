@@ -14,11 +14,17 @@ const check = (ok, message) => { if (!ok) failures.push(message) }
 const readJson = file => JSON.parse(readFileSync(join(root, file), 'utf8'))
 const readText = file => readFileSync(join(root, file), 'utf8')
 
-// 1. Root manifest is a bundle container, not a plugin row or client module.
+// Every count and default comes from the contract, never from a copied list.
+const { FEATURES, SUBPACKAGES } = await import(pathToFileURL(join(root, 'architecture', 'contract.mjs')).href)
+const flagDefaults = Object.fromEntries(FEATURES.map(feature => [feature.flag, feature.default]))
+const featureIdToFlag = Object.fromEntries(FEATURES.map(feature => [feature.id, feature.flag]))
+
+// 1. Root manifest is the single bundle: one row, one Host entry, one client.
 const manifest = readJson('package.json')
 check(manifest.name === '@local/ck-plugin-suite', 'root package name')
 check(manifest.dsh?.bundle?.patch === './cordis.patch.yml', 'root bundle patch')
-check(manifest.dsh?.client === undefined, 'root must not declare dsh.client')
+check(manifest.dsh?.client?.platform === 'web', 'root declares the merged web client')
+check(manifest.exports?.['./client'] === './client.js', 'root exports the merged client')
 
 // 2. Display metadata.
 for (const [locale, title] of [['en', 'ZhanJH plugin suite'], ['zh', 'ZhanJH的插件包']]) {
@@ -35,7 +41,7 @@ check(existsSync(join(root, 'icon.svg')), 'icon.svg exists')
 check(typeof manifest.engines?.dsh === 'string' && manifest.engines.dsh.startsWith('>='), 'engines.dsh declares a compatible range')
 check((manifest.files ?? []).includes('docs'), 'files[] includes the detail document')
 
-// 3. Patch rows: ids, relative names, disabled set, ollama config.
+// 3. Patch rows: ids, relative names and feature flags.
 const patch = readText('cordis.patch.yml')
 const rows = []
 for (const block of patch.split(/^    - id: /mu).slice(1)) {
@@ -43,91 +49,68 @@ for (const block of patch.split(/^    - id: /mu).slice(1)) {
   const name = /^\s+name:\s*['"]?([^'"\s]+)['"]?\s*$/mu.exec(block)?.[1]
   rows.push({ id, name, disabled: /^\s+disabled:\s*true\s*$/mu.test(block), block })
 }
-const expected = [
-  ['turn-chime', false],
-  ['prompt-enhancer', false],
-  ['svg-figure', true],
-  ['token-usage', false],
-  ['skills-manager', false],
-  ['mcp-console', false],
-  ['ps-inventory', false],
-  ['opening-injections', false],
-  ['model-selector-bigger', false],
-  ['model-atlas', false],
-  ['session-subagent-models-host', false],
-  ['reasoning-effort', true],
-  ['llm-ollama-local', true],
-  ['local-cli-bridge', true],
-  ['ck-control', false],
-]
-check(rows.length === expected.length, `patch row count: got ${rows.length}, expected ${expected.length}`)
-for (const [id, disabled] of expected) {
-  const row = rows.find(item => item.id === id)
-  check(row !== undefined, `patch row ${id}`)
-  if (row !== undefined) {
-    check(row.disabled === disabled, `patch row ${id} disabled=${disabled}`)
-    check(row.name?.startsWith('./plugins/'), `patch row ${id} uses a relative name`)
-    check(existsSync(join(root, row.name)), `patch row ${id} target directory exists`)
-  }
+check(rows.length === 1, `single patch row: got ${rows.length}, expected 1`)
+const only = rows[0]
+check(only?.id === 'ck-plugin-suite', 'single row id is ck-plugin-suite')
+check(only?.name === './index.js', 'single row targets ./index.js')
+check(existsSync(join(root, only?.name ?? '')), 'single row target exists')
+// 9 feature flags live in the row config; the contract owns the defaults.
+for (const [key, value] of Object.entries(flagDefaults)) {
+  check(new RegExp(`^\\s+${key}:\\s*${value}\\s*$`, 'mu').test(only?.block ?? ''), `config flag ${key}=${value}`)
 }
-const ollama = rows.find(item => item.id === 'llm-ollama-local')
-check(ollama?.block.includes('provider: ollama-local'), 'ollama config: provider')
-check(ollama?.block.includes('qwen3.5-local:4b'), 'ollama config: models')
 
-// 4. Subpackages: names, client ids, locale and icon exports.
+// 4. Feature modules stay in plugins/* as source organization, not npm packages.
 const pluginDirs = readdirSync(join(root, 'plugins'), { withFileTypes: true })
   .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
-check(pluginDirs.length === 15, `subpackage count: got ${pluginDirs.length}`)
-let clientCount = 0
+check(pluginDirs.length === FEATURES.length, `feature module count: got ${pluginDirs.length}, contract ${FEATURES.length}`)
+const mergedClient = readText('client.js')
+check(mergedClient.includes("id: '@local/ck-plugin-suite'"), 'merged client factory id')
 for (const dir of pluginDirs) {
-  const base = join(root, 'plugins', dir)
-  check(existsSync(join(base, 'package.json')), `${dir}/package.json`)
-  const pkg = JSON.parse(readFileSync(join(base, 'package.json'), 'utf8'))
-  check(typeof pkg.name === 'string' && pkg.name.startsWith('@local/'), `${dir} package name`)
-  check(pkg.dsh?.bundle === undefined, `${dir} must not declare dsh.bundle.patch`)
-  const hasClient = pkg.dsh?.client !== undefined
-  const clientFile = join(base, 'client.js')
-  if (hasClient) {
-    clientCount++
-    check(existsSync(clientFile), `${dir} client.js exists`)
-    const source = readFileSync(clientFile, 'utf8')
-    check(source.includes(`id: '${pkg.name}'`) || source.includes(`id: "${pkg.name}"`),
-      `${dir} client module id equals package name`)
-  }
+  check(existsSync(join(root, 'plugins', dir, 'index.js')), `${dir}/index.js exists`)
 }
-check(clientCount === 13, `client subpackages: got ${clientCount}, expected 13`)
+// Root index.js imports every feature module and gates each behind a flag.
+const rootIndex = readText('index.js')
+check(rootIndex.includes('export function apply(ctx, config'), 'root apply receives config')
+check(rootIndex.includes('DEFAULTS'), 'root declares flag defaults')
+check((rootIndex.match(/\{ id: '[^']+', flag: /gu) ?? []).length === FEATURES.length, 'root feature table lists one entry per feature')
+check(rootIndex.includes("{ id: 'prompt-quickfill'"), 'root feature table carries prompt-quickfill')
+check(rootIndex.includes('ctx.plugin(') && rootIndex.includes('ckSuiteLoadErrors'),
+  'root mounts sub-plugins and publishes load errors')
+const quickfillClient = readText('plugins/prompt-quickfill/client.js')
+check(quickfillClient.includes("'conversation.composer.dock'"), 'quickfill registers the composer dock slot')
+check(quickfillClient.includes("'shell.overlay'"), 'quickfill registers the overlay slot')
 
 // 5. Control panel wiring.
 check(existsSync(join(root, 'shared', 'modules.js')), 'shared/modules.js exists')
 const control = readText('plugins/ck-control/index.js')
 check(control.includes("path: PATH") && control.includes("'/ck-suite/modules'"), 'control Host API route')
-check(control.includes('setPluginEnabled'), 'control Host calls plugin manager')
+check(control.includes('editor.edit('), 'control Host writes feature flags via configEditor')
+check(control.includes('CONFIG_KEY_OF'), 'control Host maps module ids to config keys')
+check(control.includes("'prompt-quickfill': 'promptQuickfill'"), 'control Host maps prompt-quickfill')
 check(control.includes("'settings'"), 'control Host injects settings')
 check(control.includes('settings.update'), 'control Host writes settings')
 const controlClient = readText('plugins/ck-control/client.js')
-check(controlClient.includes('ckctl-section'), 'control Client uses per-subpackage sections')
+check(controlClient.includes("title: '插件包设置'"), 'control Client title is 插件包设置')
+check(controlClient.includes('ckctl-module-row') && controlClient.includes('ckctl-nested'),
+  'control Client uses a multi-level list')
+check(!controlClient.includes('aria-expanded'), 'control Client has no collapsible rows')
 check(controlClient.includes("'sidebar.panellist'"), 'control Client sidebar slot')
 check(controlClient.includes("key: PANEL_KEY"), 'control Client main panel slot')
 check(controlClient.includes("fetch(API"), 'control Client calls the Host API')
+check(controlClient.includes("'prompt-quickfill': 'promptQuickfill'"), 'control Client maps prompt-quickfill')
 
-// 6. session-subagent-models: global DSH setting, no per-session store or tools.
-const policy = readText('plugins/session-subagent-models/index.js')
-check(policy.includes("SETTINGS_NS = 'subagent-model-selection-settings'"), 'global DSH settings namespace')
-check(policy.includes("POLICY_EVENT = 'subagent/model-selection-policy'"), 'native session policy event')
-check(policy.includes('session.append(POLICY_EVENT'), 'live sessions receive the global policy')
-check(policy.includes("ctx.on('tools/pre-execute'"), 'first-delegation gate is registered')
-check(!policy.includes('storageDomain'), 'per-session storageDomain removed')
-check(!policy.includes('importLegacySidecar'), 'legacy sidecar import removed')
-check(!policy.includes("name: 'subagent_models'"), 'per-session model tool removed')
-check(!policy.includes("name: 'subagent-models'"), 'per-session command removed')
+// 6. A previously exported plugin stays out of the bundle.
 check(!existsSync(join(root, 'plugins', 'plugin-exporter')), 'plugin-exporter removed')
 
-// 6b. The control panel list and the patch rows must name the same togglable modules.
-const { MODULES, entryIdOf } = await import(pathToFileURL(join(root, 'shared', 'modules.js')).href)
-const moduleIds = MODULES.map(module => module.id).sort()
-const patchIds = rows.map(row => row.id).filter(id => id !== 'ck-control').sort()
-check(JSON.stringify(moduleIds) === JSON.stringify(patchIds), 'modules.js ids match patch rows')
-check(entryIdOf('turn-chime') === 'include:turn-chime', 'entryIdOf uses the include prefix')
+// 6b. Every control-panel module maps to a root config flag.
+const { MODULES } = await import(pathToFileURL(join(root, 'shared', 'modules.js')).href)
+const configKeys = new Set(Object.keys(flagDefaults))
+const idToKey = featureIdToFlag
+for (const module of MODULES) {
+  check(configKeys.has(idToKey[module.id]), `module ${module.id} maps to a root config flag`)
+}
+check(MODULES.length === FEATURES.filter(feature => feature.id !== 'ck-control').length,
+  `togglable modules: got ${MODULES.length}, contract ${FEATURES.filter(feature => feature.id !== 'ck-control').length}`)
 
 // Strip // and /* */ comments without touching string literals, so a mention in a
 // comment can never satisfy a source assertion.
@@ -168,7 +151,7 @@ const stripComments = source => {
 const pluginJs = []
 const collectJs = dir => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', '.git', '.tmp', '备份'].includes(entry.name)) continue
+    if (['node_modules', '.git'].includes(entry.name)) continue
     const target = join(dir, entry.name)
     if (entry.isDirectory()) collectJs(target)
     else if (entry.name.endsWith('.js')) pluginJs.push(target)
@@ -202,11 +185,11 @@ for (const dir of pluginDirs) {
   }
   check(injected.has('connection') || (injected.has('webServer') && injected.has('credentials')),
     `${dir} exact-route inject declares connection or webServer+credentials (got ${[...injected].join(',') || 'none'})`)
-  if (dir === 'local-cli-bridge') {
-    check(code.includes('registerTokenRoute('), 'local-cli-bridge uses the token route helper')
+  if (dir === 'prompt-quickfill') {
+    check(code.includes('registerSecureRoute('), 'prompt-quickfill uses the secure route helper')
   }
 }
-for (const dir of ['local-cli-bridge', 'opening-injections', 'prompt-enhancer', 'reasoning-effort']) {
+for (const dir of ['opening-injections', 'prompt-quickfill']) {
   check(exactRoutePlugins.includes(dir), `${dir} is covered by the exact-route inject check`)
 }
 
@@ -271,7 +254,7 @@ for (const dir of ['mcp-console', 'skills-manager']) {
 const jsFiles = []
 const walk = dir => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', '.git', '.tmp', '备份'].includes(entry.name)) continue
+    if (['node_modules', '.git'].includes(entry.name)) continue
     const target = join(dir, entry.name)
     if (entry.isDirectory()) walk(target)
     else if (entry.name.endsWith('.js') || entry.name.endsWith('.mjs')) jsFiles.push(target)

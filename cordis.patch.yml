@@ -1,88 +1,19 @@
-# ZhanJH的插件包 — 单 bundle patch layer.
+# ZhanJH的插件包 — 单 bundle、单 Loader 行。
 #
-# 15 行对应 plugins/ 下的 15 个子包。`name` 是相对本 patch 文件的路径，
-# Loader 会锚定到本 bundle 的安装目录。
-#
-# 启用状态从迁移前 profile 原样搬来：
-#   启用：turn-chime、prompt-enhancer、token-usage、opening-injections、
-#         model-selector-bigger、session-subagent-models-host
-#   停用：svg-figure、reasoning-effort、llm-ollama-local、local-cli-bridge
-# 停用项写 disabled: true，不删行，便于以后一处启用。
-#
-# 注意：patch 的 config 是整块替换，不深合并。ollama 的 config 整块保留。
+# 所有功能都在本包内，由 index.js 统一装配。config 的 9 个 boolean 是逐功能
+# 开关，控制面板通过 configEditor 改写；普通字段改动触发 Loader 热重载，
+# apply(ctx, config) 按新开关重新装配。省略的键走 index.js 的默认值。
 
 - insert:
-    - id: turn-chime
-      name: './plugins/turn-chime/index.js'
-
-    - id: prompt-enhancer
-      name: './plugins/prompt-enhancer/index.js'
-
-    - id: svg-figure
-      name: './plugins/svg-figure/index.js'
-      disabled: true
-
-    - id: token-usage
-      name: './plugins/token-usage/index.js'
-
-    - id: skills-manager
-      name: './plugins/skills-manager/index.js'
-
-    - id: mcp-console
-      name: './plugins/mcp-console/index.js'
-
-    - id: ps-inventory
-      name: './plugins/ps-inventory/index.js'
-
-    - id: opening-injections
-      name: './plugins/opening-injections/index.js'
-
-    - id: model-selector-bigger
-      name: './plugins/model-selector-bigger/index.js'
-
-    - id: model-atlas
-      name: './plugins/model-atlas/index.js'
-
-    - id: session-subagent-models-host
-      name: './plugins/session-subagent-models/index.js'
-
-    - id: reasoning-effort
-      name: './plugins/reasoning-effort/index.js'
-      disabled: true
-
-    - id: llm-ollama-local
-      name: './plugins/ollama-local/index.js'
-      disabled: true
+    - id: ck-plugin-suite
+      name: './index.js'
       config:
-        provider: ollama-local
-        displayName: Ollama (local)
-        baseURL: http://127.0.0.1:11434/v1
-        timeoutMs: 120000
-        models:
-          - id: qwen3.5-local:4b
-            name: Qwen3.5 4B (local)
-            contextWindow: 65536
-            maxTokens: 8192
-            reasoning: true
-            reasoningEffort: low
-          - id: qwen3:8b
-            name: Qwen3 8B
-            contextWindow: 40960
-            maxTokens: 8192
-            reasoning: true
-          - id: zhtrans8b:latest
-            name: Chinese translator 8B
-            contextWindow: 40960
-            maxTokens: 8192
-          - id: zhtrans:latest
-            name: Chinese translator 4B
-            contextWindow: 8192
-            maxTokens: 2048
-
-    - id: local-cli-bridge
-      name: './plugins/local-cli-bridge/index.js'
-      disabled: true
-
-    # 控制面板自身。不要写 disabled: true，否则侧栏入口和开关都会消失。
-    - id: ck-control
-      name: './plugins/ck-control/index.js'
+        turnChime: true
+        promptQuickfill: true
+        tokenUsage: true
+        skillsManager: true
+        mcpConsole: true
+        psInventory: true
+        openingInjections: true
+        modelSelector: true
+        ckControl: true

@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 6
+export const CONTRACT_VERSION = 10
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -19,6 +19,44 @@ export const ROOT = Object.freeze({
   patch: './cordis.patch.yml',
   localeTitle: { en: 'ZhanJH plugin suite', zh: 'ZhanJH的插件包' },
 })
+
+/** The single Loader row after the single-package merge. */
+export const BUNDLE_ROW = Object.freeze({
+  id: 'ck-plugin-suite',
+  name: './index.js',
+  client: '@local/ck-plugin-suite',
+})
+
+/**
+ * Services the single row itself waits for. Feature-specific services stay on
+ * the sub-plugin that needs them; putting the union here would keep the whole
+ * suite pending in a profile that lacks one optional capability.
+ */
+export const ROOT_REQUIRED_SERVICES = Object.freeze(['webServer', 'connection'])
+
+/**
+ * Context values shared between the root assembler and ck-control. They are
+ * published with `ctx.provide()` and read with `ctx.get(name, false)`, so they
+ * never gate activation and never belong in an `inject` array.
+ */
+export const CONTEXT_VALUES = Object.freeze(['ckSuiteLoadErrors'])
+
+/**
+ * Feature modules kept as source directories under plugins/. Each maps to a
+ * boolean flag in the single row's config. `default` mirrors the old activation
+ * state. `dir` still names the source directory for audit/doc checks.
+ */
+export const FEATURES = Object.freeze([
+  { id: 'turn-chime', dir: 'turn-chime', flag: 'turnChime', default: true },
+  { id: 'prompt-quickfill', dir: 'prompt-quickfill', flag: 'promptQuickfill', default: true },
+  { id: 'token-usage', dir: 'token-usage', flag: 'tokenUsage', default: true },
+  { id: 'skills-manager', dir: 'skills-manager', flag: 'skillsManager', default: true },
+  { id: 'mcp-console', dir: 'mcp-console', flag: 'mcpConsole', default: true },
+  { id: 'ps-inventory', dir: 'ps-inventory', flag: 'psInventory', default: true },
+  { id: 'opening-injections', dir: 'opening-injections', flag: 'openingInjections', default: true },
+  { id: 'model-selector-bigger', dir: 'model-selector-bigger', flag: 'modelSelector', default: true },
+  { id: 'ck-control', dir: 'ck-control', flag: 'ckControl', default: true },
+])
 
 /**
  * `id` is the Loader row id; `dir` is the subpackage directory.
@@ -33,15 +71,9 @@ export const SUBPACKAGES = Object.freeze([
     surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'],
   },
   {
-    id: 'prompt-enhancer', dir: 'prompt-enhancer', client: true, disabled: false, togglable: true,
-    surfaces: ['webServer route', 'POST /negotiation/adopt', 'approved-state cross-session adopt',
-      'llm.stream', 'requestContext/Header', 'composer dock slot',
-      'systemPrompt.section', 'tools.register', 'userQuestions.ask', 'shell.overlay',
-      'workingDirectory.get', 'session heartbeat', 'uiWorkspace archive/openSession', 'sessions.create/prompt'],
-  },
-  {
-    id: 'svg-figure', dir: 'svg-figure', client: true, disabled: true, togglable: true,
-    surfaces: ['systemPrompt.section', 'tools.register', 'workingDirectory.get', 'tool.call.toolview slot'],
+    id: 'prompt-quickfill', dir: 'prompt-quickfill', client: true, disabled: false, togglable: true,
+    surfaces: ['GET/POST /dsh-prompt-quickfill', 'DSH_HOME preset JSON store',
+      'composer dock slot', 'shell.overlay slot', 'InputActions.setDraft'],
   },
   {
     id: 'token-usage', dir: 'token-usage', client: true, disabled: false, togglable: true,
@@ -69,29 +101,8 @@ export const SUBPACKAGES = Object.freeze([
     surfaces: ['conversation.input.model slot', 'modelDirectories service', 'shell.overlay slot'],
   },
   {
-    id: 'model-atlas', dir: 'model-atlas', client: true, disabled: false, togglable: true,
-    surfaces: ['sidebar.panellist slot', 'main slot', 'Client locale registration', 'model snapshot data'],
-  },
-  {
-    id: 'session-subagent-models-host', dir: 'session-subagent-models', client: true, disabled: false, togglable: true,
-    surfaces: ['subagent-model-selection-settings', 'subagent/model-selection-policy event',
-      'subagent.maxActiveSubagents', 'llm service', 'tools/pre-execute waterfall', 'userQuestions.ask'],
-  },
-  {
-    id: 'reasoning-effort', dir: 'reasoning-effort', client: true, disabled: true, togglable: true,
-    surfaces: ['conversation.input.left slot', 'webServer routes', 'projections', 'direct DOM writes'],
-  },
-  {
-    id: 'llm-ollama-local', dir: 'ollama-local', client: false, disabled: true, togglable: true,
-    surfaces: ['llm.registerAdapter', 'StreamChunk vocabulary', 'llm/models-updated'],
-  },
-  {
-    id: 'local-cli-bridge', dir: 'local-cli-bridge', client: false, disabled: true, togglable: true,
-    surfaces: ['sessionController.*', 'assistant/message', 'DSH_HOME token files'],
-  },
-  {
     id: 'ck-control', dir: 'ck-control', client: true, disabled: false, togglable: false,
-    surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'card grid UI', 'raw GitHub index fetch', 'pluginManager.updateBundle'],
+    surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'multi-level list UI', 'raw GitHub index fetch', 'pluginManager.updateBundle'],
   },
 ])
 
@@ -100,16 +111,12 @@ export const TOGGLABLE_IDS = Object.freeze(SUBPACKAGES.filter(item => item.toggl
 export const ENTRY_IDS = Object.freeze(SUBPACKAGES.map(item => item.id))
 
 /**
- * Five subpackages kept their pre-migration package names. The Client module
- * id must equal the package name, so the audit uses this map instead of
- * assuming @local/<dir> for every subpackage.
+ * `token-usage` kept its pre-migration package name. The Client module id must
+ * equal the package name, so the audit uses this map instead of assuming
+ * @local/<dir> for every subpackage.
  */
 const LEGACY_PACKAGE_NAMES = Object.freeze({
-  'svg-figure': '@local/dsh-svg-figure',
   'token-usage': '@local/dsh-token-usage',
-  'session-subagent-models': '@local/dsh-session-subagent-models',
-  'reasoning-effort': '@local/dsh-reasoning-effort',
-  'ollama-local': '@local/dsh-ollama-local',
 })
 
 export function packageNameOf(dir) {
@@ -172,6 +179,8 @@ export const RULE_SEVERITY = Object.freeze({
   'BOUND-02': 'error',
   'LIFE-01': 'error',
   'LIFE-02': 'error',
+  'INJECT-01': 'error',
+  'CLIENT-01': 'error',
   'WEB-01': 'error',
   'DATA-01': 'warn',
   'UI-01': 'warn',

@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Prompt enhancer",
-    "description": "Composer button: left click rewrites the draft with the Session's model; right click or Shift+Enter opens requirement negotiation and sends the confirmed card to a new conversation."
-  }
-}

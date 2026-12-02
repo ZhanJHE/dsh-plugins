@@ -3,10 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "ZhanJH的插件包控制面板：侧栏入口与逐个子包开关。",
+  "description": "插件包设置面板：侧栏入口与多级列表形式的全局设置、逐插件开关与设置。",
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
@@ -15,14 +14,5 @@
     "client.js",
     "locale/*.json",
     "icon.svg"
-  ],
-  "dsh": {
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-conversation"
-      ]
-    }
-  }
+  ]
 }

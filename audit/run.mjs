@@ -16,8 +16,9 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   ALLOW_UNUSED_CATALOG, BASELINE_REASONS, CLIENT_SUBPACKAGES, CONTRACT_CHANGELOG_MARKER,
-  CONTRACT_VERSION, ENTRY_IDS, HEX_ALLOW_FILES, HTTP_OWNERS, HUMAN_ONLY_CATALOG_TABLES,
-  PATH_OWNERS, ROOT, RULE_SEVERITY, SUBPACKAGES, TOGGLABLE_IDS, packageNameOf,
+  CONTRACT_VERSION, CONTEXT_VALUES, ENTRY_IDS, HEX_ALLOW_FILES, HTTP_OWNERS, HUMAN_ONLY_CATALOG_TABLES,
+  PATH_OWNERS, ROOT, ROOT_REQUIRED_SERVICES, RULE_SEVERITY, SUBPACKAGES, TOGGLABLE_IDS, packageNameOf,
+  BUNDLE_ROW, FEATURES,
 } from '../architecture/contract.mjs'
 import {
   EVENT_TYPES, SESSION_FIELDS, SERVICE_METHODS, SLOTS, TOUCHPOINTS,
@@ -80,7 +81,7 @@ function walk(dir) {
   const out = []
   const visit = current => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
-      if (['node_modules', '.git', '.tmp', '备份'].includes(entry.name)) continue
+      if (['node_modules', '.git'].includes(entry.name)) continue
       const target = join(current, entry.name)
       if (entry.isDirectory()) visit(target)
       else out.push(target)
@@ -125,7 +126,9 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
 {
   const manifest = json('package.json')
   if (manifest.name !== ROOT.name) add('STRUCT-01', 'package.json', 0, `name is ${manifest.name}, expected ${ROOT.name}`)
-  if (manifest.dsh?.client !== undefined) add('STRUCT-01', 'package.json', 0, 'root container must not declare dsh.client')
+  if (manifest.dsh?.client?.platform !== 'web') add('STRUCT-01', 'package.json', 0, 'single bundle must declare the web dsh.client')
+  if (manifest.exports?.['./client'] !== './client.js') add('STRUCT-01', 'package.json', 0, 'single bundle must export ./client')
+  if (!existsSync(join(root, 'client.js'))) add('STRUCT-01', 'client.js', 0, 'merged client.js is missing')
   if (manifest.dsh?.bundle?.patch !== ROOT.patch) add('STRUCT-01', 'package.json', 0, `dsh.bundle.patch must be ${ROOT.patch}`)
   const requiredFiles = ['package.json', ROOT.patch.slice(2), 'index.js', 'locale/*.json', 'icon.svg', 'README.md', 'plugins', 'shared', 'test', '开发文档']
   for (const entry of requiredFiles) {
@@ -135,59 +138,67 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
 }
 
 {
-  const expected = SUBPACKAGES.map(item => item.dir).sort()
+  const expected = FEATURES.map(item => item.dir).sort()
   for (const dir of expected) {
-    if (!pluginDirs.includes(dir)) add('STRUCT-02', 'plugins', 0, `contract subpackage ${dir} has no directory`)
+    if (!pluginDirs.includes(dir)) add('STRUCT-02', 'plugins', 0, `contract feature module ${dir} has no directory`)
   }
   for (const dir of pluginDirs) {
     if (!expected.includes(dir)) add('STRUCT-02', `plugins/${dir}`, 0, 'directory is not registered in architecture/contract.mjs')
   }
-  for (const entry of SUBPACKAGES) {
-    const manifestPath = `plugins/${entry.dir}/package.json`
-    if (!existsSync(join(root, manifestPath))) {
-      add('STRUCT-02', manifestPath, 0, 'package.json is missing')
-      continue
-    }
-    const pkg = json(manifestPath)
-    if (pkg.name !== packageNameOf(entry.dir)) add('STRUCT-02', manifestPath, 0, `name is ${pkg.name}, expected ${packageNameOf(entry.dir)}`)
-    if (pkg.dsh?.bundle !== undefined) add('STRUCT-02', manifestPath, 0, 'subpackage must not declare dsh.bundle.patch')
-    const hasClient = pkg.dsh?.client !== undefined
-    const clientPath = `plugins/${entry.dir}/client.js`
-    const clientExists = existsSync(join(root, clientPath))
-    if (hasClient !== clientExists) add('STRUCT-02', manifestPath, 0, `dsh.client declaration and client.js disagree (declared=${hasClient}, file=${clientExists})`)
-    if (hasClient && !pkg.exports?.['./client']) add('STRUCT-02', manifestPath, 0, `exports["./client"] is missing`)
-    if (hasClient && clientExists) {
-      const source = text(clientPath)
-      const match = /\bid\s*:\s*['"]([^'"]+)['"]/u.exec(source)
-      if (match?.[1] !== pkg.name) add('STRUCT-02', clientPath, lineOf(source, match?.index ?? -1), `client id ${match?.[1] ?? 'missing'} does not equal ${pkg.name}`)
-    }
+  // Feature modules keep an index.js as their Host source; they are no longer
+  // independent npm packages or client modules.
+  for (const entry of FEATURES) {
+    const indexPath = `plugins/${entry.dir}/index.js`
+    if (!existsSync(join(root, indexPath))) add('STRUCT-02', indexPath, 0, 'feature module index.js is missing')
   }
-  const declaredClients = SUBPACKAGES.filter(entry => entry.client).map(entry => entry.dir).sort()
-  for (const dir of declaredClients) {
-    if (!CLIENT_SUBPACKAGES.includes(dir)) add('STRUCT-02', 'architecture/contract.mjs', 0, `client flag for ${dir} disagrees with CLIENT_SUBPACKAGES`)
+  const rootIndex = text('index.js')
+  if (!rootIndex.includes('export function apply(ctx, config')) add('STRUCT-02', 'index.js', 0, 'root apply must accept config')
+  const merged = text('client.js')
+  if (!merged.includes(`id: '${BUNDLE_ROW.client}'`)) add('STRUCT-02', 'client.js', 0, `merged client id must be ${BUNDLE_ROW.client}`)
+  const manifest = json('package.json')
+  const declared = manifest.dsh?.client?.inject ?? []
+  // dsh.client.inject names packages to load before this client, not services.
+  for (const pkg of ['@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-locale']) {
+    if (!declared.includes(pkg)) add('STRUCT-02', 'package.json', 0, `client inject must include ${pkg}`)
   }
+  if (!manifest.files?.includes('client.js')) add('STRUCT-02', 'package.json', 0, 'files[] must include client.js')
 }
 
 {
-  const ids = patchRows.map(row => row.id).sort()
-  const expected = [...ENTRY_IDS].sort()
-  for (const id of expected) {
-    if (!ids.includes(id)) add('STRUCT-03', ROOT.patch.slice(2), 0, `missing patch row ${id}`)
+  if (patchRows.length !== 1) add('STRUCT-03', ROOT.patch.slice(2), 0, `single-row bundle has ${patchRows.length} rows`)
+  const row = patchRows[0]
+  if (row?.id !== BUNDLE_ROW.id) add('STRUCT-03', ROOT.patch.slice(2), 0, `row id must be ${BUNDLE_ROW.id} (got ${row?.id})`)
+  if (row?.name !== BUNDLE_ROW.name) add('STRUCT-03', ROOT.patch.slice(2), 0, `row name must be ${BUNDLE_ROW.name} (got ${row?.name})`)
+  if (!existsSync(join(root, (row?.name ?? '').replace(/^\.\//u, '')))) add('STRUCT-03', ROOT.patch.slice(2), 0, 'row target is missing')
+  // Every feature flag defaults in the single row's config.
+  for (const feature of FEATURES) {
+    if (!new RegExp(`^\\s+${feature.flag}:\\s*${feature.default}\\s*$`, 'mu').test(row?.block ?? '')) {
+      add('STRUCT-03', ROOT.patch.slice(2), 0, `config flag ${feature.flag}=${feature.default} is missing`)
+    }
   }
-  for (const id of ids) {
-    if (!expected.includes(id)) add('STRUCT-03', ROOT.patch.slice(2), 0, `patch row ${id} is not in the contract`)
+}
+
+/* ------------------------------------------------------------------ *
+ * CLIENT — the merged factory must carry exactly the client features
+ * ------------------------------------------------------------------ */
+
+{
+  // A subpackage declared with a client but missing from the merge loses its
+  // UI silently: the manifest promises a client, the runtime never loads it.
+  const merged = text('client.js')
+  const actual = new Set([...merged.matchAll(/modules\.set\('([^']+)'/gu)].map(match => match[1]))
+  const expected = new Set(SUBPACKAGES.filter(item => item.client)
+    .map(item => FEATURES.find(feature => feature.dir === item.dir)?.flag)
+    .filter(Boolean))
+  for (const flag of expected) {
+    if (!actual.has(flag)) add('CLIENT-01', 'client.js', 0, `merged client is missing the ${flag} module`)
   }
-  for (const row of patchRows) {
-    const entry = SUBPACKAGES.find(item => item.id === row.id)
-    if (entry === undefined) continue
-    if (row.disabled !== entry.disabled) add('STRUCT-03', ROOT.patch.slice(2), 0, `patch row ${row.id} disabled=${row.disabled}, expected ${entry.disabled}`)
-    if (!row.name?.endsWith('/index.js')) add('STRUCT-03', ROOT.patch.slice(2), 0, `patch row ${row.id} name must end with /index.js (got ${row.name ?? 'missing'})`)
-    const target = row.name?.replace(/^\.\//u, '')
-    if (!target || !existsSync(join(root, target))) add('STRUCT-03', ROOT.patch.slice(2), 0, `patch row ${row.id} target ${target ?? 'missing'} does not exist`)
+  for (const flag of actual) {
+    if (!expected.has(flag)) add('CLIENT-01', 'client.js', 0, `merged client carries ${flag}, which no client-capable feature owns`)
   }
-  const ollama = patchRows.find(row => row.id === 'llm-ollama-local')
-  if (!ollama?.block.includes('provider: ollama-local') || !ollama?.block.includes('qwen3.5-local:4b')) {
-    add('STRUCT-03', ROOT.patch.slice(2), 0, 'ollama provider config was not preserved')
+  for (const dir of CLIENT_SUBPACKAGES) {
+    const file = `plugins/${dir}/client.js`
+    if (!existsSync(join(root, file))) add('CLIENT-01', file, 0, 'contract declares a client for this subpackage but client.js is missing')
   }
 }
 
@@ -197,16 +208,16 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
 
 {
   for (const dir of pluginDirs) {
-    if (!SUBPACKAGES.some(item => item.dir === dir)) {
+    if (!FEATURES.some(item => item.dir === dir)) {
       add('SYNC-01', `plugins/${dir}`, 0, 'directory is absent from the contract, so no list can register it')
     }
   }
 
   const { MODULES } = await import(new URL('../shared/modules.js', import.meta.url).href)
   const moduleIds = MODULES.map(item => item.id).sort()
-  const expected = [...TOGGLABLE_IDS].sort()
+  const expected = FEATURES.filter(item => item.id !== 'ck-control').map(item => item.id).sort()
   if (JSON.stringify(moduleIds) !== JSON.stringify(expected)) {
-    add('SYNC-01', 'shared/modules.js', 0, `MODULES ids differ from togglable contract ids (${moduleIds.join(',')})`)
+    add('SYNC-01', 'shared/modules.js', 0, `MODULES ids differ from contract feature ids (${moduleIds.join(',')})`)
   }
   for (const option of MODULES.flatMap(item => item.options ?? [])) {
     if (typeof option.key !== 'string' || typeof option.namespace !== 'string') {
@@ -215,20 +226,19 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
   }
 
   const readme = text('README.md')
-  for (const entry of SUBPACKAGES) {
-    if (!readme.includes(`plugins/${entry.dir}`)) add('SYNC-01', 'README.md', 0, `README table is missing plugins/${entry.dir}`)
-    if (!readme.includes(`\`${entry.id}\``)) add('SYNC-01', 'README.md', 0, `README table is missing row id ${entry.id}`)
+  if (!readme.includes('单包') && !readme.includes('single bundle')) {
+    add('SYNC-01', 'README.md', 0, 'README must describe the single-package bundle')
   }
 
   const touched = new Set(TOUCHPOINTS.map(item => item.plugin))
-  for (const entry of SUBPACKAGES) {
+  for (const entry of FEATURES) {
     if (!touched.has(entry.dir) && !touched.has(entry.id)) {
       add('SYNC-01', 'shared/catalog.js', 0, `TOUCHPOINTS is missing ${entry.dir}`)
     }
   }
 
   const checklist = text('开发文档/升级检查表.md')
-  for (const entry of SUBPACKAGES) {
+  for (const entry of FEATURES) {
     const rowPattern = new RegExp(`^\\|\\s*(?:${entry.id}|${entry.dir})\\s*\\|`, 'mu')
     if (!rowPattern.test(checklist)) {
       add('SYNC-01', '开发文档/升级检查表.md', 0, `sensitive-surface table is missing ${entry.dir}`)
@@ -295,9 +305,32 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
   }
 
   const readme = text('README.md')
-  for (const match of readme.matchAll(/(\d+)\s*条\s*insert/gu)) {
+  for (const match of readme.matchAll(/(\d+)\s*条\s*`?insert`?/gu)) {
     if (Number(match[1]) !== patchRows.length) {
       add('DOC-01', 'README.md', lineOf(readme, match.index), `claims ${match[1]} insert rows, actual ${patchRows.length}`)
+    }
+  }
+
+  const noRowClaim = readme.indexOf('根包没有 Loader 行')
+  if (noRowClaim >= 0) {
+    add('DOC-01', 'README.md', lineOf(readme, noRowClaim), 'README claims the root package has no Loader row; the single row is that row')
+  }
+
+  const disabledClaim = /`?disabled: true`?/u.exec(readme)
+  if (disabledClaim && !text(ROOT.patch).includes('disabled: true')) {
+    add('DOC-01', 'README.md', lineOf(readme, disabledClaim.index), 'README describes a disabled row but the patch has none; feature flags are the switch')
+  }
+
+  // A stated count of plugins, features or subpackages must follow the contract.
+  for (const [unit, expectedCount] of [['插件', FEATURES.length], ['功能', FEATURES.length], ['子包', SUBPACKAGES.length]]) {
+    const pattern = new RegExp(`(\\d+)\\s*个\\s*${unit}`, 'gu')
+    for (const file of ['README.md', '开发文档/模块结构.md', '开发文档/升级检查表.md']) {
+      const source = text(file)
+      for (const match of source.matchAll(pattern)) {
+        if (Number(match[1]) !== expectedCount) {
+          add('DOC-01', file, lineOf(source, match.index), `claims ${match[1]} 个${unit}, contract has ${expectedCount}`)
+        }
+      }
     }
   }
 
@@ -366,6 +399,7 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
     const used = new Set()
     for (const match of code.matchAll(/\bctx\.get\(\s*['"]([^'"]+)['"]\s*\)/gu)) used.add(match[1])
     for (const name of used) {
+      if (CONTEXT_VALUES.includes(name)) continue
       if (!injected.has(name)) add('LIFE-02', `plugins/${entry.dir}`, 0, `ctx.get('${name}') is not declared in inject (${[...injected].join(',') || 'none'})`)
     }
     if (/registerSecureRoute\s*\(/u.test(code) && !(injected.has('webServer') && injected.has('connection'))) {
@@ -385,6 +419,31 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
     }
     for (const match of code.matchAll(/\bctx\.remote\.([A-Za-z0-9_]+)/gu)) {
       if (!injected.has(`remote.${match[1]}`)) add('LIFE-02', name, 0, `remote.${match[1]} is used but not injected`)
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * INJECT — the root row declares only the carriers every feature needs
+ * ------------------------------------------------------------------ */
+
+{
+  const rootSource = text('index.js')
+  const declared = /export const inject = \[([^\]]*)\]/u.exec(rootSource)
+  const actual = new Set([...(declared?.[1] ?? '').matchAll(/['"]([^'"]+)['"]/gu)].map(match => match[1]))
+  const expected = new Set(ROOT_REQUIRED_SERVICES)
+  for (const name of expected) {
+    if (!actual.has(name)) add('INJECT-01', 'index.js', 0, `root inject is missing ${name}`)
+  }
+  for (const name of actual) {
+    if (!expected.has(name)) {
+      add('INJECT-01', 'index.js', 0, `root inject carries ${name}; feature-specific services belong on the sub-plugin that needs them`)
+    }
+  }
+  // A value read from another fiber must use the non-throwing form.
+  for (const match of rootSource.matchAll(/ctx\.get\(\s*['"]([^'"]+)['"]\s*\)/gu)) {
+    if (!expected.has(match[1]) && !CONTEXT_VALUES.includes(match[1])) {
+      add('INJECT-01', 'index.js', lineOf(rootSource, match.index), `ctx.get('${match[1]}') must use the non-throwing form and be a contract entry`)
     }
   }
 }

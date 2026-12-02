@@ -27,6 +27,19 @@ for (const plugin of index.plugins ?? []) {
   }
 }
 
+// Copy that states a plugin count must follow the contract, not a stale number.
+const { FEATURES } = await import(new URL('../architecture/contract.mjs', import.meta.url).href)
+const count = FEATURES.length
+const texts = [
+  ['market/index.json', JSON.stringify(index)],
+  ...['zh', 'en'].map(locale => [`locale/${locale}.json`, readJson(`locale/${locale}.json`).meta?.description ?? '']),
+]
+for (const [label, text] of texts) {
+  for (const match of text.matchAll(/(\d+)\s*(?:个|local plugins)/gu)) {
+    check(Number(match[1]) === count, `${label} states ${match[1]} plugins, contract has ${count}`)
+  }
+}
+
 if (failures.length) {
   for (const message of failures) console.error(`FAIL ${message}`)
   process.exit(1)

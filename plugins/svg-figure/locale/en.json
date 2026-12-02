@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "SVG figures",
-    "description": "Registers the svg_figure tool. The model sends SVG markup or an existing .svg path; the conversation shows a figure card with a picture and source toggle, plus copy and download."
-  }
-}
