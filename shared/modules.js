@@ -15,15 +15,9 @@ export const MODULES = Object.freeze([
     options: [],
   },
   {
-    id: 'prompt-enhancer',
-    name: '提示词增强',
-    description: '输入框下方的「优化提示词」按钮。',
-    options: [],
-  },
-  {
-    id: 'svg-figure',
-    name: 'SVG 图形',
-    description: '注册 svg_figure 工具，在对话中渲染 SVG 卡片。',
+    id: 'prompt-quickfill',
+    name: '快捷提示词',
+    description: '输入框下方的「快捷提示词」按钮：管理自定义提示词预设，点一条填入输入框。',
     options: [],
   },
   {
@@ -60,48 +54,6 @@ export const MODULES = Object.freeze([
     id: 'model-selector-bigger',
     name: '模型浏览器',
     description: '按提供商分组的模型浏览器，替换紧凑菜单。',
-    options: [],
-  },
-  {
-    id: 'model-atlas',
-    name: '模型图谱',
-    description: '按厂商第一方 API 在售型号浏览主流大模型与可本地部署模型，含参数、架构、评分与来源。',
-    options: [],
-  },
-  {
-    id: 'session-subagent-models-host',
-    name: '全局子代理模型',
-    description: '全局选择 Agent 可用的子代理模型路由，并在首次委派时引导配置。',
-    options: [
-      {
-        key: 'maxActiveSubagents',
-        namespace: 'subagent',
-        label: '并发子代理上限',
-        type: 'number',
-        min: 1,
-        max: 64,
-        step: 1,
-        default: 8,
-        description: '全局生效。修改后下一次委派起生效，不需要重启。已运行的子代理不会被强制结束。模型路由授权只影响新建会话，已打开会话保留原授权。',
-      },
-    ],
-  },
-  {
-    id: 'reasoning-effort',
-    name: '推理强度切换',
-    description: '输入框内快速切换当前会话的推理强度。',
-    options: [],
-  },
-  {
-    id: 'llm-ollama-local',
-    name: '本地 Ollama',
-    description: '把本机 Ollama 服务注册为 LLM provider。',
-    options: [],
-  },
-  {
-    id: 'local-cli-bridge',
-    name: '命令行桥',
-    description: '从命令行向活会话投文本并读回回答。',
     options: [],
   },
 ])

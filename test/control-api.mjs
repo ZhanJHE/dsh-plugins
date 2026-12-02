@@ -10,7 +10,12 @@ const asUrl = file => pathToFileURL(resolve(root, file)).href
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 
-const enabled = new Set(['turn-chime', 'token-usage'])
+// Feature flags now live in the root row config, written through configEditor.
+const flags = {
+  turnChime: true, promptQuickfill: true, tokenUsage: true,
+  skillsManager: true, mcpConsole: true, psInventory: true, openingInjections: true,
+  modelSelector: true, ckControl: true,
+}
 const calls = []
 const settingCalls = []
 const settings = { subagent: { maxActiveSubagents: 8 } }
@@ -18,6 +23,12 @@ let settingsRevision = 1
 let forceStale = false
 let restartResult = false
 const capturedRoutes = []
+const ID_TO_KEY = {
+  'turn-chime': 'turnChime', 'prompt-quickfill': 'promptQuickfill',
+  'token-usage': 'tokenUsage', 'skills-manager': 'skillsManager', 'mcp-console': 'mcpConsole',
+  'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
+  'model-selector-bigger': 'modelSelector',
+}
 globalThis.fetch = async () => ({
   ok: true,
   text: async () => JSON.stringify({
@@ -37,9 +48,19 @@ globalThis.fetch = async () => ({
 })
 const ctx = {
   effect(fn) { return fn() },
+  fiber: { entry: { options: { id: 'ck-plugin-suite', config: flags } } },
+  configEditor: {
+    async edit(entry, change) {
+      const next = change({ ...flags }, {})
+      Object.assign(flags, next)
+      calls.push(['configEditor.edit', next])
+      return undefined
+    },
+  },
   get(name) {
     if (name === 'connection') return { requestRejection: () => undefined }
     if (name === 'webServer') return ctx.webServer
+    if (name === 'configEditor') return ctx.configEditor
     return undefined
   },
   webServer: {
@@ -132,38 +153,20 @@ const { MODULES } = await import(pathToFileURL(join(root, 'shared', 'modules.js'
 check(list.data.modules?.length === MODULES.length,
   `GET lists ${MODULES.length} modules (got ${list.data.modules?.length})`)
 check(list.data.modules?.find(m => m.id === 'turn-chime')?.enabled === true, 'GET reports enabled module')
-check(list.data.modules?.find(m => m.id === 'svg-figure')?.enabled === false, 'GET reports disabled module')
-const subagent = list.data.modules?.find(m => m.id === 'session-subagent-models-host')
-check(subagent?.name === '全局子代理模型', 'subagent module is global')
-check(subagent?.options?.[0]?.key === 'maxActiveSubagents', 'subagent exposes the capacity option')
-check(subagent?.options?.[0]?.value === 8, 'GET reads the live capacity value')
 check(list.data.update?.current === '1.8.4', 'GET reports the installed version')
 check(list.data.update?.sourceKind === 'link', 'GET reports the local-link install')
 check(list.data.update?.latest === null, 'no newer version is advertised by the mocked index')
 
-const set = new MockReq(JSON.stringify({ id: 'svg-figure', enabled: true }), {}, 'POST')
+const set = new MockReq(JSON.stringify({ id: 'turn-chime', enabled: false }), {}, 'POST')
 const pending = call(set)
 set.emit('data', set.body)
 set.emit('end')
 const setResult = await pending
 check(setResult.status === 200 && setResult.data.ok, 'POST returns ok')
-check(calls.length === 1 && calls[0][0] === 'include:svg-figure' && calls[0][1] === true,
-  'POST calls setPluginEnabled with include:<id>')
+check(calls.length === 1 && calls[0][0] === 'configEditor.edit' && calls[0][1].turnChime === false,
+  'POST writes the turnChime flag through configEditor')
 const after = await call(new MockReq(null))
-check(after.data.modules?.find(m => m.id === 'svg-figure')?.enabled === true, 'POST changes reported state')
-
-const capReq = new MockReq(JSON.stringify({ id: 'session-subagent-models-host', option: 'maxActiveSubagents', value: 4 }), {}, 'POST')
-const capPending = call(capReq)
-capReq.emit('data', capReq.body)
-capReq.emit('end')
-const capResult = await capPending
-check(capResult.status === 200 && capResult.data.ok, 'option POST returns ok')
-check(settingCalls.length === 1 && settingCalls[0][0] === 'subagent' && settingCalls[0][1].maxActiveSubagents === 4,
-  'option POST calls settings.update(subagent)')
-check(calls.length === 1, 'option POST does not toggle the row')
-const capped = await call(new MockReq(null))
-check(capped.data.modules?.find(m => m.id === 'session-subagent-models-host')?.options?.[0]?.value === 4,
-  'GET reports the updated capacity')
+check(after.data.modules?.find(m => m.id === 'turn-chime')?.enabled === false, 'POST changes reported state')
 
 const bad = new MockReq(JSON.stringify({ id: 'not-a-module', enabled: true }), {}, 'POST')
 const badPending = call(bad)
@@ -206,17 +209,17 @@ check(restart.status === 200 && restart.data.ok === true && restart.data.needsRe
   'restart-required is reported as accepted with needsRestart')
 restartResult = false
 
-// A stale settings revision must fail with 409, never silently overwrite.
+// Feature flag writes never go through the settings revision path.
 const staleBefore = settingCalls.length
 forceStale = true
-const staleReq = new MockReq(JSON.stringify({ id: 'session-subagent-models-host', option: 'maxActiveSubagents', value: 2 }), {}, 'POST')
+const staleReq = new MockReq(JSON.stringify({ id: 'turn-chime', enabled: true }), {}, 'POST')
 const stalePending = call(staleReq)
 staleReq.emit('data', staleReq.body)
 staleReq.emit('end')
 const stale = await stalePending
 forceStale = false
-check(stale.status === 409, 'stale settings revision rejected with 409')
-check(settingCalls.length === staleBefore + 1, 'stale write still records the attempted call')
+check(stale.status === 200, 'flag writes do not use the settings revision')
+check(settingCalls.length === staleBefore, 'flag writes never call settings.update')
 
 // Update route: checks happen only at activation; apply is blocked for link installs.
 const checkReq = new MockReq(JSON.stringify({ action: 'check' }), {}, 'POST')

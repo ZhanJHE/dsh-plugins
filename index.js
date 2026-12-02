@@ -1,9 +1,97 @@
 /**
- * Bundle root of ZhanJH的插件包.
+ * ZhanJH的插件包 — single bundle entry.
  *
- * This package is a container: every feature lives in its own subpackage under
- * plugins/. The root has no Loader row and no dsh.client declaration by design.
- * The empty apply() exists only so tooling that resolves the package root gets
- * a valid Cordis plugin module.
+ * One Loader row mounts this file. Every feature is mounted as its own
+ * sub-plugin through `ctx.plugin()`, so a feature that is missing a service or
+ * throws in `apply` fails only its own fiber. The row itself waits for the
+ * carriers every feature needs, not for the union of all optional services.
+ *
+ * A module is mounted when its flag in this row's config is true. Editing a flag
+ * through configEditor triggers a normal Loader hot reload, so apply() runs
+ * again with the new config.
  */
-export function apply() {}
+import { apply as applyTurnChime, inject as injectTurnChime } from './plugins/turn-chime/index.js'
+import { apply as applyPromptQuickfill, inject as injectPromptQuickfill } from './plugins/prompt-quickfill/index.js'
+import { apply as applyTokenUsage, inject as injectTokenUsage } from './plugins/token-usage/index.js'
+import { apply as applySkillsManager, inject as injectSkillsManager } from './plugins/skills-manager/index.js'
+import { apply as applyMcpConsole, inject as injectMcpConsole } from './plugins/mcp-console/index.js'
+import { apply as applyPsInventory, inject as injectPsInventory } from './plugins/ps-inventory/index.js'
+import { apply as applyOpeningInjections, inject as injectOpeningInjections } from './plugins/opening-injections/index.js'
+import { apply as applyModelBrowser, inject as injectModelBrowser } from './plugins/model-selector-bigger/index.js'
+import { apply as applyPanel, inject as injectPanel } from './plugins/ck-control/index.js'
+
+/**
+ * Services this row waits for. Every feature needs the browser carrier and the
+ * connection trust surface. Optional capabilities such as `mcpManager`, `skills`
+ * or `sessionPersistence` stay on the sub-plugin that needs them, so a profile
+ * without one of them does not keep the whole suite pending.
+ */
+export const inject = ['webServer', 'connection']
+
+/** Historical activation state; the patch row carries the user-facing values. */
+const DEFAULTS = Object.freeze({
+  turnChime: true,
+  promptQuickfill: true,
+  tokenUsage: true,
+  skillsManager: true,
+  mcpConsole: true,
+  psInventory: true,
+  openingInjections: true,
+  modelSelector: true,
+  ckControl: true,
+})
+
+/**
+ * One entry per feature module: the config flag that gates it, the services its
+ * own half needs, and the half itself. The order matches the historical apply
+ * order; the control panel is mounted last because it owns the switches.
+ */
+const FEATURE_MODULES = Object.freeze([
+  { id: 'turn-chime', flag: 'turnChime', inject: injectTurnChime, apply: applyTurnChime },
+  { id: 'prompt-quickfill', flag: 'promptQuickfill', inject: injectPromptQuickfill, apply: applyPromptQuickfill },
+  { id: 'token-usage', flag: 'tokenUsage', inject: injectTokenUsage, apply: applyTokenUsage },
+  { id: 'skills-manager', flag: 'skillsManager', inject: injectSkillsManager, apply: applySkillsManager },
+  { id: 'mcp-console', flag: 'mcpConsole', inject: injectMcpConsole, apply: applyMcpConsole },
+  { id: 'ps-inventory', flag: 'psInventory', inject: injectPsInventory, apply: applyPsInventory },
+  { id: 'opening-injections', flag: 'openingInjections', inject: injectOpeningInjections, apply: applyOpeningInjections },
+  { id: 'model-selector-bigger', flag: 'modelSelector', inject: injectModelBrowser, apply: applyModelBrowser },
+  { id: 'ck-control', flag: 'ckControl', inject: injectPanel, apply: applyPanel },
+])
+
+function enabled(config, key) {
+  const value = config?.[key]
+  return typeof value === 'boolean' ? value : DEFAULTS[key]
+}
+
+/** Services absent from this profile, read without throwing. */
+function missingServices(ctx, names) {
+  return (Array.isArray(names) ? names : []).filter(name => ctx.get(name, false) === undefined)
+}
+
+export function apply(ctx, config = {}) {
+  // Shared with ck-control through a context value, never through `inject`:
+  // a diagnostic must not change activation.
+  const loadErrors = new Map()
+  for (const feature of FEATURE_MODULES) {
+    if (!enabled(config, feature.flag)) continue
+    const missing = missingServices(ctx, feature.inject)
+    if (missing.length > 0) {
+      loadErrors.set(feature.id, { id: feature.id, reason: 'missing-service', detail: missing.join(', ') })
+      continue
+    }
+    const fiber = ctx.plugin({
+      name: feature.id,
+      inject: feature.inject,
+      apply: (child, childConfig) => feature.apply(child, childConfig),
+    })
+    // A sub-fiber that fails activation keeps the rest of the suite running.
+    fiber.then(undefined, error => {
+      loadErrors.set(feature.id, {
+        id: feature.id,
+        reason: 'apply-failed',
+        detail: String(error?.message ?? error),
+      })
+    })
+  }
+  ctx.provide('ckSuiteLoadErrors', loadErrors)
+}

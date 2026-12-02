@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "会话子代理功能增强",
-    "description": "全局子代理模型：Agent 首次委派子代理时若未配置，会先弹出模型多选。配置写入 DSH 原生的 subagent-model-selection-settings 全局设置，并同步到尚无策略的存活顶层会话。并发子代理上限在「ZhanJH的插件包」面板中设置。"
-  }
-}

@@ -11,5 +11,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+      # npm test chains the behaviour checks and ends with the architecture audit.
       - run: npm test
+      # A stale waiver or a drifting docs number must fail the build, not warn.
+      - run: npm run audit
+      # Fail when a runtime or display file stops being packed.
+      - run: node scripts/verify-pack.mjs
+      # client.js is generated from the per-plugin sources; a stale or hand-edited
+      # merged entry must fail instead of shipping silently.
+      - run: npm run build:client
+      - run: git diff --exit-code -- client.js

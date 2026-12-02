@@ -142,6 +142,5 @@ than 400 days and idle Sessions older than 90 days are pruned.
 | `routes.js` | Six authenticated Web routes |
 | `client-error.js` | Rate-limited, newline-stripped client report writer |
 | `client.js` | Client half: strip, panel, model ranking, two-level endpoint/model table, chart, sidebar icon |
-| `cordis.patch.yml` | Bundle patch inserting the `token-usage` row |
 | `locale/*.json` | Plugin Manager title and description |
 | `icon.svg` | Plugin artwork |

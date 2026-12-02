@@ -17,4 +17,3 @@
 限制：
 - 仅替换 Web 客户端的模型选择界面，不改变模型目录或选择逻辑。
 - 被寻址的 subagent 会话不提供模型选择，按钮会禁用。
-- 与 reasoning-effort 同时启用时，两者都写会话的 `model/selection`。在同一模型上换强度后，reasoning-effort 的影子状态可能短暂显示旧值（最长约 5 分钟）。

@@ -77,33 +77,6 @@ try {
   try { rmSync(home, { recursive: true, force: true }) } catch {}
 }
 
-// --- local-cli-bridge: legacy token file is imported into a credential record. ---
-const cliHome = mkdtempSync(join(tmpdir(), 'ck-cli-token-'))
-process.env.DSH_HOME = cliHome
-const legacy = join(cliHome, '.local-cli-token')
-writeFileSync(legacy, 'legacy-token-value\n')
-let record
-try {
-  const { apply } = await import(`${asUrl('plugins/local-cli-bridge/index.js')}?credentials-test=${Date.now()}`)
-  const bridge = mockCtx()
-  bridge.services.sessionController = { list: async () => ({ items: [] }) }
-  bridge.services.credentials.modifyRecord = async (key, mutate) => {
-    check(key === 'local-cli-bridge/token', 'bridge token key')
-    record = await mutate(undefined)
-    return record
-  }
-  apply(bridge.ctx)
-  await tick()
-  await tick()
-
-  check(record?.kind === 'api-key' && record.key === 'legacy-token-value', 'legacy token imported')
-  check(existsSync(`${legacy}.imported`), 'legacy token file archived, not deleted')
-  check(!existsSync(legacy), 'legacy token file no longer readable at old path')
-} finally {
-  process.env.DSH_HOME = undefined
-  try { rmSync(cliHome, { recursive: true, force: true }) } catch {}
-}
-
 // --- mcp-console: a settings revision conflict is retried once. ---
 const conflictHome = mkdtempSync(join(tmpdir(), 'ck-conflict-'))
 process.env.DSH_HOME = conflictHome
@@ -145,4 +118,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`  - ${failure}`)
   process.exit(1)
 }
-console.log('OK — credential migration and token import checks passed')
+console.log('OK — credential migration checks passed')

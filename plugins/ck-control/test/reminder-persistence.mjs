@@ -132,20 +132,7 @@ const status2 = await call(afterRestart, '/ck-suite/modules', undefined, 'GET')
 check(status2.data.update?.latest === null, 'in-process marker survives a restart')
 check(afterRestart.writes.length === 0, 'no duplicate reminder write after restart')
 
-// 3. Strict number validation for the global concurrency option.
-for (const value of [true, '4', [4], null]) {
-  const result = await call(first, '/ck-suite/modules', {
-    id: 'session-subagent-models-host', option: 'maxActiveSubagents', value,
-  })
-  check(result.status === 400, `option value ${JSON.stringify(value)} is rejected`)
-}
-check(first.settingsWrites.length === 0, 'rejected values never reach settings.update')
-const good = await call(first, '/ck-suite/modules', {
-  id: 'session-subagent-models-host', option: 'maxActiveSubagents', value: 4,
-})
-check(good.status === 200 && good.data.value === 4, 'plain number is accepted')
-
-// 4. Applying an update clears the cached candidate.
+// 3. Applying an update clears the cached candidate.
 const { apply: applyUpdateCase } = await loadPlugin('apply')
 const applied = fixture()
 applyUpdateCase(applied.ctx)
@@ -163,4 +150,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`FAIL ${failure}`)
   process.exit(1)
 }
-console.log('OK — configEditor reminders, restart idempotency and strict option validation passed')
+console.log('OK — configEditor reminders, restart idempotency and post-update state passed')

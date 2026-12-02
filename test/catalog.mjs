@@ -25,7 +25,7 @@ const ALLOW_UNUSED = Object.freeze({
 const sources = []
 const walk = dir => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', '.git', '.tmp', '备份'].includes(entry.name)) continue
+    if (['node_modules', '.git'].includes(entry.name)) continue
     const target = join(dir, entry.name)
     if (entry.isDirectory()) { walk(target); continue }
     if (!/\.(?:js|mjs)$/u.test(entry.name)) continue
