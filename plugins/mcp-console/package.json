@@ -1,6 +1,6 @@
 {
   "name": "@local/mcp-console",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "ZhanJH的插件包 MCP 服务器管理面板：查看状态、增删改配置、启停、重启与探测。",

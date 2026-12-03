@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "note": "MCP 服务器目录：仓库即唯一来源。本文件里的 command/args 是本机（Windows）实际路径；换机器时用 mcp/servers.local.json 覆盖，不要改这里。凭据一律写 ${credential:NAME} 模板，不写明文。",
+  "servers": {
+    "github": {
+      "transport": "stdio",
+      "command": "C:\\nvm4w\\nodejs\\node.exe",
+      "args": [
+        "C:\\nvm4w\\nodejs\\node_modules\\@modelcontextprotocol\\server-github\\dist\\index.js"
+      ],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${credential:GITHUB_PERSONAL_ACCESS_TOKEN}"
+      },
+      "startupTimeoutMs": 30000,
+      "enabled": true
+    },
+    "tavily": {
+      "transport": "stdio",
+      "command": "C:\\nvm4w\\nodejs\\node.exe",
+      "args": [
+        "C:\\nvm4w\\nodejs\\node_modules\\tavily-mcp\\build\\index.js"
+      ],
+      "env": {
+        "TAVILY_API_KEY": "${credential:TAVILY_API_KEY}"
+      },
+      "startupTimeoutMs": 30000,
+      "enabled": true
+    },
+    "semantic-scholar": {
+      "transport": "stdio",
+      "command": "C:\\Users\\ZhanJH\\AppData\\Local\\Programs\\Python\\Python311\\Scripts\\s2-mcp-server.exe",
+      "args": [],
+      "env": {
+        "SEMANTIC_SCHOLAR_API_KEY": "${credential:SEMANTIC_SCHOLAR_API_KEY}"
+      },
+      "startupTimeoutMs": 30000,
+      "enabled": true
+    },
+    "arxiv": {
+      "transport": "stdio",
+      "command": "C:\\Users\\ZhanJH\\.local\\bin\\uvx.exe",
+      "args": [
+        "arxiv-mcp-server",
+        "--storage-path",
+        "C:\\Users\\ZhanJH\\.tmp\\arxiv-papers"
+      ],
+      "env": {},
+      "startupTimeoutMs": 60000,
+      "enabled": true
+    },
+    "context7": {
+      "transport": "streamable-http",
+      "url": "https://mcp.context7.com/mcp",
+      "headers": {},
+      "startupTimeoutMs": 30000,
+      "enabled": false
+    }
+  }
+}

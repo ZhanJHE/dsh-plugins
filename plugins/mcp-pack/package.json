@@ -1,0 +1,14 @@
+{
+  "name": "@local/mcp-pack",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "仓库 MCP 包：把 mcp/servers.json 注册到 DSH 的 MCP 管理器。",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "catalog.js"
+  ]
+}
