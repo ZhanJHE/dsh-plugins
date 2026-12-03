@@ -9,6 +9,10 @@
  *
  * A name that the profile already configures is skipped, never overridden, so
  * an unfinished migration degrades to a warning instead of a failed fiber.
+ *
+ * Migration order matters: remove a server from the profile's `mcp-manager`
+ * first only when this pack is disabled, or reload this module afterwards —
+ * the entries are read once per activation, not watched.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
