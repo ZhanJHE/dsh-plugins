@@ -15,6 +15,7 @@ export const DSH_VERSION_AT_CREATION = '0.2.2-rc.5'
 /** Client slot ids contributed to or consumed by this suite. */
 export const SLOTS = Object.freeze({
   composerDock: 'conversation.composer.dock',
+  inputDock: 'conversation.input.dock',
   inputModel: 'conversation.input.model',
   inputModelLabel: 'conversation.input.model.label',
   inputModelOptions: 'conversation.input.model.options',
@@ -102,6 +103,7 @@ export const TOUCHPOINTS = Object.freeze([
   { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes', 'revision route', 'configEditor.configuration', 'cache v11'] },
   { plugin: 'opening-injections', surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'session.openWorkspacePath Remote', 'webServer route', 'request/header header.system/tools', 'request/context contextWindow', 'assistant/message usage', 'compaction events', 'agent/inbox/spliced', 'tool/call', 'tool/result'] },
   { plugin: 'model-selector-bigger', surfaces: ['conversation.input.model slot', 'modelDirectories service', 'shell.overlay slot'] },
+  { plugin: 'model-quickpick', surfaces: ['conversation.input.dock slot', 'modelDirectories service', 'remote.session.modelCatalog', 'secure route /dsh-model-quickpick', 'DSH_HOME quickpick JSON store'] },
   { plugin: 'prompt-quickfill', surfaces: ['webServer route /dsh-prompt-quickfill', 'DSH_HOME preset JSON store', 'composer dock slot', 'shell.overlay slot', 'InputActions.setDraft'] },
   { plugin: 'turn-chime', surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'] },
   { plugin: 'skills-manager', surfaces: ['skills.list()', 'customSkillDirs settings', 'webServer route'] },

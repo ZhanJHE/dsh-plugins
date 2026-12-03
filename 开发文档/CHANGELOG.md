@@ -1,5 +1,16 @@
 # 变更记录
 
+## 模型快捷项（未发布，版本号维持 0.1.0）
+
+新增 `model-quickpick` 子包：新对话输入框上方一排「模型 + 思考强度」固定按钮，组合在侧栏面板里编辑。
+
+- Client 注册 `conversation.input.dock`（`order: 10`）。只有 `SessionSnapshot.blank` 为真时渲染；点击调用 `modelDirectories.directoryFor(sessionId).select()`，与输入框的模型座位共用同一份会话目录，两处显示同步。
+- Host 新增 `GET/POST /dsh-model-quickpick`。sidecar 在 `$DSH_HOME/ck-plugin-suite/model-quickpicks.json`：临时文件 + rename 原子写、写入串行、revision 冲突返回 409、损坏文件拒绝覆盖；上限 6 项，同一 provider/model/effort 组合去重。
+- `ck-control` 面板新增「模型快捷项」编辑器（模块行下的嵌套块）：选模型、选强度、上移下移、删除、保存与撤销。数据经 `window.__CK_MODEL_QUICKPICKS__` 桥读写，两个 Client 模块互不 import；`shared/modules.js` 用 `editor: 'model-quickpicks'` 声明，`ck-control/index.js` 透传 `editor` 并把 `model-quickpick` 映射到配置键 `modelQuickPick`。
+- 新功能开关 `modelQuickPick` 进 patch、根 `index.js` 与合并 factory 的默认值。功能数 9→10、可切换开关 9、子包 10、Client 模块 9→10。
+- 契约升到 v12，本条即 `架构契约` v12 的变更记录；`shared/catalog.js` 增加 `conversation.input.dock` 与 TOUCHPOINTS 条目；README、docs/DETAIL、locale、market 索引、模块结构、升级检查表、测试基线同步。
+- 新增 `plugins/model-quickpick/test/store.mjs`，并接进 `npm test`。
+
 ## 上下文洞察（未发布，版本号维持 0.1.0）
 
 把 `opening-injections` 从「开局注入」扩展为会话级上下文面板。

@@ -19,6 +19,7 @@ const MODULES = [
   ['psInventory', 'plugins/ps-inventory/client.js'],
   ['openingInjections', 'plugins/opening-injections/client.js'],
   ['modelSelector', 'plugins/model-selector-bigger/client.js'],
+  ['modelQuickPick', 'plugins/model-quickpick/client.js'],
   ['ckControl', 'plugins/ck-control/client.js'],
 ]
 
@@ -61,7 +62,7 @@ for (const [name, file] of MODULES) {
 
 const header = `/**
  * ZhanJH的插件包 — merged Client entry.
- * Generated from 9 functional client.js files by scripts/merge-clients.mjs.
+ * Generated from 10 functional client.js files by scripts/merge-clients.mjs.
  * Each module lives in its own IIFE so its const/let names never collide; the
  * root factory's require is passed through, so React and builtin modules resolve
  * exactly as they did when each file was a standalone factory.
@@ -79,7 +80,7 @@ const flagsBlock = `
     const DEFAULT_FLAGS = {
       turnChime: true, promptQuickfill: true, tokenUsage: true, skillsManager: true,
       mcpConsole: true, psInventory: true, openingInjections: true,
-      modelSelector: true, ckControl: true,
+      modelSelector: true, modelQuickPick: true, ckControl: true,
     }
     function readFlags() {
       try {
