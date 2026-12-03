@@ -5,7 +5,7 @@
  * Run: node plugins/skills-manager/test/rewrite.mjs
  */
 const PLUGIN = new URL('../index.js', import.meta.url).href
-const { rewriteEnabled, readRoots } = await import(PLUGIN)
+const { rewriteEnabled, readRoots, isWritableFile } = await import(PLUGIN)
 
 let failures = 0
 function check(name, actual, expected) {
@@ -113,6 +113,20 @@ check('readRoots without the settings service', readRoots({}), { ns: '', customS
 check('readRoots when describe throws',
   readRoots({ settings: { describe: () => { throw new Error('down') } } }),
   { ns: '', customSkillDirs: [] })
+
+// 10. Writability is probed on the file, not inferred from the source label.
+{
+  const { mkdtemp, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await mkdtemp(join(tmpdir(), 'skills-manager-'))
+  const file = join(dir, 'SKILL.md')
+  await writeFile(file, '---\nname: demo\n---\n')
+  check('a writable instruction file is toggleable', await isWritableFile(file), true)
+  check('a missing file is not toggleable', await isWritableFile(join(dir, 'gone.md')), false)
+  check('a virtual skill without a path is not toggleable', await isWritableFile(''), false)
+  check('a non-string path is not toggleable', await isWritableFile(undefined), false)
+}
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)

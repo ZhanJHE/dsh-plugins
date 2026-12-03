@@ -1,6 +1,6 @@
 {
   "name": "@local/ck-control",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "插件包设置面板：侧栏入口与多级列表形式的全局设置、逐插件开关与设置。",

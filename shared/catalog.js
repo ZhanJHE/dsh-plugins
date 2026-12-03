@@ -86,6 +86,8 @@ export const SERVICE_METHODS = Object.freeze({
   webServer: ['register', 'getOrigin'],
   sessionPersistence: ['list', 'stat', 'open'],
   sessionQuery: ['listEvents', 'listSessions', 'readSession', 'readTitle'],
+  skills: ['registerProvider'],
+  mcpManager: ['list', 'register', 'restart', 'probe'],
 })
 
 /** Internal seams with no stability promise. Isolate them in compat.js. */
@@ -96,6 +98,7 @@ export const PRIVATE_SEAMS = Object.freeze([
   'AGENTS.md path resolution',
   'DSH_INSTALL_DIR / DSH_USER_AGENT_SUFFIX',
   'data-dre-styles / document.body portals',
+  'skill provider rank 600 (BUNDLED_SKILL_RANK) mirrors the bundled root',
 ])
 
 /** Which plugin owns which sensitive surface. Used by the upgrade checklist. */
@@ -108,6 +111,8 @@ export const TOUCHPOINTS = Object.freeze([
   { plugin: 'turn-chime', surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'] },
   { plugin: 'skills-manager', surfaces: ['skills.list()', 'customSkillDirs settings', 'webServer route'] },
   { plugin: 'mcp-console', surfaces: ['mcpManager Remote', 'settings revision', 'credential templates', 'webServer route', 'credentialRef'] },
+  { plugin: 'skill-pack', surfaces: ['skills.registerProvider', 'BUNDLED_SKILL_RANK 600', 'skills/ pack root', 'frontmatter contract'] },
+  { plugin: 'mcp-pack', surfaces: ['mcpManager.register', 'mcp/servers.json', 'credential templates'] },
   { plugin: 'ps-inventory', surfaces: ['PowerShell execFile / PATH', 'webServer route'] },
   { plugin: 'ck-control', surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'raw GitHub index fetch', 'pluginManager.updateBundle'] },
 ])

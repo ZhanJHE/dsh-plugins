@@ -1,5 +1,17 @@
 # 变更记录
 
+## 0.2.0 — 仓库技能包与 MCP 包
+
+把本机的技能与 MCP 服务器迁进仓库，仓库成为两者的唯一来源。
+
+- 新增 `skill-pack`：用 `ctx.skills.registerProvider` 把仓库 `skills/` 注册成一个 `bundled` 来源，rank 600（等同 `BUNDLED_SKILL_RANK`），不写 `$DSH_HOME`、不注册 Web 路由。`skill-source.js` 负责 frontmatter 解析与一级扫描；`pool/` 因嵌套不被注册。
+- 新增 `mcp-pack`：读 `mcp/servers.json`，逐条 `ctx.mcpManager.register()`；profile 已配置的同名服务器跳过并告警，不覆盖。`mcp/servers.local.json` 作为本机覆盖，已加入 `.gitignore`。
+- 内容迁移：`~/.dsh/skills` 的 30 个目录技能与 `semantic-scholar.md` 进入 `skills/`；`~/.dsh/research-plugins-pool` 的 329 个叶子技能进入 `skills/pool/`。30 个分组技能里的 329 条绝对路径链接改写为 `../pool/<leaf>/SKILL.md`，`~/.dsh/skills` 已清空。
+- `skills-manager` 的 `writable` 从「来源不是 bundled」改为对指令文件做 `fs.access(W_OK)` 探测：仓库技能可开关可打开，app.asar 内置技能与虚拟技能仍只读。
+- 新增 `scripts/import-skills.mjs`（可重跑的导入）与 `scripts/check-skills.mjs`（frontmatter、名字唯一性、池链接、绝对路径）；新增 `npm run skills:import` 与 `npm run skills:check`，并把 `skill-pack`、`mcp-pack` 的测试与技能校验接进 `npm test`。
+- 功能数 10→12，可切换 9→11，子包 10→12。契约升到 v13，本条即 `架构契约` v13 的变更记录；`shared/catalog.js` 增加 `skills` / `mcpManager` 的 `SERVICE_METHODS`、两条 `TOUCHPOINTS`，`PRIVATE_SEAMS` 记 `BUNDLED_SKILL_RANK` 600。
+- profile 的 `mcp-manager.servers` 删除已迁进目录的 `github`、`tavily`、`semantic-scholar`、`arxiv` 四条；`context7`、`doubao-search`、`openalex` 保留在 profile。
+
 ## 模型快捷项（未发布，版本号维持 0.1.0）
 
 新增 `model-quickpick` 子包：新对话输入框上方一排「模型 + 思考强度」固定按钮，组合在侧栏面板里编辑。

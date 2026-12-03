@@ -12,11 +12,14 @@
  *
  * The enable switch writes both invocation keys in one pass, preserving every
  * other byte, and commits through a same-directory temporary file plus rename
- * so a reader never sees a partial file. Bundled skills live in the read-only
- * app.asar and are flagged `writable: false` so the browser never offers a
- * toggle that cannot succeed.
+ * so a reader never sees a partial file. Writability is probed on the real
+ * instruction file: skills inside the read-only app.asar and virtual runtime
+ * skills without a path both fail the probe, so the browser never offers a
+ * toggle that cannot succeed. Skills the repository pack ships are ordinary
+ * files, so they stay toggleable like any user skill.
  */
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
@@ -64,6 +67,22 @@ function fail(res, error, fallback) {
 }
 
 /**
+ * Whether this skill's instruction file can actually be rewritten.
+ * An app.asar entry is readable but not writable, and a runtime skill has no
+ * file at all; both are reported as non-writable.
+ * @param {unknown} path - absolute instruction file path from the catalog.
+ */
+export async function isWritableFile(path) {
+  if (typeof path !== 'string' || path.length === 0) return false
+  try {
+    await access(path, constants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Global skill catalog. With no cwd, dsh-skill-filesystem skips project roots
  * and returns only custom, user DSH, user agents and runtime skills.
  */
@@ -71,25 +90,27 @@ async function listSkills(ctx) {
   if (typeof ctx.skills?.list !== 'function') throw new Error('Skills service is unavailable')
   const rows = await ctx.skills.list()
   const list = Array.isArray(rows) ? rows : []
-  return list.filter(skill => skill && typeof skill === 'object').map(skill => {
+  const result = []
+  for (const skill of list) {
+    if (!skill || typeof skill !== 'object') continue
     const invocation = skill.invocation && typeof skill.invocation === 'object' ? skill.invocation : {}
     const source = typeof skill.source === 'string' ? skill.source : ''
     const path = typeof skill.path === 'string' ? skill.path : ''
-    return {
+    result.push({
       name: typeof skill.name === 'string' ? skill.name : '',
       description: typeof skill.description === 'string' ? skill.description : '',
       whenToUse: typeof skill.whenToUse === 'string' ? skill.whenToUse : '',
       source,
       provider: typeof skill.provider === 'string' ? skill.provider : '',
       path,
-      // Bundled skills are mounted from the read-only app.asar; a toggle or
-      // system-open request for them can never succeed. Runtime skills have
-      // no file path at all. Expose this once so both halves agree.
-      writable: source !== 'bundled' && path.length > 0,
+      // The probe is the authority, not the source label: a repository-pack
+      // skill is `bundled` yet lives in a writable checkout.
+      writable: await isWritableFile(path),
       modelInvocable: invocation.modelInvocable,
       userInvocable: invocation.userInvocable,
-    }
-  })
+    })
+  }
+  return result
 }
 
 /**
@@ -211,7 +232,7 @@ async function setEnabled(ctx, body) {
   if (!skill.writable) {
     throw badRequest(skill.path.length === 0
       ? '该技能没有文件路径，无法切换启用状态'
-      : '内置技能文件为只读，无法切换启用状态')
+      : '该技能文件不可写，无法切换启用状态')
   }
 
   const text = await readFile(skill.path, 'utf8')
@@ -245,7 +266,7 @@ async function openSkill(ctx, body) {
   const skills = await listSkills(ctx)
   const skill = skills.find(item => item.path === body.path)
   if (!skill) throw badRequest('该路径不是当前列出的技能文件')
-  if (!skill.writable) throw badRequest('内置技能文件为只读，无法通过系统程序打开')
+  if (!skill.writable) throw badRequest('该技能文件不可写，无法通过系统程序打开')
   return { ok: true, path: body.path }
 }
 

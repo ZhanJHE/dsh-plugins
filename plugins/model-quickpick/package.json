@@ -1,6 +1,6 @@
 {
   "name": "@local/model-quickpick",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "A row of pinned model + reasoning-effort chips above the composer in a New Session; the control panel edits the pinned list.",

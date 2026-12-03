@@ -39,6 +39,18 @@ export const MODULES = Object.freeze([
     options: [],
   },
   {
+    id: 'skill-pack',
+    name: '仓库技能包',
+    description: '把本仓库 skills/ 目录注册成技能：分组技能与 329 个叶子技能随包走，git pull 即更新。',
+    options: [],
+  },
+  {
+    id: 'mcp-pack',
+    name: '仓库 MCP 包',
+    description: '把本仓库 mcp/servers.json 里的 MCP 服务器注册进管理器；关掉即整体卸载。',
+    options: [],
+  },
+  {
     id: 'ps-inventory',
     name: 'PowerShell 环境清单',
     description: '左侧栏入口，只读统计本机命令、模块、PATH、工具与已安装包。',

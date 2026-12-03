@@ -13,6 +13,8 @@
         tokenUsage: true
         skillsManager: true
         mcpConsole: true
+        skillPack: true
+        mcpPack: true
         psInventory: true
         openingInjections: true
         modelSelector: true

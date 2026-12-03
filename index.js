@@ -15,6 +15,8 @@ import { apply as applyPromptQuickfill, inject as injectPromptQuickfill } from '
 import { apply as applyTokenUsage, inject as injectTokenUsage } from './plugins/token-usage/index.js'
 import { apply as applySkillsManager, inject as injectSkillsManager } from './plugins/skills-manager/index.js'
 import { apply as applyMcpConsole, inject as injectMcpConsole } from './plugins/mcp-console/index.js'
+import { apply as applySkillPack, inject as injectSkillPack } from './plugins/skill-pack/index.js'
+import { apply as applyMcpPack, inject as injectMcpPack } from './plugins/mcp-pack/index.js'
 import { apply as applyPsInventory, inject as injectPsInventory } from './plugins/ps-inventory/index.js'
 import { apply as applyOpeningInjections, inject as injectOpeningInjections } from './plugins/opening-injections/index.js'
 import { apply as applyModelBrowser, inject as injectModelBrowser } from './plugins/model-selector-bigger/index.js'
@@ -36,6 +38,8 @@ const DEFAULTS = Object.freeze({
   tokenUsage: true,
   skillsManager: true,
   mcpConsole: true,
+  skillPack: true,
+  mcpPack: true,
   psInventory: true,
   openingInjections: true,
   modelSelector: true,
@@ -54,6 +58,8 @@ const FEATURE_MODULES = Object.freeze([
   { id: 'token-usage', flag: 'tokenUsage', inject: injectTokenUsage, apply: applyTokenUsage },
   { id: 'skills-manager', flag: 'skillsManager', inject: injectSkillsManager, apply: applySkillsManager },
   { id: 'mcp-console', flag: 'mcpConsole', inject: injectMcpConsole, apply: applyMcpConsole },
+  { id: 'skill-pack', flag: 'skillPack', inject: injectSkillPack, apply: applySkillPack },
+  { id: 'mcp-pack', flag: 'mcpPack', inject: injectMcpPack, apply: applyMcpPack },
   { id: 'ps-inventory', flag: 'psInventory', inject: injectPsInventory, apply: applyPsInventory },
   { id: 'opening-injections', flag: 'openingInjections', inject: injectOpeningInjections, apply: applyOpeningInjections },
   { id: 'model-selector-bigger', flag: 'modelSelector', inject: injectModelBrowser, apply: applyModelBrowser },
