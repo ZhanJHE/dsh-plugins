@@ -39,12 +39,13 @@ const CONFIG_KEY_OF = Object.freeze({
   'ps-inventory': 'psInventory',
   'opening-injections': 'openingInjections',
   'model-selector-bigger': 'modelSelector',
+  'model-quickpick': 'modelQuickPick',
 })
 
 const DEFAULTS = Object.freeze({
   turnChime: true, promptQuickfill: true, tokenUsage: true,
   skillsManager: true, mcpConsole: true, psInventory: true, openingInjections: true,
-  modelSelector: true,
+  modelSelector: true, modelQuickPick: true,
 })
 
 function isFeatureEnabled(config, key) {
@@ -253,6 +254,9 @@ async function listModules(ctx) {
       id: module.id,
       name: module.name,
       description: module.description,
+      // Present when the module ships its own Client-side editor; the panel
+      // renders it under the module row instead of a flat settings option.
+      editor: module.editor ?? null,
       enabled: isFeatureEnabled(config, CONFIG_KEY_OF[module.id]),
       options,
       loadError: loadErrors.get(module.id) ?? null,

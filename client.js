@@ -1,6 +1,6 @@
 /**
  * ZhanJH的插件包 — merged Client entry.
- * Generated from 9 functional client.js files by scripts/merge-clients.mjs.
+ * Generated from 10 functional client.js files by scripts/merge-clients.mjs.
  * Each module lives in its own IIFE so its const/let names never collide; the
  * root factory's require is passed through, so React and builtin modules resolve
  * exactly as they did when each file was a standalone factory.
@@ -6263,16 +6263,385 @@ const modelSelector = ((require) => {
 
 modules.set('modelSelector', modelSelector);
 
+const modelQuickPick = ((require) => {
+
+
+    const React = require('react')
+    const { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } = React
+    const h = React.createElement
+
+    const NS = 'model-quickpick'
+    const API = '/dsh-model-quickpick'
+    const BRIDGE_KEY = '__CK_MODEL_QUICKPICKS__'
+    const MAX_PINS = 6
+
+    const DICT = {
+      en: {
+        group: 'Quick model picks',
+        unavailable: 'This model is not available right now',
+        selectFailed: 'The model could not be changed. Please retry.',
+        sessionInUse: 'This session is held by another writer. Try again shortly.',
+        busy: 'Switching…',
+      },
+      zh: {
+        group: '快捷模型',
+        unavailable: '该模型当前不可用',
+        selectFailed: '切换失败，请重试。',
+        sessionInUse: '会话正被其他写入方占用，请稍后再试。',
+        busy: '切换中…',
+      },
+    }
+
+    const CSS = `
+.mqp-row{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;width:100%;max-width:var(--dsh-composer-card-max-width,952px);margin:0 auto;padding:0 var(--dsh-composer-side-clearance,8px);box-sizing:border-box}
+.mqp-chip{display:inline-flex;align-items:center;max-width:100%;height:26px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1,currentColor);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,inherit);font:inherit;font-size:12px;line-height:1;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+.mqp-chip:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover,transparent);color:var(--dsw-alias-label-primary,inherit)}
+.mqp-chip[data-active="true"]{border-color:var(--dsw-alias-brand-primary,currentColor);color:var(--dsw-alias-label-primary,inherit)}
+.mqp-chip[data-missing="true"]{border-style:dashed}
+.mqp-chip[disabled]{opacity:.45;cursor:default}
+.mqp-chip-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mqp-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,currentColor);outline-offset:1px}
+.mqp-note{margin:0;width:100%;text-align:center;font-size:11px;line-height:1.4;color:var(--dsw-alias-state-error-primary,currentColor)}
+`
+
+    function Styles() {
+      return h('style', null, CSS)
+    }
+
+    /** One model route resolved from the live catalog, or null when it is gone. */
+    function findModel(groups, pin) {
+      for (const group of groups) {
+        if (group.id !== pin.provider) continue
+        for (const model of group.models) {
+          if (model.id === pin.model) return { group, model }
+        }
+      }
+      return null
+    }
+
+    /** The effort a click would apply, and the one the Session currently holds. */
+    function effectiveEffort(reasoning, explicit) {
+      return explicit === undefined ? reasoning?.defaultEffort : explicit
+    }
+
+    function effortName(reasoning, id) {
+      if (id === undefined) return undefined
+      const level = (reasoning?.efforts ?? []).find(item => item.id === id)
+      return level === undefined ? id : level.name
+    }
+
+    /**
+     * Pins bridge: the single owner of the pinned list on the Client.
+     * Both the composer row and the control panel read this one snapshot, so a
+     * save in the panel repaints the chips without a second fetch.
+     */
+    function createBridge(loadCatalog) {
+      const listeners = new Set()
+      let state = { status: 'idle', pins: [], revision: 0, error: null }
+      let inflight = null
+
+      const emit = () => {
+        for (const listener of [...listeners]) {
+          try {
+            listener()
+          } catch {
+            // A subscriber must never break the store for the others.
+          }
+        }
+      }
+      const set = (patch) => {
+        state = { ...state, ...patch }
+        emit()
+      }
+
+      async function request(method, body) {
+        const response = await fetch(API, {
+          method,
+          credentials: 'same-origin',
+          ...(body === undefined
+            ? {}
+            : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        })
+        let data = null
+        try {
+          data = await response.json()
+        } catch {
+          data = null
+        }
+        if (data === null || data.ok !== true) {
+          const failure = new Error(typeof data?.message === 'string' ? data.message : 'request failed')
+          failure.code = typeof data?.code === 'string' ? data.code : `http_${response.status}`
+          failure.publicMessage = typeof data?.message === 'string' ? data.message : undefined
+          throw failure
+        }
+        return data
+      }
+
+      function refresh() {
+        if (inflight !== null) return inflight
+        set({ status: 'loading', error: null })
+        inflight = request('GET')
+          .then((data) => {
+            set({ status: 'ready', pins: data.pins ?? [], revision: data.revision ?? 0, error: null })
+            return state
+          })
+          .catch((failure) => {
+            set({ status: 'error', error: failure?.code ?? 'internal' })
+            return state
+          })
+          .finally(() => { inflight = null })
+        return inflight
+      }
+
+      /** Load once; a failed previous attempt is retried. */
+      function ensure() {
+        if (state.status === 'ready' || state.status === 'loading') return Promise.resolve(state)
+        return refresh()
+      }
+
+      async function save(pins, baseRevision) {
+        const data = await request('POST', { action: 'replace', baseRevision, pins })
+        set({ status: 'ready', pins: data.pins ?? [], revision: data.revision ?? baseRevision + 1, error: null })
+        return state
+      }
+
+      return {
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        getState() { return state },
+        ensure,
+        refresh,
+        save,
+        maxPins: MAX_PINS,
+        catalog: loadCatalog,
+      }
+    }
+
+    /** The global Host catalog, loaded once per Client activation. */
+    function createCatalog(remote) {
+      let groups = []
+      let status = 'idle'
+      let inflight = null
+
+      async function load() {
+        if (status === 'ready') return { groups }
+        if (inflight !== null) return inflight
+        status = 'loading'
+        inflight = (async () => {
+          try {
+            if (remote === undefined) throw new Error('remote.session is not available')
+            const response = await remote.modelCatalog()
+            if (response === undefined || response.ok !== true) {
+              throw new Error(typeof response?.error?.code === 'string' ? response.error.code : 'catalog-unavailable')
+            }
+            groups = response.value?.groups ?? []
+            status = 'ready'
+            return { groups }
+          } catch (failure) {
+            status = 'error'
+            throw failure
+          } finally {
+            inflight = null
+          }
+        })()
+        return inflight
+      }
+
+      return {
+        load,
+        reset() {
+          groups = []
+          status = 'idle'
+          inflight = null
+        },
+      }
+    }
+
+    /**
+     * Composer row: one chip per pinned combination, New Sessions only.
+     * @param props owner zone values, standard Session props, and the seat's inject face.
+     */
+    function QuickPickRow(props) {
+      const {
+        session, sessionId, available, directory, select, load, bridge, t,
+      } = props
+      const subscribeDirectory = useCallback(fn => directory.subscribe(fn), [directory])
+      const getDirectory = useCallback(() => directory.getSnapshot(), [directory])
+      const directoryState = useSyncExternalStore(subscribeDirectory, getDirectory)
+      const pinsState = useSyncExternalStore(bridge.subscribe, bridge.getState)
+      const [notice, setNotice] = useState(null)
+      const [busyId, setBusyId] = useState(null)
+      const noticeTimer = useRef(null)
+
+      // One catalog load and one pins load per Session; both share an in-flight
+      // request, so a re-render never repeats the call.
+      useEffect(() => {
+        if (!available) return
+        load()
+        bridge.ensure()
+      }, [available, sessionId, load, bridge])
+
+      useEffect(() => () => {
+        if (noticeTimer.current !== null) clearTimeout(noticeTimer.current)
+      }, [])
+
+      const showNotice = useCallback((text) => {
+        setNotice(text)
+        if (noticeTimer.current !== null) clearTimeout(noticeTimer.current)
+        noticeTimer.current = setTimeout(() => { setNotice(null) }, 4000)
+      }, [])
+
+      const apply = useCallback((entry) => {
+        if (entry.missing) return
+        setNotice(null)
+        setBusyId(entry.pin.id)
+        const selection = {
+          provider: entry.pin.provider,
+          model: entry.pin.model,
+          ...entry.pin.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: entry.pin.reasoningEffort },
+        }
+        let pending
+        try {
+          pending = Promise.resolve(select(selection))
+        } catch {
+          // The directory refuses synchronously only for an unavailable Session,
+          // which the row already hides; keep the failure local just in case.
+          showNotice(t('selectFailed'))
+          setBusyId(null)
+          return
+        }
+        pending.then((result) => {
+          if (result === undefined) return
+          if (!result.ok) {
+            showNotice(result.error.code === 'session/writer-held' ? t('sessionInUse') : t('selectFailed'))
+          }
+        }, () => { showNotice(t('selectFailed')) }).then(() => { setBusyId(null) })
+      }, [select, showNotice, t])
+
+      const blank = session !== undefined && session.blank === true
+      const pins = pinsState.pins ?? []
+      const current = directoryState.current ?? null
+      const groups = directoryState.groups ?? []
+
+      const entries = useMemo(() => pins.map((pin) => {
+        const found = findModel(groups, pin)
+        const missing = found === null
+        const reasoning = found === null ? undefined : found.model.reasoning
+        const pinEffort = effectiveEffort(reasoning, pin.reasoningEffort)
+        const name = effortName(reasoning, pinEffort)
+        const text = found === null
+          ? (pin.label ?? `${pin.provider} / ${pin.model}`)
+          : `${found.model.name}${name === undefined ? '' : ` · ${name}`}`
+        const active = found !== null
+          && current !== null
+          && current.provider === pin.provider
+          && current.model === pin.model
+          && effectiveEffort(reasoning, current.reasoningEffort) === pinEffort
+        const provider = found === null ? pin.provider : found.group.name
+        return {
+          pin,
+          missing,
+          active,
+          text,
+          title: missing ? t('unavailable') : `${provider} / ${found.model.name}`,
+        }
+      }), [pins, groups, current, t])
+
+      // New Session only: the row disappears with the first message of the turn.
+      if (!available || !blank || entries.length === 0) return null
+      // Nothing resolves before the catalog lands; the model seat owns its own
+      // loading and failure surfaces, so the row stays silent meanwhile.
+      if (groups.length === 0 || directoryState.status === 'error') return null
+
+      const locked = busyId !== null || directoryState.status === 'selecting'
+
+      return h(React.Fragment, null,
+        h(Styles),
+        h('div', { className: 'mqp-row', role: 'group', 'aria-label': t('group') },
+          entries.map(entry => h('button', {
+            key: entry.pin.id,
+            type: 'button',
+            className: 'mqp-chip',
+            'data-active': entry.active ? 'true' : 'false',
+            'data-missing': entry.missing ? 'true' : 'false',
+            'aria-pressed': entry.active ? 'true' : 'false',
+            'aria-busy': busyId === entry.pin.id ? 'true' : undefined,
+            disabled: locked || entry.missing,
+            title: entry.title,
+            onClick: () => { apply(entry) },
+          }, h('span', { className: 'mqp-chip-text' }, busyId === entry.pin.id ? t('busy') : entry.text)))),
+        notice === null
+          ? null
+          : h('p', { className: 'mqp-note', role: 'status' }, notice),
+      )
+    }
+
+    
+  return {
+      inject: ['slots', 'locale', 'remote', 'remote.session'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
+
+        const catalog = createCatalog(ctx.remote?.session)
+        const bridge = createBridge(() => catalog.load())
+
+        ctx.inject(['slots', 'modelDirectories', 'sessions'], (scope) => {
+          scope.effect(() => {
+            window[BRIDGE_KEY] = bridge
+            return () => {
+              if (window[BRIDGE_KEY] === bridge) delete window[BRIDGE_KEY]
+              catalog.reset()
+            }
+          }, 'model-quickpick: panel bridge')
+
+          const models = scope.modelDirectories
+          const sessions = scope.sessions
+          scope.slots.inject('conversation.input.dock', () => scope.slots.register({
+            name: 'conversation.input.dock',
+            id: 'model-quickpick.chips',
+            order: 10,
+            locale: NS,
+            inject: (sessionId) => {
+              const directory = models.directoryFor(sessionId)
+              const available = sessions.subagentAddress(sessionId) === undefined
+              return {
+                sessionId,
+                available,
+                directory: directory.store,
+                load: () => {
+                  if (available) directory.load().catch(() => { /* surfaced on the store */ })
+                },
+                select: selection => available
+                  ? directory.select(selection)
+                  : Promise.resolve(undefined),
+                bridge,
+              }
+            },
+          }, QuickPickRow))
+        })
+      },
+    }
+})(require);
+
+modules.set('modelQuickPick', modelQuickPick);
+
 const ckControl = ((require) => {
 
 
     const React = require('react')
-    const { useEffect, useState, useCallback } = React
+    const { useEffect, useState, useCallback, useSyncExternalStore } = React
     const h = React.createElement
 
     const NS = 'ck-control'
     const PANEL_KEY = 'ck-control'
     const API = '/ck-suite/modules'
+    // Published by the model-quickpick Client module; the panel only reads it.
+    const QUICK_PICKS = '__CK_MODEL_QUICKPICKS__'
+    const MAX_QUICK_PICKS = 6
 
     // Module id -> merged root config key (kept in step with ck-control/index.js).
     const CONFIG_KEY_OF = {
@@ -6280,7 +6649,7 @@ const ckControl = ((require) => {
       'token-usage': 'tokenUsage',
       'skills-manager': 'skillsManager', 'mcp-console': 'mcpConsole',
       'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
-      'model-selector-bigger': 'modelSelector',
+      'model-selector-bigger': 'modelSelector', 'model-quickpick': 'modelQuickPick',
     }
 
     const DICT = {
@@ -6321,6 +6690,29 @@ const ckControl = ((require) => {
         updateErrHttp: 'Update check failed (HTTP {status}).',
         updateErrIndex: 'The remote version index is invalid.',
         updateErrGeneric: 'Update check failed.',
+        pinsTitle: 'Quick model picks',
+        pinsHint: 'Up to {max} pinned model + reasoning-effort combinations. They appear above the composer in a New Session only.',
+        pinsUnavailable: 'The model catalog or the quick-pick module is not available. Enable this plugin first.',
+        pinsDisabled: 'Temporarily off. Turn the switch above on to edit the pinned combinations.',
+        pinsLoading: 'Loading the model catalog…',
+        pinsCatalogFailed: 'The model catalog could not be loaded. Retry after reopening this panel.',
+        pinsEmpty: 'No pinned combinations yet. Add one below.',
+        pinsAdd: 'Add a combination',
+        pinsSave: 'Save',
+        pinsSaving: 'Saving',
+        pinsReset: 'Discard changes',
+        pinsUp: 'Move up',
+        pinsDown: 'Move down',
+        pinsRemove: 'Remove',
+        pinsModel: 'Model',
+        pinsEffort: 'Reasoning effort',
+        pinsDefaultEffort: 'Model default',
+        pinsMissing: 'This model is not available right now',
+        pinsCount: '{count} / {max}',
+        pinsFull: 'The list is full. Remove one before adding another.',
+        pinsStale: 'The list was changed in another window and has been reloaded. Save again to keep this edit.',
+        pinsSaveFailed: 'The pinned combinations were not saved. Please retry.',
+        pinsStoreCorrupt: 'The sidecar file is unreadable, so nothing was written. Fix or remove the file, then reload.',
       },
       zh: {
         title: '插件包设置',
@@ -6359,6 +6751,29 @@ const ckControl = ((require) => {
         updateErrHttp: '检查更新失败（HTTP {status}）。',
         updateErrIndex: '远端版本索引无效。',
         updateErrGeneric: '检查更新失败。',
+        pinsTitle: '模型快捷项',
+        pinsHint: '最多固定 {max} 个「模型 + 思考强度」组合。只在新对话的输入框上方显示。',
+        pinsUnavailable: '模型目录或快捷模型模块不可用。请先启用这个插件。',
+        pinsDisabled: '当前已关闭。打开上面的开关后再编辑固定项。',
+        pinsLoading: '正在加载模型目录…',
+        pinsCatalogFailed: '模型目录加载失败。重新打开这个面板后重试。',
+        pinsEmpty: '还没有固定项，先在下面添加一个。',
+        pinsAdd: '添加一项',
+        pinsSave: '保存',
+        pinsSaving: '保存中',
+        pinsReset: '撤销修改',
+        pinsUp: '上移',
+        pinsDown: '下移',
+        pinsRemove: '删除',
+        pinsModel: '模型',
+        pinsEffort: '思考强度',
+        pinsDefaultEffort: '模型默认',
+        pinsMissing: '该模型当前不可用',
+        pinsCount: '{count} / {max}',
+        pinsFull: '已经有 {max} 项了，先删一项再添加。',
+        pinsStale: '快捷模型已在其他窗口修改，已重新读取。请再保存一次。',
+        pinsSaveFailed: '快捷模型未保存，请重试。',
+        pinsStoreCorrupt: '存储文件无法解析，未做任何写入。修好或删除该文件后重新加载。',
       },
     }
 
@@ -6417,6 +6832,13 @@ const ckControl = ((require) => {
 .ckctl-switch[disabled]{opacity:.5;cursor:default}
 .ckctl-knob{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-label-secondary,#9aa0aa);transition:transform .15s,background .15s}
 .ckctl-switch[aria-checked="true"] .ckctl-knob{transform:translateX(14px);background:var(--dsw-alias-bg-base,#1f2024)}
+.ckctl-select{max-width:220px;padding:5px 7px;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));border-radius:4px;background:var(--dsw-alias-bg-base,transparent);color:inherit;font:inherit;font-size:12px}
+.ckctl-pins-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px 0}
+.ckctl-pins-count{font-size:11px;color:var(--dsw-alias-label-secondary,#9aa0aa)}
+.ckctl-pins-list{display:flex;flex-direction:column}
+.ckctl-pins-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.ckctl-pins-missing{font-size:11px;line-height:1.5;color:var(--dsw-alias-state-warn-primary,#e0b75a)}
+.ckctl-pins-footer{display:flex;align-items:center;gap:8px;padding:8px 10px}
 `
 
     function Switch({ checked, disabled, onChange, label }) {
@@ -6704,9 +7126,242 @@ const ckControl = ((require) => {
                   h('div', { key: 'actions', className: 'ckctl-row-actions' }, control),
                 ])
               })),
+              module.editor === 'model-quickpicks'
+                ? h(QuickPicksEditor, { key: 'editor', module, t })
+                : null,
             ])
           })),
       ])
+    }
+
+    /** One explanatory line inside the nested list. */
+    function HintRow({ text }) {
+      return h('div', { className: 'ckctl-row ckctl-option-row' },
+        h('div', { className: 'ckctl-row-main' },
+          h('span', { className: 'ckctl-row-desc' }, text)))
+    }
+
+    /**
+     * The pinned model+effort editor. It owns no Host API of its own: the
+     * model-quickpick Client module publishes the bridge, and this component
+     * only renders and calls it, so neither bundle imports the other.
+     * @param props - the panel module row, the bound translate, and nothing else.
+     */
+    function QuickPicksEditor(props) {
+      const bridge = typeof window === 'undefined' ? undefined : window[QUICK_PICKS]
+      if (bridge === undefined || bridge === null) {
+        return h('div', { className: 'ckctl-nested' }, h(HintRow, { text: props.t('pinsUnavailable') }))
+      }
+      return h(QuickPicksBody, { module: props.module, t: props.t, bridge })
+    }
+
+    /** The editor body; hooks run unconditionally and the switches decide the view. */
+    function QuickPicksBody({ module, t, bridge }) {
+      const state = useSyncExternalStore(bridge.subscribe, bridge.getState)
+      const [groups, setGroups] = useState(null)
+      const [draft, setDraft] = useState(null)
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [catalogFailed, setCatalogFailed] = useState(false)
+
+      useEffect(() => {
+        if (module.enabled) void bridge.ensure()
+      }, [module.enabled, bridge])
+
+      useEffect(() => {
+        if (!module.enabled) return undefined
+        let live = true
+        setCatalogFailed(false)
+        bridge.catalog().then(
+          (value) => { if (live) setGroups(value.groups ?? []) },
+          () => { if (live) setCatalogFailed(true) },
+        )
+        return () => { live = false }
+      }, [module.enabled, bridge])
+
+      // The stored list seeds the draft once; later edits stay until save/reset.
+      useEffect(() => {
+        if (state.status !== 'ready') return
+        setDraft(current => current === null ? state.pins.map(pin => ({ ...pin })) : current)
+      }, [state.status, state.pins])
+
+      if (!module.enabled) {
+        return h('div', { className: 'ckctl-nested' }, h(HintRow, { text: t('pinsDisabled') }))
+      }
+
+      const rows = draft ?? []
+      const comparable = list => list.map(row => [row.provider, row.model, row.reasoningEffort ?? ''])
+      const dirty = draft !== null && JSON.stringify(comparable(rows)) !== JSON.stringify(comparable(state.pins))
+
+      const findEntry = (row) => {
+        for (const group of groups ?? []) {
+          for (const model of group.models) {
+            if (group.id === row.provider && model.id === row.model) return { group, model }
+          }
+        }
+        return null
+      }
+      const move = (index, delta) => {
+        setDraft((current) => {
+          const target = index + delta
+          if (current === null || target < 0 || target >= current.length) return current
+          const next = current.slice()
+          const item = next[index]
+          next[index] = next[target]
+          next[target] = item
+          return next
+        })
+      }
+      const remove = (index) => {
+        setDraft(current => current === null ? current : current.filter((_, at) => at !== index))
+      }
+      const add = () => {
+        const head = groups?.[0]
+        const first = head?.models?.[0]
+        if (head === undefined || first === undefined) return
+        setDraft((current) => {
+          if (current === null || current.length >= MAX_QUICK_PICKS) return current
+          return [...current, {
+            id: `qp-${Date.now().toString(36)}-${current.length}`,
+            provider: head.id,
+            model: first.id,
+          }]
+        })
+      }
+      const reset = () => {
+        setError('')
+        setDraft(state.pins.map(pin => ({ ...pin })))
+      }
+      const save = () => {
+        if (draft === null) return
+        setBusy(true)
+        setError('')
+        const payload = draft.map(row => ({
+          ...row.id === undefined ? {} : { id: row.id },
+          provider: row.provider,
+          model: row.model,
+          ...row.reasoningEffort === undefined || row.reasoningEffort === ''
+            ? {}
+            : { reasoningEffort: row.reasoningEffort },
+          ...row.label === undefined ? {} : { label: row.label },
+        }))
+        bridge.save(payload, state.revision).then((saved) => {
+          setDraft(saved.pins.map(pin => ({ ...pin })))
+        }, (caught) => {
+          setError(caught?.code === 'stale-revision'
+            ? t('pinsStale')
+            : caught?.code === 'store-corrupt'
+              ? t('pinsStoreCorrupt')
+              : typeof caught?.publicMessage === 'string' && caught.publicMessage !== ''
+                ? caught.publicMessage
+                : t('pinsSaveFailed'))
+          if (caught?.code === 'stale-revision') void bridge.refresh()
+        }).then(() => { setBusy(false) }, () => { setBusy(false) })
+      }
+
+      const renderRow = (row, index) => {
+        const found = findEntry(row)
+        const reasoning = found === null ? undefined : found.model.reasoning
+        const efforts = reasoning?.efforts ?? []
+        const value = `${row.provider}::${row.model}`
+        return h('div', { key: row.id ?? `row-${index}`, className: 'ckctl-row ckctl-option-row ckctl-pins-row' },
+          h('div', { className: 'ckctl-row-main' },
+            h('div', { className: 'ckctl-option-controls' },
+              h('select', {
+                className: 'ckctl-select',
+                value,
+                'aria-label': t('pinsModel'),
+                onChange: (event) => {
+                  const [provider, model] = event.target.value.split('::')
+                  setDraft(current => current === null ? current : current.map((item, at) => at === index
+                    ? { ...item, provider, model, reasoningEffort: undefined }
+                    : item))
+                },
+              },
+                found === null
+                  ? h('option', { value }, row.label ?? `${row.provider} / ${row.model}`)
+                  : null,
+                (groups ?? []).map(group => h('optgroup', { key: group.id, label: group.name },
+                  group.models.map(model => h('option', {
+                    key: `${group.id}::${model.id}`,
+                    value: `${group.id}::${model.id}`,
+                  }, model.name))))),
+              h('select', {
+                className: 'ckctl-select',
+                value: row.reasoningEffort ?? '',
+                'aria-label': t('pinsEffort'),
+                disabled: efforts.length === 0,
+                onChange: (event) => {
+                  const next = event.target.value
+                  setDraft(current => current === null ? current : current.map((item, at) => {
+                    if (at !== index) return item
+                    if (next === '') {
+                      const copy = { ...item }
+                      delete copy.reasoningEffort
+                      return copy
+                    }
+                    return { ...item, reasoningEffort: next }
+                  }))
+                },
+              },
+                h('option', { value: '' }, t('pinsDefaultEffort')),
+                efforts.map(level => h('option', { key: level.id, value: level.id }, level.name)))),
+            found === null
+              ? h('span', { className: 'ckctl-pins-missing' }, t('pinsMissing'))
+              : null),
+          h('div', { className: 'ckctl-row-actions' },
+            h('button', {
+              type: 'button', className: 'ckctl-btn',
+              disabled: index === 0, 'aria-label': t('pinsUp'),
+              onClick: () => { move(index, -1) },
+            }, '↑'),
+            h('button', {
+              type: 'button', className: 'ckctl-btn',
+              disabled: index === rows.length - 1, 'aria-label': t('pinsDown'),
+              onClick: () => { move(index, 1) },
+            }, '↓'),
+            h('button', {
+              type: 'button', className: 'ckctl-btn',
+              'aria-label': t('pinsRemove'),
+              onClick: () => { remove(index) },
+            }, '×')))
+      }
+
+      return h('div', { className: 'ckctl-nested' },
+        h('div', { className: 'ckctl-pins-head' },
+          h('span', { className: 'ckctl-option-label' }, t('pinsTitle')),
+          h('span', { className: 'ckctl-pins-count' },
+            t('pinsCount', { count: String(rows.length), max: String(MAX_QUICK_PICKS) }))),
+        h('div', { className: 'ckctl-pins-head' },
+          h('span', { className: 'ckctl-row-desc' },
+            t('pinsHint', { max: String(MAX_QUICK_PICKS) }))),
+        error === '' ? null : h('p', { className: 'ckctl-pins-missing', role: 'alert' }, error),
+        catalogFailed ? h(HintRow, { text: t('pinsCatalogFailed') }) : null,
+        draft === null
+          ? h(HintRow, { text: t('pinsLoading') })
+          : rows.length === 0
+            ? h(HintRow, { text: t('pinsEmpty') })
+            : h('div', { className: 'ckctl-pins-list' }, rows.map(renderRow)),
+        h('div', { className: 'ckctl-pins-footer' },
+          h('button', {
+            type: 'button', className: 'ckctl-btn',
+            disabled: busy || draft === null || groups === null || groups.length === 0
+              || rows.length >= MAX_QUICK_PICKS,
+            onClick: add,
+          }, t('pinsAdd')),
+          h('button', {
+            type: 'button', className: 'ckctl-btn ckctl-btn-primary',
+            disabled: busy || !dirty,
+            onClick: save,
+          }, busy ? t('pinsSaving') : t('pinsSave')),
+          h('button', {
+            type: 'button', className: 'ckctl-btn',
+            disabled: busy || !dirty,
+            onClick: reset,
+          }, t('pinsReset')),
+          rows.length >= MAX_QUICK_PICKS
+            ? h('span', { className: 'ckctl-row-meta' }, t('pinsFull', { max: String(MAX_QUICK_PICKS) }))
+            : null))
     }
 
     
@@ -6742,7 +7397,7 @@ modules.set('ckControl', ckControl);
     const DEFAULT_FLAGS = {
       turnChime: true, promptQuickfill: true, tokenUsage: true, skillsManager: true,
       mcpConsole: true, psInventory: true, openingInjections: true,
-      modelSelector: true, ckControl: true,
+      modelSelector: true, modelQuickPick: true, ckControl: true,
     }
     function readFlags() {
       try {

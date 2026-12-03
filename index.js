@@ -18,6 +18,7 @@ import { apply as applyMcpConsole, inject as injectMcpConsole } from './plugins/
 import { apply as applyPsInventory, inject as injectPsInventory } from './plugins/ps-inventory/index.js'
 import { apply as applyOpeningInjections, inject as injectOpeningInjections } from './plugins/opening-injections/index.js'
 import { apply as applyModelBrowser, inject as injectModelBrowser } from './plugins/model-selector-bigger/index.js'
+import { apply as applyModelQuickPick, inject as injectModelQuickPick } from './plugins/model-quickpick/index.js'
 import { apply as applyPanel, inject as injectPanel } from './plugins/ck-control/index.js'
 
 /**
@@ -38,6 +39,7 @@ const DEFAULTS = Object.freeze({
   psInventory: true,
   openingInjections: true,
   modelSelector: true,
+  modelQuickPick: true,
   ckControl: true,
 })
 
@@ -55,6 +57,7 @@ const FEATURE_MODULES = Object.freeze([
   { id: 'ps-inventory', flag: 'psInventory', inject: injectPsInventory, apply: applyPsInventory },
   { id: 'opening-injections', flag: 'openingInjections', inject: injectOpeningInjections, apply: applyOpeningInjections },
   { id: 'model-selector-bigger', flag: 'modelSelector', inject: injectModelBrowser, apply: applyModelBrowser },
+  { id: 'model-quickpick', flag: 'modelQuickPick', inject: injectModelQuickPick, apply: applyModelQuickPick },
   { id: 'ck-control', flag: 'ckControl', inject: injectPanel, apply: applyPanel },
 ])
 

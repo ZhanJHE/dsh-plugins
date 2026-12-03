@@ -1,0 +1,19 @@
+{
+  "name": "@local/model-quickpick",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A row of pinned model + reasoning-effort chips above the composer in a New Session; the control panel edits the pinned list.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ]
+}

@@ -1,6 +1,6 @@
 # ZhanJH的插件包 — 单 bundle、单 Loader 行。
 #
-# 所有功能都在本包内，由 index.js 统一装配。config 的 9 个 boolean 是逐功能
+# 所有功能都在本包内，由 index.js 统一装配。config 的 10 个 boolean 是逐功能
 # 开关，控制面板通过 configEditor 改写；普通字段改动触发 Loader 热重载，
 # apply(ctx, config) 按新开关重新装配。省略的键走 index.js 的默认值。
 
@@ -16,4 +16,5 @@
         psInventory: true
         openingInjections: true
         modelSelector: true
+        modelQuickPick: true
         ckControl: true

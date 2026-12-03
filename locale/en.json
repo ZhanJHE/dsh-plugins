@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "ZhanJH plugin suite",
-    "description": "One bundle for 9 local plugins, with a single install and upgrade path. A sidebar panel toggles each plugin.",
+    "description": "One bundle for 10 local plugins, with a single install and upgrade path. A sidebar panel toggles each plugin.",
     "detail": "docs/DETAIL.md"
   }
 }
