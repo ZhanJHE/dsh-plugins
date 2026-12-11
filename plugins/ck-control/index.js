@@ -36,6 +36,8 @@ const CONFIG_KEY_OF = Object.freeze({
   'token-usage': 'tokenUsage',
   'skills-manager': 'skillsManager',
   'mcp-console': 'mcpConsole',
+  'skill-pack': 'skillPack',
+  'mcp-pack': 'mcpPack',
   'ps-inventory': 'psInventory',
   'opening-injections': 'openingInjections',
   'model-selector-bigger': 'modelSelector',

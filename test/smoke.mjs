@@ -112,6 +112,21 @@ for (const module of MODULES) {
 check(MODULES.length === FEATURES.filter(feature => feature.id !== 'ck-control').length,
   `togglable modules: got ${MODULES.length}, contract ${FEATURES.filter(feature => feature.id !== 'ck-control').length}`)
 
+// 6b2. ck-control's Host and Client CONFIG_KEY_OF maps must cover every
+// togglable module with the contract's flag. A missing key shows the module as
+// disabled and rejects its toggle with 400, so the maps are checked against the
+// contract, not against a copied list.
+for (const [label, file] of [['Host', 'plugins/ck-control/index.js'], ['Client', 'plugins/ck-control/client.js']]) {
+  const source = readText(file)
+  const mapBody = /CONFIG_KEY_OF\s*=\s*(?:Object\.freeze\()?\{([\s\S]*?)\}/u.exec(source)?.[1]
+  check(mapBody !== undefined, `ck-control ${label} declares CONFIG_KEY_OF`)
+  const pairs = new Map([...(mapBody ?? '').matchAll(/'([^']+)'\s*:\s*'([^']+)'/gu)].map(match => [match[1], match[2]]))
+  for (const module of MODULES) {
+    check(pairs.get(module.id) === featureIdToFlag[module.id],
+      `ck-control ${label} maps ${module.id} to ${featureIdToFlag[module.id]} (got ${pairs.get(module.id) ?? 'none'})`)
+  }
+}
+
 // Strip // and /* */ comments without touching string literals, so a mention in a
 // comment can never satisfy a source assertion.
 const stripComments = source => {

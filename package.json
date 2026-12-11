@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "ZhanJH的插件包 — 10 个本地 DSH 插件合并成的单个 bundle。",
+  "description": "ZhanJH的插件包 — 12 个本地 DSH 插件合并成的单个 bundle。",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ZhanJHE/dsh-plugins.git"
