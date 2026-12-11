@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 13
+export const CONTRACT_VERSION = 14
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -56,8 +56,6 @@ export const FEATURES = Object.freeze([
   { id: 'mcp-pack', dir: 'mcp-pack', flag: 'mcpPack', default: true },
   { id: 'ps-inventory', dir: 'ps-inventory', flag: 'psInventory', default: true },
   { id: 'opening-injections', dir: 'opening-injections', flag: 'openingInjections', default: true },
-  { id: 'model-selector-bigger', dir: 'model-selector-bigger', flag: 'modelSelector', default: true },
-  { id: 'model-quickpick', dir: 'model-quickpick', flag: 'modelQuickPick', default: true },
   { id: 'ck-control', dir: 'ck-control', flag: 'ckControl', default: true },
 ])
 
@@ -111,15 +109,6 @@ export const SUBPACKAGES = Object.freeze([
       'request/header header.system/tools', 'request/context contextWindow',
       'assistant/message usage', 'compaction/prune|start|summary|end',
       'agent/inbox/spliced', 'tool/call', 'tool/result'],
-  },
-  {
-    id: 'model-selector-bigger', dir: 'model-selector-bigger', client: true, disabled: false, togglable: true,
-    surfaces: ['conversation.input.model slot', 'modelDirectories service', 'shell.overlay slot'],
-  },
-  {
-    id: 'model-quickpick', dir: 'model-quickpick', client: true, disabled: false, togglable: true,
-    surfaces: ['conversation.input.dock slot', 'modelDirectories service', 'remote.session.modelCatalog',
-      'secure route /dsh-model-quickpick', 'DSH_HOME quickpick JSON store', 'ck-control panel bridge'],
   },
   {
     id: 'ck-control', dir: 'ck-control', client: true, disabled: false, togglable: false,

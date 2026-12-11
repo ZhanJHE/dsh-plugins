@@ -1,6 +1,6 @@
 {
   "name": "@local/opening-injections",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Context insights for the open Session: opening injections, a per-step context timeline, category composition, compaction events and tool schema costs, all read from the local Session log.",

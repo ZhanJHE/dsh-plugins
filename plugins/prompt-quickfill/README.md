@@ -40,7 +40,7 @@
 
 ## 开关
 
-根包 config 的 `promptQuickfill`（默认 `true`）。控制面板「插件包设置」里可关；关闭后 Host 路由与 Client 按钮同时卸载，存储文件保留。
+根包 config 的 `promptQuickfill`（默认 `true`）。控制面板「插件包选项」里可关；关闭后 Host 路由与 Client 按钮同时卸载，存储文件保留。
 
 ## 测试
 
