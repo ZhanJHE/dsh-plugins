@@ -1,6 +1,6 @@
 {
   "name": "@local/skills-manager",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "技能管理面板：浏览、切换与打开技能，并管理自定义技能根目录。",

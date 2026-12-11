@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Quick model picks">
-  <rect width="64" height="64" rx="14" fill="#0f766e"/>
-  <rect x="12" y="18" width="22" height="10" rx="5" fill="#ffffff" opacity="0.92"/>
-  <rect x="12" y="32" width="30" height="10" rx="5" fill="#ffffff" opacity="0.62"/>
-  <path d="M46 30l2.4 5.6L54 38l-5.6 2.4L46 46l-2.4-5.6L38 38l5.6-2.4z" fill="#fbbf24"/>
-</svg>

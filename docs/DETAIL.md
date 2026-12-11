@@ -4,10 +4,10 @@
 
 ## 功能
 
-一个 npm 包、一个 Loader 行、一个 Host 入口、一个 Client 入口。12 个功能模块的源码放在 `plugins/`，Host 半边由根 `index.js` 按本行 config 装配，Client 半边由根 `client.js` 合并为一个 factory。技能与 MCP 服务器的数据文件也在包内：`skills/` 与 `mcp/`。
+一个 npm 包、一个 Loader 行、一个 Host 入口、一个 Client 入口。10 个功能模块的源码放在 `plugins/`，Host 半边由根 `index.js` 按本行 config 装配，Client 半边由根 `client.js` 合并为一个 factory。技能与 MCP 服务器的数据文件也在包内：`skills/` 与 `mcp/`。
 
-- 侧栏「插件包设置」：逐功能开关、插件包更新提醒、模型快捷项编辑。
-- 其余 11 个功能各自提供独立入口：回合结束提醒、快捷提示词、token 统计、Skills 管理、MCP 管理、仓库技能包、仓库 MCP 包、PowerShell 盘点、上下文洞察、模型选择大窗口、新对话模型快捷项。
+- 侧栏「插件包选项」：逐功能开关、插件包更新提醒。
+- 其余 9 个功能各自提供独立入口：回合结束提醒、快捷提示词、token 统计、Skills 管理、MCP 管理、仓库技能包、仓库 MCP 包、PowerShell 盘点、上下文洞察。
 
 ## 技能包与 MCP 包
 

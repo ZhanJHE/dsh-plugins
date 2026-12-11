@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Plugin bundle settings",
-    "description": "Sidebar settings panel with a multi-level list of global settings, per-plugin switches and settings, and suite update checks."
+    "title": "Plugin bundle options",
+    "description": "Sidebar options panel with a multi-level list of global options, per-plugin switches and settings, and suite update checks."
   }
 }

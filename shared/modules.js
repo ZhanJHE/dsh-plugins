@@ -62,19 +62,6 @@ export const MODULES = Object.freeze([
     description: '会话上下文面板：开局注入、上下文时间线、逐步骤构成、压缩与工具占用。',
     options: [],
   },
-  {
-    id: 'model-selector-bigger',
-    name: '模型浏览器',
-    description: '按提供商分组的模型浏览器，替换紧凑菜单。',
-    options: [],
-  },
-  {
-    id: 'model-quickpick',
-    name: '模型快捷项',
-    description: '新对话输入框上方的一排「模型 + 思考强度」快捷按钮；在这里固定最多 6 个组合。',
-    editor: 'model-quickpicks',
-    options: [],
-  },
 ])
 
 export function entryIdOf(id) {

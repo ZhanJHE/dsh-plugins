@@ -1,5 +1,16 @@
 # 变更记录
 
+## 0.3.0 — 移除模型浏览器与模型快捷项，面板改名「插件包选项」
+
+- 删除 `model-selector-bigger` 与 `model-quickpick` 两个子包（目录已送回收站）。功能数 12→10，可切换 11→9，Client 模块 10→8。根 `index.js` 删对应 import/FEATURE_MODULES/DEFAULTS；patch 删 `modelSelector`、`modelQuickPick` 两个 flag；`shared/modules.js` 删两条目；`shared/catalog.js` 删两条 TOUCHPOINTS 与 4 个 input 槽目录项；`dsh.client.inject` 删 `@deepseek-ai/dsh-client-ui-model-selection`（两个被删模块是唯一使用者）。
+- `ck-control` 面板删除快捷项编辑器（`QUICK_PICKS` 桥、pins 文案与 CSS、editor 渲染分支、`useSyncExternalStore`）；Host/Client `CONFIG_KEY_OF` 与 DEFAULTS 各删两条。
+- 面板改名：「插件包设置」→「插件包选项」（en: Plugin bundle options），「全局设置」→「全局选项」；smoke 标题断言同步。
+- 合并 Client 重新生成（8 模块）；test 链删 2 个 model-quickpick 测试；control-api mock 按新清单调整。
+- 契约升到 v14，本条即 `架构契约` v14 的变更记录；README、docs/DETAIL、locale、market 索引、模块结构、升级检查表、架构审计、测试基线、功能总览同步。
+- 用户数据 `$DSH_HOME/ck-plugin-suite/model-quickpicks.json` 保留不删。
+- market 索引版本随根包升到 0.3.0；commit 固定与 tag 在发布流程更新（功能总览 D3）。
+- 后续批次已定稿：0.4.0 子代理模型指定、0.5.0 智能体记忆，见 [详细方案-子代理模型与记忆.md](详细方案-子代理模型与记忆.md)。
+
 ## 面板开关映射修复与功能总览（未发布，版本号维持 0.2.0）
 
 - 修复 `ck-control` Host 与 Client 的 `CONFIG_KEY_OF` 缺 `skill-pack`/`mcp-pack` 映射：面板此前把两者显示为关闭，开关请求返回 400「Unknown module」。补齐两条映射，重新生成合并 Client（`npm run build:client`）。

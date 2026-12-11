@@ -14,7 +14,7 @@ const check = (ok, message) => { if (!ok) failures.push(message) }
 const flags = {
   turnChime: true, promptQuickfill: true, tokenUsage: true,
   skillsManager: true, mcpConsole: true, psInventory: true, openingInjections: true,
-  modelSelector: true, ckControl: true,
+  ckControl: true,
 }
 const calls = []
 const settingCalls = []
@@ -27,7 +27,6 @@ const ID_TO_KEY = {
   'turn-chime': 'turnChime', 'prompt-quickfill': 'promptQuickfill',
   'token-usage': 'tokenUsage', 'skills-manager': 'skillsManager', 'mcp-console': 'mcpConsole',
   'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
-  'model-selector-bigger': 'modelSelector',
 }
 globalThis.fetch = async () => ({
   ok: true,

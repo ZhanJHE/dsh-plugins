@@ -90,7 +90,7 @@ check(control.includes("'prompt-quickfill': 'promptQuickfill'"), 'control Host m
 check(control.includes("'settings'"), 'control Host injects settings')
 check(control.includes('settings.update'), 'control Host writes settings')
 const controlClient = readText('plugins/ck-control/client.js')
-check(controlClient.includes("title: '插件包设置'"), 'control Client title is 插件包设置')
+check(controlClient.includes("title: '插件包选项'"), 'control Client title is 插件包选项')
 check(controlClient.includes('ckctl-module-row') && controlClient.includes('ckctl-nested'),
   'control Client uses a multi-level list')
 check(!controlClient.includes('aria-expanded'), 'control Client has no collapsible rows')
