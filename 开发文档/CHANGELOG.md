@@ -1,5 +1,12 @@
 # 变更记录
 
+## 面板开关映射修复与功能总览（未发布，版本号维持 0.2.0）
+
+- 修复 `ck-control` Host 与 Client 的 `CONFIG_KEY_OF` 缺 `skill-pack`/`mcp-pack` 映射：面板此前把两者显示为关闭，开关请求返回 400「Unknown module」。补齐两条映射，重新生成合并 Client（`npm run build:client`）。
+- smoke 新增 6b2：Host/Client 两张 `CONFIG_KEY_OF` 逐模块对照契约 FEATURES 的 flag，覆盖全部可切换模块，防止再漏。
+- 修正根 `package.json` description 与 `cordis.patch.yml` 注释的功能计数 10→12。
+- 新增 [功能总览.md](功能总览.md) 作为功能协商与改动的基线文档：先改文档再改代码。待办 D3 记录在文档 §4：market 索引 0.2.0 仍指向 `127536e`，发布前需更新 commit 并打 tag。
+
 ## 0.2.0 — 仓库技能包与 MCP 包
 
 把本机的技能与 MCP 服务器迁进仓库，仓库成为两者的唯一来源。

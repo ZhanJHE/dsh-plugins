@@ -67,7 +67,7 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 - `architecture/contract.mjs`：唯一架构契约；子包清单、敏感面和豁免理由都在这里。
 - `audit/`：零依赖架构审计。规则与基线见 [开发文档/架构审计.md](开发文档/架构审计.md)。
 - `scripts/`：版本同步、合并 Client 生成器 `merge-clients.mjs`（`npm run build:client`）、技能导入与校验 `import-skills.mjs` / `check-skills.mjs`、打包清单与 profile 校验。
-- `开发文档/`：模块结构、升级检查表、架构审计、测试基线、变更记录。
+- `开发文档/`：模块结构、升级检查表、架构审计、测试基线、变更记录。[功能总览.md](开发文档/功能总览.md) 是全部功能的基线文档，功能协商与改动以它为准：先改文档，再改代码。
 - `test/`：结构检查、控制 API mock、目录漂移与凭据迁移检查。`npm test` 跑 smoke + control-api + catalog + credentials + cache + audit + versions + inject + lifecycle + auto-update + 各子包分支测试（含 `skill-pack`、`mcp-pack`）+ 技能包校验 + 合并 Client + 架构审计；可选入口 `npm run test:smoke`、`npm run test:api`、`npm run test:catalog`、`npm run test:credentials`、`npm run test:parity`（parity 需要 DSH 提供 persistence 桥接，拿不到就报 UNVERIFIED）、`npm run skills:check`，审计入口为 `npm run audit` 与 `npm run audit:strict`。
 
 根包是唯一的 Loader 行，也是唯一的 Client 入口（`id` 等于包名 `@local/ck-plugin-suite`）。12 个功能模块在 `plugins/*` 是源码组织单元，不是独立的 package 或 client；它们的 `package.json` 只保留审计与文档需要的字段，`dsh.client` 与 `exports["./client"]` 已移除。
