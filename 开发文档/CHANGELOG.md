@@ -1,5 +1,16 @@
 # 变更记录
 
+## 0.4.0 — 子代理模型指定（工作树，待发布）
+
+- 新增 `subagent-model` Host-only 子包与 `subagentModel` 功能开关。控制面板可选择提供商、模型与思考强度；所有新建、fork 和冷恢复的子代理通过 `agent.model.select()` 固定到该路由，模型侧委派工具接口保持不变。
+- 新增 `$DSH_HOME/ck-plugin-suite/subagent-model.json` 版本 1 存储，采用临时文件 + rename 原子写、串行保存和损坏文件拒绝覆盖；保存前用 `llm.resolveCallConfig()` 预检路由。
+- 新增 `/ck-suite/subagent-model` 与 `/ck-suite/subagent-model/catalog` 鉴权路由，原生 `subagent-model-selection-settings` 授权与固定路由同步，并保存/恢复启用前的授权值。
+- `architecture/contract.mjs` 升到契约 v15，`shared/modules.js`、`shared/catalog.js`、根 `index.js`、patch、控制面板 Host/Client 与合并 Client 同步新增模块。
+- 根包升到 0.4.0，11 个子包版本通过 `npm run version:sync` 对齐；功能总览、README 与 0.4.0 的模块计数同步。
+- 新增 `plugins/subagent-model/test/store.mjs` 与 `test/wiring.mjs`，覆盖存储、路由、授权同步、并发保存、损坏保护、创建/恢复与存活子代理同步。
+- 本次验证：`npm run build:client`、两个 subagent-model 定向测试、`node test/smoke.mjs`、`node test/control-api.mjs`、`node test/versions.mjs` 与完整 `npm test` 均通过。
+- 本条是 `架构契约` v15 的变更记录；市场索引的 0.4.0 版本与 commit 仍需发布流程补写，未在本地工作树自动发布。
+
 ## 0.3.0 — 移除模型浏览器与模型快捷项，面板改名「插件包选项」
 
 - 删除 `model-selector-bigger` 与 `model-quickpick` 两个子包（目录已送回收站）。功能数 12→10，可切换 11→9，Client 模块 10→8。根 `index.js` 删对应 import/FEATURE_MODULES/DEFAULTS；patch 删 `modelSelector`、`modelQuickPick` 两个 flag；`shared/modules.js` 删两条目；`shared/catalog.js` 删两条 TOUCHPOINTS 与 4 个 input 槽目录项；`dsh.client.inject` 删 `@deepseek-ai/dsh-client-ui-model-selection`（两个被删模块是唯一使用者）。

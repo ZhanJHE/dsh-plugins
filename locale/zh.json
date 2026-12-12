@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "ZhanJH的插件包",
-    "description": "把 10 个本地插件合并为一个 bundle，统一安装与升级；同时随包携带技能库与 MCP 服务器目录。侧栏面板可逐个子包开关。",
+    "description": "把 11 个本地插件合并为一个 bundle，统一安装与升级；同时随包携带技能库与 MCP 服务器目录。侧栏面板可逐个子包开关。",
     "detail": "docs/DETAIL.md"
   }
 }

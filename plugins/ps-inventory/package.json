@@ -1,6 +1,6 @@
 {
   "name": "@local/ps-inventory",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "PowerShell 环境清单：在左侧栏入口统计本机命令、模块、PATH、工具与已安装包。",

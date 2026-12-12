@@ -1,0 +1,13 @@
+{
+  "name": "@local/subagent-model",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "子代理模型指定：所有子代理固定使用面板指定的模型与思考强度，不改模型侧工具接口。",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js"
+  ]
+}

@@ -78,7 +78,7 @@ const flagsBlock = `
     const DEFAULT_FLAGS = {
       turnChime: true, promptQuickfill: true, tokenUsage: true, skillsManager: true,
       mcpConsole: true, psInventory: true, openingInjections: true,
-      ckControl: true,
+      subagentModel: true, ckControl: true,
     }
     function readFlags() {
       try {
