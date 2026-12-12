@@ -42,6 +42,7 @@ export const EVENT_TYPES = Object.freeze({
   compactionSummary: 'compaction/summary',
   compactionEnd: 'compaction/end',
   modelSelection: 'model/selection',
+  agentCreated: 'agent/created',
   sessionEvent: 'session/event',
   sessionDisposed: 'session/disposed',
 })
@@ -84,6 +85,8 @@ export const SERVICE_METHODS = Object.freeze({
   sessionQuery: ['listEvents', 'listSessions', 'readSession', 'readTitle'],
   skills: ['registerProvider'],
   mcpManager: ['list', 'register', 'restart', 'probe'],
+  llm: ['listProviders', 'listModels', 'resolveModelInfo', 'resolveCallConfig'],
+  agents: ['list'],
 })
 
 /** Internal seams with no stability promise. Isolate them in compat.js. */
@@ -108,5 +111,6 @@ export const TOUCHPOINTS = Object.freeze([
   { plugin: 'skill-pack', surfaces: ['skills.registerProvider', 'BUNDLED_SKILL_RANK 600', 'skills/ pack root', 'frontmatter contract'] },
   { plugin: 'mcp-pack', surfaces: ['mcpManager.register', 'mcp/servers.json', 'credential templates'] },
   { plugin: 'ps-inventory', surfaces: ['PowerShell execFile / PATH', 'webServer route'] },
+  { plugin: 'subagent-model', surfaces: ['agent/created event', 'agent.model.select model seat', 'subagent-model-selection-settings namespace', 'llm.resolveCallConfig preflight', 'DSH_HOME subagent-model JSON store', 'secure route /ck-suite/subagent-model'] },
   { plugin: 'ck-control', surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'raw GitHub index fetch', 'pluginManager.updateBundle'] },
 ])

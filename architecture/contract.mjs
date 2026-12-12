@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 14
+export const CONTRACT_VERSION = 15
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -56,6 +56,7 @@ export const FEATURES = Object.freeze([
   { id: 'mcp-pack', dir: 'mcp-pack', flag: 'mcpPack', default: true },
   { id: 'ps-inventory', dir: 'ps-inventory', flag: 'psInventory', default: true },
   { id: 'opening-injections', dir: 'opening-injections', flag: 'openingInjections', default: true },
+  { id: 'subagent-model', dir: 'subagent-model', flag: 'subagentModel', default: true },
   { id: 'ck-control', dir: 'ck-control', flag: 'ckControl', default: true },
 ])
 
@@ -109,6 +110,11 @@ export const SUBPACKAGES = Object.freeze([
       'request/header header.system/tools', 'request/context contextWindow',
       'assistant/message usage', 'compaction/prune|start|summary|end',
       'agent/inbox/spliced', 'tool/call', 'tool/result'],
+  },
+  {
+    id: 'subagent-model', dir: 'subagent-model', client: false, disabled: false, togglable: true,
+    surfaces: ['agent/created event', 'agent.model.select model seat', 'subagent-model-selection-settings namespace',
+      'llm.resolveCallConfig preflight', 'DSH_HOME subagent-model JSON store', 'secure route /ck-suite/subagent-model'],
   },
   {
     id: 'ck-control', dir: 'ck-control', client: true, disabled: false, togglable: false,

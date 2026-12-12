@@ -19,6 +19,7 @@ import { apply as applySkillPack, inject as injectSkillPack } from './plugins/sk
 import { apply as applyMcpPack, inject as injectMcpPack } from './plugins/mcp-pack/index.js'
 import { apply as applyPsInventory, inject as injectPsInventory } from './plugins/ps-inventory/index.js'
 import { apply as applyOpeningInjections, inject as injectOpeningInjections } from './plugins/opening-injections/index.js'
+import { apply as applySubagentModel, inject as injectSubagentModel } from './plugins/subagent-model/index.js'
 import { apply as applyPanel, inject as injectPanel } from './plugins/ck-control/index.js'
 
 /**
@@ -40,6 +41,7 @@ const DEFAULTS = Object.freeze({
   mcpPack: true,
   psInventory: true,
   openingInjections: true,
+  subagentModel: true,
   ckControl: true,
 })
 
@@ -58,6 +60,7 @@ const FEATURE_MODULES = Object.freeze([
   { id: 'mcp-pack', flag: 'mcpPack', inject: injectMcpPack, apply: applyMcpPack },
   { id: 'ps-inventory', flag: 'psInventory', inject: injectPsInventory, apply: applyPsInventory },
   { id: 'opening-injections', flag: 'openingInjections', inject: injectOpeningInjections, apply: applyOpeningInjections },
+  { id: 'subagent-model', flag: 'subagentModel', inject: injectSubagentModel, apply: applySubagentModel },
   { id: 'ck-control', flag: 'ckControl', inject: injectPanel, apply: applyPanel },
 ])
 

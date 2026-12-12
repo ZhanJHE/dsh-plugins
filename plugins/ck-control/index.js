@@ -40,11 +40,13 @@ const CONFIG_KEY_OF = Object.freeze({
   'mcp-pack': 'mcpPack',
   'ps-inventory': 'psInventory',
   'opening-injections': 'openingInjections',
+  'subagent-model': 'subagentModel',
 })
 
 const DEFAULTS = Object.freeze({
   turnChime: true, promptQuickfill: true, tokenUsage: true,
   skillsManager: true, mcpConsole: true, psInventory: true, openingInjections: true,
+  subagentModel: true,
 })
 
 function isFeatureEnabled(config, key) {

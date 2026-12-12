@@ -1,6 +1,6 @@
 {
   "name": "@local/skill-pack",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "仓库技能包：把 skills/ 目录注册成 DSH 的技能提供者。",

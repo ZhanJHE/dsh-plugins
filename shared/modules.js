@@ -62,6 +62,13 @@ export const MODULES = Object.freeze([
     description: '会话上下文面板：开局注入、上下文时间线、逐步骤构成、压缩与工具占用。',
     options: [],
   },
+  {
+    id: 'subagent-model',
+    name: '子代理模型',
+    description: '所有子代理（含 fork）固定使用在这里指定的模型与思考强度；模型侧工具接口不变。',
+    editor: 'subagent-model',
+    options: [],
+  },
 ])
 
 export function entryIdOf(id) {

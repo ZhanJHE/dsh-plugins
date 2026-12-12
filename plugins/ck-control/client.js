@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
     const NS = 'ck-control'
     const PANEL_KEY = 'ck-control'
     const API = '/ck-suite/modules'
+    const SA_API = '/ck-suite/subagent-model'
 
     // Module id -> merged root config key (kept in step with ck-control/index.js).
     const CONFIG_KEY_OF = {
@@ -28,6 +29,7 @@ window.__ModuleLoader__.load({
       'skills-manager': 'skillsManager', 'mcp-console': 'mcpConsole',
       'skill-pack': 'skillPack', 'mcp-pack': 'mcpPack',
       'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
+      'subagent-model': 'subagentModel',
     }
 
     const DICT = {
@@ -68,6 +70,22 @@ window.__ModuleLoader__.load({
         updateErrHttp: 'Update check failed (HTTP {status}).',
         updateErrIndex: 'The remote version index is invalid.',
         updateErrGeneric: 'Update check failed.',
+        saTitle: 'Subagent model',
+        saHint: 'Every subagent (spawn and fork) uses the pinned model and reasoning effort. Delegation tool schemas stay unchanged.',
+        saEnable: 'Override subagent model',
+        saProvider: 'Provider',
+        saModel: 'Model',
+        saEffort: 'Reasoning effort',
+        saDefaultEffort: 'Model default',
+        saLoading: 'Loading the subagent model pin…',
+        saLoadFailed: 'The subagent model pin or catalog could not be loaded. Reopen this panel to retry.',
+        saDisabled: 'Feature is off. Turn the switch above on to edit the pin.',
+        saMissing: 'The pinned route is not in the current catalog.',
+        saSaved: 'Subagent model saved.',
+        saSynced: '{count} live subagent(s) synced.',
+        saSaveFailed: 'The subagent model pin was not saved. Please retry.',
+        saSelectProvider: 'Select a provider',
+        saSelectModel: 'Select a model',
       },
       zh: {
         title: '插件包选项',
@@ -106,6 +124,22 @@ window.__ModuleLoader__.load({
         updateErrHttp: '检查更新失败（HTTP {status}）。',
         updateErrIndex: '远端版本索引无效。',
         updateErrGeneric: '检查更新失败。',
+        saTitle: '子代理模型',
+        saHint: '所有子代理（含 fork）固定使用指定的模型与思考强度；模型侧委派工具接口不变。',
+        saEnable: '启用子代理模型覆写',
+        saProvider: '提供商',
+        saModel: '模型',
+        saEffort: '思考强度',
+        saDefaultEffort: '模型默认',
+        saLoading: '正在读取子代理模型配置…',
+        saLoadFailed: '子代理模型配置或模型目录加载失败。重新打开本面板后重试。',
+        saDisabled: '功能已关闭。打开上面的开关后再编辑固定路由。',
+        saMissing: '当前固定的路由不在模型目录中。',
+        saSaved: '子代理模型已保存。',
+        saSynced: '已同步 {count} 个运行中子代理。',
+        saSaveFailed: '子代理模型未保存，请重试。',
+        saSelectProvider: '选择提供商',
+        saSelectModel: '选择模型',
       },
     }
 
@@ -164,6 +198,9 @@ window.__ModuleLoader__.load({
 .ckctl-switch[disabled]{opacity:.5;cursor:default}
 .ckctl-knob{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-label-secondary,#9aa0aa);transition:transform .15s,background .15s}
 .ckctl-switch[aria-checked="true"] .ckctl-knob{transform:translateX(14px);background:var(--dsw-alias-bg-base,#1f2024)}
+.ckctl-select{max-width:220px;padding:5px 7px;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));border-radius:4px;background:var(--dsw-alias-bg-base,transparent);color:inherit;font:inherit;font-size:12px}
+.ckctl-sa-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px 0}
+.ckctl-sa-footer{display:flex;align-items:center;gap:8px;padding:8px 10px}
 `
 
     function Switch({ checked, disabled, onChange, label }) {
@@ -451,9 +488,172 @@ window.__ModuleLoader__.load({
                   h('div', { key: 'actions', className: 'ckctl-row-actions' }, control),
                 ])
               })),
+              module.editor === 'subagent-model'
+                ? h(SubagentModelEditor, { key: 'editor', module, t })
+                : null,
             ])
           })),
       ])
+    }
+
+    /** One explanatory line inside the nested list. */
+    function HintRow({ text }) {
+      return h('div', { className: 'ckctl-row ckctl-option-row' },
+        h('div', { className: 'ckctl-row-main' },
+          h('span', { className: 'ckctl-row-desc' }, text)))
+    }
+
+    /**
+     * The subagent model pin editor. Talks to the subagent-model Host routes
+     * directly; no Client bridge is involved because that module is Host-only.
+     */
+    function SubagentModelEditor({ module, t }) {
+      const [pin, setPin] = useState(null)
+      const [groups, setGroups] = useState(null)
+      const [draft, setDraft] = useState(null)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [loadFailed, setLoadFailed] = useState(false)
+
+      useEffect(() => {
+        if (!module.enabled) return undefined
+        let live = true
+        setLoadFailed(false)
+        Promise.all([
+          fetch(SA_API, { credentials: 'same-origin' }).then(response => response.json()),
+          fetch(`${SA_API}/catalog`, { credentials: 'same-origin' }).then(response => response.json()),
+        ]).then(([pinData, catalogData]) => {
+          if (!live) return
+          if (!pinData?.ok || !catalogData?.ok) { setLoadFailed(true); return }
+          const next = {
+            enabled: pinData.pin?.enabled === true,
+            provider: pinData.pin?.provider ?? '',
+            model: pinData.pin?.model ?? '',
+            reasoningEffort: pinData.pin?.reasoningEffort ?? '',
+          }
+          setPin(next)
+          setDraft(current => current === null ? next : current)
+          setGroups(Array.isArray(catalogData.groups) ? catalogData.groups : [])
+        }, () => { if (live) setLoadFailed(true) })
+        return () => { live = false }
+      }, [module.enabled])
+
+      if (!module.enabled) {
+        return h('div', { className: 'ckctl-nested' }, h(HintRow, { text: t('saDisabled') }))
+      }
+      if (loadFailed) {
+        return h('div', { className: 'ckctl-nested' }, h(HintRow, { text: t('saLoadFailed') }))
+      }
+      if (draft === null || groups === null) {
+        return h('div', { className: 'ckctl-nested' }, h(HintRow, { text: t('saLoading') }))
+      }
+
+      const group = groups.find(item => item.id === draft.provider)
+      const model = group?.models.find(item => item.id === draft.model)
+      const efforts = model?.efforts ?? []
+      const missing = draft.enabled && draft.provider !== '' && draft.model !== ''
+        && (group === undefined || model === undefined)
+      const dirty = JSON.stringify(draft) !== JSON.stringify(pin)
+
+      const save = () => {
+        setBusy(true)
+        setError('')
+        setNotice('')
+        fetch(SA_API, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            action: 'save',
+            enabled: draft.enabled,
+            provider: draft.provider,
+            model: draft.model,
+            ...draft.reasoningEffort === '' ? {} : { reasoningEffort: draft.reasoningEffort },
+          }),
+        }).then(response => response.json()).then((data) => {
+          if (!data?.ok) {
+            setError(typeof data?.error === 'string' && data.error !== '' ? data.error : t('saSaveFailed'))
+            return
+          }
+          const next = {
+            enabled: data.pin?.enabled === true,
+            provider: data.pin?.provider ?? '',
+            model: data.pin?.model ?? '',
+            reasoningEffort: data.pin?.reasoningEffort ?? '',
+          }
+          setPin(next)
+          setDraft(next)
+          setNotice(data.liveSynced > 0
+            ? `${t('saSaved')} ${t('saSynced', { count: String(data.liveSynced) })}`
+            : t('saSaved'))
+        }, () => { setError(t('saSaveFailed')) }).then(() => { setBusy(false) }, () => { setBusy(false) })
+      }
+
+      return h('div', { className: 'ckctl-nested' },
+        h('div', { className: 'ckctl-sa-head' },
+          h('span', { className: 'ckctl-option-label' }, t('saTitle'))),
+        h('div', { className: 'ckctl-sa-head' },
+          h('span', { className: 'ckctl-row-desc' }, t('saHint'))),
+        error === '' ? null : h('p', { className: 'ckctl-row-warn', role: 'alert' }, error),
+        notice === '' ? null : h('p', { className: 'ckctl-ok', role: 'status' }, notice),
+        h('div', { className: 'ckctl-row ckctl-option-row' },
+          h('div', { className: 'ckctl-row-main' },
+            h('span', { className: 'ckctl-option-label' }, t('saEnable'))),
+          h('div', { className: 'ckctl-row-actions' },
+            h(Switch, {
+              checked: draft.enabled,
+              disabled: busy,
+              label: t('saEnable'),
+              onChange: () => setDraft(current => ({ ...current, enabled: !current.enabled })),
+            }))),
+        h('div', { className: 'ckctl-row ckctl-option-row' },
+          h('div', { className: 'ckctl-row-main' },
+            h('div', { className: 'ckctl-option-controls' },
+              h('select', {
+                className: 'ckctl-select',
+                value: draft.provider,
+                'aria-label': t('saProvider'),
+                disabled: busy || !draft.enabled,
+                onChange: (event) => {
+                  const provider = event.target.value
+                  setDraft(current => ({ ...current, provider, model: '', reasoningEffort: '' }))
+                },
+              },
+                h('option', { value: '' }, t('saSelectProvider')),
+                groups.map(item => h('option', { key: item.id, value: item.id }, item.name))),
+              h('select', {
+                className: 'ckctl-select',
+                value: draft.model,
+                'aria-label': t('saModel'),
+                disabled: busy || !draft.enabled || group === undefined,
+                onChange: (event) => {
+                  const nextModel = event.target.value
+                  setDraft(current => ({ ...current, model: nextModel, reasoningEffort: '' }))
+                },
+              },
+                h('option', { value: '' }, t('saSelectModel')),
+                (group?.models ?? []).map(item => h('option', { key: item.id, value: item.id }, item.name))),
+              h('select', {
+                className: 'ckctl-select',
+                value: draft.reasoningEffort,
+                'aria-label': t('saEffort'),
+                disabled: busy || !draft.enabled || efforts.length === 0,
+                onChange: (event) => {
+                  const effort = event.target.value
+                  setDraft(current => ({ ...current, reasoningEffort: effort }))
+                },
+              },
+                h('option', { value: '' }, t('saDefaultEffort')),
+                efforts.map(level => h('option', { key: level.id, value: level.id }, level.name)))),
+            missing ? h('span', { className: 'ckctl-row-warn' }, t('saMissing')) : null)),
+        h('div', { className: 'ckctl-sa-footer' },
+          h('button', {
+            type: 'button',
+            className: 'ckctl-btn ckctl-btn-primary',
+            disabled: busy || !dirty || (draft.enabled && (draft.provider === '' || draft.model === '')),
+            onClick: save,
+          }, busy ? t('saving') : t('save'))))
     }
 
     return {
