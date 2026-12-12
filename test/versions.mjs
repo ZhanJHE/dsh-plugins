@@ -2,6 +2,7 @@
  * Version policy check: every subpackage and the market index follow the root.
  * Run: node test/versions.mjs
  */
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,6 +25,16 @@ const index = readJson('market/index.json')
 for (const plugin of index.plugins ?? []) {
   for (const item of plugin.versions ?? []) {
     check(item.version === version, `market index version follows root: got ${item.version}, expected ${version}`)
+    const commit = item.source?.commit
+    check(/^[0-9a-f]{40}$/u.test(commit ?? ''), `market index commit is a full SHA: ${commit}`)
+    if (/^[0-9a-f]{40}$/u.test(commit ?? '')) {
+      try {
+        const resolved = execFileSync('git', ['rev-parse', commit], { cwd: root, encoding: 'utf8' }).trim()
+        check(resolved === commit, `market index commit resolves locally: ${commit}`)
+      } catch {
+        check(false, `market index commit resolves locally: ${commit}`)
+      }
+    }
   }
 }
 

@@ -13,10 +13,10 @@
  * All are fixed to that one directory; no request may name another path.
  */
 
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
-import { registerSecureRoute } from '../../shared/http.js'
+import { join } from 'node:path'
+import { dshHome } from '../../shared/compat.js'
+import { registerSecureRoute, sendJson } from '../../shared/http.js'
 import { buildContextReport, buildStepDetail } from './context.js'
 
 const ROUTE = '/dsh-opening-injections/inspect'
@@ -34,19 +34,6 @@ const LATER_LIMIT = 60
 
 /** Message sources that are not injections, so they stay out of the injection list. */
 const INPUT_KINDS = new Set(['user', 'model', 'tool', 'system-prompt'])
-
-/**
- * Send one JSON body.
- * @param res - Node response.
- * @param status - HTTP status code.
- * @param body - JSON-serializable body.
- */
-function sendJson(res, status, body) {
-  res.statusCode = status
-  res.setHeader('content-type', 'application/json; charset=utf-8')
-  res.setHeader('cache-control', 'no-store')
-  res.end(JSON.stringify(body))
-}
 
 /**
  * Join the text blocks of one message.
@@ -370,10 +357,7 @@ async function handleContext(ctx, req, res, cache) {
  *   `dsh-agent-instructions` resolves it.
  */
 function agentsFile() {
-  const home = typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME !== ''
-    ? process.env.DSH_HOME
-    : join(homedir(), '.dsh')
-  return join(home, 'AGENTS.md')
+  return join(dshHome(), 'AGENTS.md')
 }
 
 /**

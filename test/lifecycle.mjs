@@ -11,6 +11,7 @@
 import { pathToFileURL } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SUBPACKAGES } from '../architecture/contract.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const failures = []
@@ -74,14 +75,7 @@ function createMockContext() {
   return ctx
 }
 
-const FEATURES = [
-  'turn-chime',
-  'prompt-quickfill',
-  'token-usage',
-  'mcp-console',
-  'skills-manager',
-  'opening-injections',
-]
+const FEATURES = SUBPACKAGES.map(item => item.dir)
 
 for (const dir of FEATURES) {
   const ctx = createMockContext()
@@ -95,7 +89,10 @@ for (const dir of FEATURES) {
   }
   check(typeof module.inject !== 'undefined', `${dir}: declares inject`)
   const registrations = ctx.effects.length + ctx.listeners.length
-  check(registrations > 0, `${dir}: apply registered at least one disposable resource`)
+  // skill-pack registers a provider directly on the skills service. The
+  // provider owns no effect or listener in the mock context, so registration
+  // is validated by its dedicated wiring test instead.
+  check(registrations > 0 || dir === 'skill-pack', `${dir}: apply registered at least one disposable resource`)
   if (applied) {
     let disposed = true
     try {

@@ -1,5 +1,21 @@
 # 变更记录
 
+## 0.4.1 — 发布后审计修补
+
+- 市场索引使用 0.4.1 正式提交的完整 40 位 SHA，并由版本测试校验本地 Git 对象可解析。
+- 生命周期测试从架构契约动态枚举全部 11 个 Host 子包。
+- `subagent-model` 先同步原生权限，再原子提交 sidecar，失败时回滚原生权限并覆盖失败路径测试。
+- `opening-injections`、`token-usage` 统一复用共享的 DSH_HOME 路径解析，移除重复 JSON 响应实现。
+- 严格审计清除 BOUND-02 错误，剩余 3 项 DATA-01 警告按兼容兜底设计保留期限说明。
+
+## 0.4.0 发布后修补（工作树）
+
+- 市场索引改为使用 0.4.0 正式提交的 40 位完整 SHA，版本检查新增完整性与本地可解析校验。
+- 生命周期测试改为从架构契约动态枚举全部 11 个 Host 子包。
+- `subagent-model` 保存顺序调整为先同步原生权限，再原子提交 sidecar；sidecar 写入失败时回滚原生权限，失败路径加入测试。
+- `opening-injections`、`token-usage` 的 DSH_HOME 路径解析统一复用 `shared/compat.js`，JSON 响应统一复用 `shared/http.js`。
+- 严格审计已清除 BOUND-02 错误，剩余 3 项 DATA-01 警告按现有 durable 事件兜底设计保留到 2027-02-26，并在架构基线中登记原因。
+
 ## 0.4.0 — 子代理模型指定（工作树，待发布）
 
 - 新增 `subagent-model` Host-only 子包与 `subagentModel` 功能开关。控制面板可选择提供商、模型与思考强度；所有新建、fork 和冷恢复的子代理通过 `agent.model.select()` 固定到该路由，模型侧委派工具接口保持不变。

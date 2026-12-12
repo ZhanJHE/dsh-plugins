@@ -107,6 +107,13 @@ function settingsRow(ctx) {
   return undefined
 }
 
+function policyValueOf(row) {
+  return {
+    enabled: row?.value?.enabled === true,
+    allowedModels: Array.isArray(row?.value?.allowedModels) ? row.value.allowedModels : [],
+  }
+}
+
 /** Write the native authorization with one revision-conflict retry. */
 async function writeNativePolicy(ctx, value) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -296,10 +303,30 @@ export function apply(ctx) {
           throw publicError(`指定的模型路由不可用：${String(error?.message ?? error)}`)
         }
       }
-      const next = await persist({ ...pin, corrupt: undefined })
-      const backup = await syncNativePolicy(next)
-      if (backup !== next.nativePolicyBackup) {
-        await persist({ nativePolicyBackup: backup })
+      const previousStore = { ...store }
+      const previousPolicy = policyValueOf(settingsRow(ctx))
+      let next = { ...previousStore, ...pin, corrupt: undefined }
+      if (pin.enabled && next.nativePolicyBackup === null) {
+        next.nativePolicyBackup = previousPolicy
+      }
+      try {
+        // Change the native policy first. The sidecar is committed only after
+        // the external settings write succeeds, so a failed update leaves the
+        // previous durable state intact.
+        await syncNativePolicy(next)
+        next = await persist(next)
+      } catch (error) {
+        // If the sidecar write failed after the native update, restore the
+        // previous policy. A failed restore is surfaced and retried on the
+        // next activation through the unchanged sidecar state.
+        if (pin.enabled || previousStore.enabled) {
+          try {
+            await writeNativePolicy(ctx, previousPolicy)
+          } catch (rollbackError) {
+            console.error('[subagent-model] policy rollback failed:', rollbackError)
+          }
+        }
+        throw error
       }
       const liveSynced = next.enabled ? syncLiveAgents(ctx, next) : 0
       sendJson(res, 200, {

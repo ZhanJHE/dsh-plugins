@@ -6,15 +6,15 @@
  * 折叠，只读导入会留下低估历史，因此只保留端点注册表、丢弃会话桶，触发一次全量重扫。
  */
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { dshHome as resolveDshHome } from '../../shared/compat.js'
 import { SEP, dayKeyShift, dayKeyOf, entriesOf, toCount } from './scan.js'
 
 export const CACHE_VERSION = 11
 const LEGACY_VERSION = 7
 
 export function dshHome() {
-  return process.env.DSH_HOME || join(homedir(), '.dsh')
+  return resolveDshHome()
 }
 
 export function cacheFile(home = dshHome()) {

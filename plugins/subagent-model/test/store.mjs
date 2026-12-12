@@ -47,6 +47,7 @@ function makeCtx(options = {}) {
   let policyValue = { ...originalPolicy, allowedModels: [...originalPolicy.allowedModels] }
   const liveAgents = options.liveAgents ?? []
   const resolveImpl = options.resolveImpl ?? (async () => ({}))
+  const updateImpl = options.updateImpl
   const ctx = {
     effect(fn) { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose); return dispose },
     on(event, handler) { handlers[event] = handler; return () => {} },
@@ -61,6 +62,7 @@ function makeCtx(options = {}) {
       async update(ns, patch, rev) {
         updates.push([ns, patch, rev])
         if (rev !== revision) { const e = new Error('stale'); e.code = 'SETTINGS_CONFLICT'; throw e }
+        if (updateImpl) await updateImpl(ns, patch, rev)
         policyValue = { ...policyValue, ...patch }
         revision += 1
       },
@@ -134,6 +136,20 @@ async function call(route, method, body) {
   check(missing.status === 400, 'enabled pin requires provider and model')
   const unknown = await call(route, 'POST', { action: 'nope' })
   check(unknown.status === 400, 'unknown action rejected')
+}
+
+// --- 3. Native policy failure leaves the sidecar and policy unchanged ---
+{
+  writeFileSync(file, JSON.stringify({ version: 1, enabled: false, provider: '', model: '', nativePolicyBackup: null }))
+  const env = makeCtx({ updateImpl: async () => { throw new Error('settings unavailable') } })
+  mod.apply(env.ctx)
+  const route = env.routes.find(r => r.path === '/ck-suite/subagent-model')
+  const before = readFileSync(file, 'utf8')
+  const result = await call(route, 'POST', { action: 'save', enabled: true, provider: 'p1', model: 'm1' })
+  check(result.status === 500, 'native policy failure returns an error')
+  check(readFileSync(file, 'utf8') === before, 'native policy failure leaves sidecar unchanged')
+  check(env.policy().enabled === originalPolicy.enabled && env.policy().allowedModels[0].model === 'm-old',
+    'native policy failure leaves policy unchanged')
 }
 
 // --- 3. Corrupt or foreign-version store is never overwritten ---

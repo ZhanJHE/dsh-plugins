@@ -4,12 +4,12 @@
  * 不扫描 profile 文件，也不写模板。
  */
 import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { dshHome as resolveDshHome } from '../../shared/compat.js'
 import { UNKNOWN_SOURCE } from './scan.js'
 
 export function dshHome() {
-  return process.env.DSH_HOME || join(homedir(), '.dsh')
+  return resolveDshHome()
 }
 
 export function endpointsFile(home = dshHome()) {
