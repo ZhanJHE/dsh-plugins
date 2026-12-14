@@ -48,15 +48,29 @@ function extract(file) {
     else if (src[i] === '}') { depth--; if (depth === 0) { close = i; break } }
   }
   const exports = src.slice(openBrace, close + 1)
-  return { prefix, body, exports }
+  const injectMatch = /inject\s*:\s*\[([^\]]*)\]/u.exec(exports)
+  if (!injectMatch) throw new Error(`cannot read inject services in ${file}`)
+  const inject = [...injectMatch[1].matchAll(/['"]([^'"]+)['"]/gu)].map(match => match[1])
+  return { prefix, body, exports, inject }
 }
 
 const parts = []
+const rootInject = new Set()
 for (const [name, file] of MODULES) {
-  const { prefix, body, exports } = extract(file)
+  const { prefix, body, exports, inject } = extract(file)
+  for (const service of inject) rootInject.add(service)
   parts.push(`const ${name} = ((require) => {\n${prefix}\n${body}\n  return ${exports}\n})(require);`)
   parts.push(`modules.set('${name}', ${name});`)
 }
+
+// The root factory's inject is the only dependency list the Client loader sees:
+// child factories are applied by hand, so their own inject arrays are not read.
+// Derive the union from those arrays instead of maintaining a second copy.
+const preferred = ['slots', 'locale', 'layout', 'remote']
+const rootInjectList = [
+  ...preferred.filter(service => rootInject.has(service)),
+  ...[...rootInject].filter(service => !preferred.includes(service)).sort(),
+]
 
 const header = `/**
  * ZhanJH的插件包 — merged Client entry.
@@ -78,7 +92,7 @@ const flagsBlock = `
     const DEFAULT_FLAGS = {
       turnChime: true, promptQuickfill: true, tokenUsage: true, skillsManager: true,
       mcpConsole: true, psInventory: true, openingInjections: true,
-      subagentModel: true, ckControl: true,
+      ckControl: true,
     }
     function readFlags() {
       try {
@@ -96,7 +110,7 @@ const flagsBlock = `
 
 const footer = `
     return {
-      inject: ['slots', 'locale', 'layout', 'remote', 'remote.mcpManager', 'remote.session'],
+      inject: [${rootInjectList.map(service => `'${service}'`).join(', ')}],
       apply(ctx) {
         const flags = readFlags()
         for (const [key, mod] of modules) {

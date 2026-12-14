@@ -14,7 +14,7 @@ import { createEndpoints } from './endpoints.js'
 import { createRoutes } from './routes.js'
 import { createTokenUsageProjection, foldEvents } from './scan.js'
 
-export const inject = ['webServer', 'connection', 'configEditor', 'sessionPersistence', 'sessionQuery', 'sessions', 'sessionProjections', 'timer']
+export const inject = ['webServer', 'configEditor', 'sessionPersistence', 'sessionQuery', 'sessions', 'sessionProjections', 'timer']
 
 const DEFAULTS = Object.freeze({
   retentionDays: 400,

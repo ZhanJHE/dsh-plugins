@@ -17,6 +17,54 @@ export function dshHome() {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
 }
 
+/** Resolve the shared agents home exactly like DSH's agent-instructions chain. */
+export function agentsHome() {
+  return process.env.DSH_AGENTS_HOME || join(homedir(), '.agents')
+}
+
+function versionFromFile(file) {
+  try {
+    const manifest = JSON.parse(readFileSync(file, 'utf8'))
+    const version = manifest && typeof manifest.version === 'string' ? manifest.version.trim() : ''
+    return version === '' ? null : version
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Read the running DSH package version. The launcher publishes profileContext
+ * inside the host process; DSH_INSTALL_DIR is only a per-shell-tool env overlay,
+ * so it is a fallback for contexts that do not expose profileContext.
+ * DSH's own engines.dsh check remains the authoritative install gate.
+ */
+export function installedDshVersion(ctx) {
+  try {
+    const anchor = ctx?.get?.('profileContext', false)?.installAnchor
+    if (typeof anchor === 'string' && anchor.trim() !== '') {
+      const direct = versionFromFile(anchor)
+      if (direct !== null) return direct
+      const nested = versionFromFile(join(anchor, 'package.json'))
+      if (nested !== null) return nested
+    }
+  } catch {
+    // Fall through to the shell environment fallback.
+  }
+  const dir = process.env.DSH_INSTALL_DIR
+  if (typeof dir === 'string' && dir.trim() !== '') return versionFromFile(join(dir, 'package.json'))
+  return null
+}
+
+/** Exact single-version comparison used by the root guard and the panel. */
+export function dshVersionStatus(required, ctx) {
+  const current = installedDshVersion(ctx)
+  return {
+    current,
+    required,
+    compatible: current === null ? null : current === required,
+  }
+}
+
 /** Read a JSON sidecar. Missing or malformed files behave as an empty object. */
 export function readJson(file, fallback = {}) {
   if (!existsSync(file)) return fallback

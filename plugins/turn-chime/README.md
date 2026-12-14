@@ -4,7 +4,7 @@
 
 ## 工作原理
 
-1. Host 侧订阅 `session/event`，收集 durable `turn/end` 记录（含 `reason` 与 `seq`），每个 Session 只保留最新一条。
+1. Host 侧订阅 `session/event`，收集 durable `turn/end` 记录（含 `reason.kind` 与 `seq`，兼容旧的字符串 reason），每个 Session 只保留最新一条。
 2. Host 通过鉴权路由 `/dsh-turn-chime/turns` 暴露这些记录。
 3. Client 侧订阅转发的 `api-session/status` 信号；`running` 变为 `false` 时延迟拉取该路由，用真实的 `turn/end` 记录判断是否提示。
 4. 若 durable 事件稍晚提交，Client 最多重试两次。已处理过的 `sessionId:seq` 不重复提示。
@@ -27,7 +27,7 @@ DSH 的 remote 事件转发是白名单制（`dsh-api-remotes/src/remote-events.
 - `SIGNAL_DELAY_MS`：收到 `running=false` 后延迟多久拉取，默认 150ms。
 - `PULL_RETRY_MS` / `MAX_PULL_RETRIES`：durable 事件迟到时的重试间隔与次数。
 - `MAX_SEEN_KEYS`：去重集合上限。
-- `FAILED_REASONS`：判定为失败的 `turn/end reason` 集合。
+- `FAILED_REASONS`：判定为失败的 `turn/end` reason kind 集合，包含 `error`、`aborted`、`blocked`、`interrupted`、`max-tokens` 等。
 - 音量与频率在 `playChime` 的 `tones` 与 `gain` 曲线中。
 
 这些参数刻意留在子包内，不改动 bundle 的共享配置或控制面板。

@@ -325,7 +325,6 @@ window.__ModuleLoader__.load({
                     : (typeof view.status === 'string' ? view.status : '')
                   return {
                     ...row,
-                    configured: row.configured === true || view.configured === true,
                     status: status || row.status,
                   }
                 }))

@@ -19,16 +19,21 @@ import { apply as applySkillPack, inject as injectSkillPack } from './plugins/sk
 import { apply as applyMcpPack, inject as injectMcpPack } from './plugins/mcp-pack/index.js'
 import { apply as applyPsInventory, inject as injectPsInventory } from './plugins/ps-inventory/index.js'
 import { apply as applyOpeningInjections, inject as injectOpeningInjections } from './plugins/opening-injections/index.js'
-import { apply as applySubagentModel, inject as injectSubagentModel } from './plugins/subagent-model/index.js'
+import { apply as applySessionSummary, inject as injectSessionSummary } from './plugins/session-summary/index.js'
+import { apply as applyAgentMemory, inject as injectAgentMemory } from './plugins/agent-memory/index.js'
 import { apply as applyPanel, inject as injectPanel } from './plugins/ck-control/index.js'
+import { dshVersionStatus } from './shared/compat.js'
+import { DSH_VERSION_AT_CREATION } from './shared/catalog.js'
 
 /**
- * Services this row waits for. Every feature needs the browser carrier and the
- * connection trust surface. Optional capabilities such as `mcpManager`, `skills`
- * or `sessionPersistence` stay on the sub-plugin that needs them, so a profile
- * without one of them does not keep the whole suite pending.
+ * Services this row waits for. Every feature needs the browser carrier; DSH's
+ * WebServer owns route authentication and Connection supplies source checks
+ * without plugin code calling the removed pre-0.3 rejection seam. Optional
+ * capabilities such as `mcpManager`, `skills` or `sessionPersistence` stay on
+ * the sub-plugin that needs them, so a profile without one of them does not
+ * keep the whole suite pending.
  */
-export const inject = ['webServer', 'connection']
+export const inject = ['webServer', 'profileContext']
 
 /** Historical activation state; the patch row carries the user-facing values. */
 const DEFAULTS = Object.freeze({
@@ -41,7 +46,8 @@ const DEFAULTS = Object.freeze({
   mcpPack: true,
   psInventory: true,
   openingInjections: true,
-  subagentModel: true,
+  sessionSummary: true,
+  agentMemory: true,
   ckControl: true,
 })
 
@@ -60,7 +66,8 @@ const FEATURE_MODULES = Object.freeze([
   { id: 'mcp-pack', flag: 'mcpPack', inject: injectMcpPack, apply: applyMcpPack },
   { id: 'ps-inventory', flag: 'psInventory', inject: injectPsInventory, apply: applyPsInventory },
   { id: 'opening-injections', flag: 'openingInjections', inject: injectOpeningInjections, apply: applyOpeningInjections },
-  { id: 'subagent-model', flag: 'subagentModel', inject: injectSubagentModel, apply: applySubagentModel },
+  { id: 'session-summary', flag: 'sessionSummary', inject: injectSessionSummary, apply: applySessionSummary },
+  { id: 'agent-memory', flag: 'agentMemory', inject: injectAgentMemory, apply: applyAgentMemory },
   { id: 'ck-control', flag: 'ckControl', inject: injectPanel, apply: applyPanel },
 ])
 
@@ -75,6 +82,13 @@ function missingServices(ctx, names) {
 }
 
 export function apply(ctx, config = {}) {
+  // The package supports exactly one DSH version. DSH already enforces this
+  // through engines.dsh; this second guard also covers an explicit exemption
+  // when the runtime version can be read from the install directory.
+  const dsh = dshVersionStatus(DSH_VERSION_AT_CREATION, ctx)
+  if (dsh.compatible === false) {
+    throw new Error(`@local/ck-plugin-suite supports only DSH ${dsh.required}; running DSH is ${dsh.current}`)
+  }
   // Shared with ck-control through a context value, never through `inject`:
   // a diagnostic must not change activation.
   const loadErrors = new Map()

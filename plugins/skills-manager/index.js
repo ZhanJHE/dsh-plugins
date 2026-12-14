@@ -23,7 +23,7 @@ import { access, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
-export const inject = ['webServer', 'skills', 'settings', 'connection']
+export const inject = ['webServer', 'skills', 'settings']
 
 const ROUTE = '/skills-manager/api'
 const MAX_BODY = 1_000_000

@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { dshHome } from '../../shared/compat.js'
 import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
-export const inject = ['webServer', 'mcpManager', 'settings', 'pluginManager', 'connection', 'credentials']
+export const inject = ['webServer', 'mcpManager', 'settings', 'pluginManager', 'credentials']
 
 const PATH = '/mcp-console/api'
 /**
@@ -44,7 +44,10 @@ async function updateServers(ctx, ns, servers) {
     const source = configSource(ctx)
     if (source.ns === null || source.revision === undefined) throw new Error('MCP settings row is unavailable')
     try {
-      await ctx.settings.update(ns, { servers }, source.revision)
+      // Settings.update() deep-merges ordinary objects: deleting a server or
+      // clearing an optional field would keep the old value. Replace the
+      // complete volatile section instead.
+      await ctx.settings.replace(ns, { servers }, source.revision)
       return
     } catch (error) {
       if (!isSettingsConflict(error) || attempt === 1) throw error
@@ -174,9 +177,13 @@ async function listServers(ctx) {
   const rows = [...names].map(name => {
     const entry = configured[name] && typeof configured[name] === 'object' ? configured[name] : {}
     const view = byName.get(name)
+    const fromSettings = hasOwn(configured, name)
     return {
       name,
-      configured: hasOwn(configured, name) || view?.configured === true,
+      // `configured` drives edit/remove in the panel. The live manager also
+      // marks runtime registrations (mcp-pack etc.) as configured, but those
+      // have no settings entry and must stay read-only here.
+      configured: fromSettings,
       status: statusText(view?.status),
       statusDetail: statusDetail(view?.status),
       transport: typeof entry.transport === 'string' ? entry.transport : '',
@@ -190,7 +197,7 @@ async function listServers(ctx) {
       toolCallTimeoutMs: timeoutOf(entry.toolCallTimeoutMs),
       closeTimeoutMs: timeoutOf(entry.closeTimeoutMs),
       reconnect: entry.reconnect && typeof entry.reconnect === 'object' && !Array.isArray(entry.reconnect) ? entry.reconnect : {},
-      enabled: hasOwn(configured, name)
+      enabled: fromSettings
         ? (typeof entry.enabled === 'boolean' ? entry.enabled : true)
         : false,
     }
@@ -327,7 +334,7 @@ async function saveServer(ctx, body) {
     entry[field] = mergeCredentialValues(entry[field], previous[field])
     if (Object.keys(entry[field]).length === 0) delete entry[field]
   }
-  await ctx.settings.update(latest.ns, { servers: { ...latest.configured, [name]: entry } }, latest.revision)
+  await ctx.settings.replace(latest.ns, { servers: { ...latest.configured, [name]: entry } }, latest.revision)
   return name
 }
 
@@ -338,7 +345,7 @@ async function deleteServer(ctx, body) {
   if (!latest.ns) throw new HttpError(500, 'MCP settings namespace not found')
   const servers = { ...latest.configured }
   delete servers[name]
-  await ctx.settings.update(latest.ns, { servers }, latest.revision)
+  await ctx.settings.replace(latest.ns, { servers }, latest.revision)
   return name
 }
 
@@ -351,7 +358,7 @@ async function toggleServer(ctx, body) {
   const servers = { ...latest.configured }
   const current = servers[name] && typeof servers[name] === 'object' ? servers[name] : {}
   servers[name] = { ...current, enabled: body.enabled }
-  await ctx.settings.update(latest.ns, { servers }, latest.revision)
+  await ctx.settings.replace(latest.ns, { servers }, latest.revision)
   return { name, enabled: body.enabled }
 }
 

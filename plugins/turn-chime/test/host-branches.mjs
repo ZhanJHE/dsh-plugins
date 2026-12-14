@@ -7,8 +7,8 @@ let checks = 0
 const check = (ok, message) => { checks += 1; if (!ok) failures.push(message) }
 
 const { apply, inject } = await import('../index.js')
-check(JSON.stringify(inject) === JSON.stringify(['webServer', 'connection']),
-  'Host inject declares webServer and connection for the secure route')
+check(JSON.stringify(inject) === JSON.stringify(['webServer']),
+  'Host inject declares webServer for the secure route')
 
 const effects = []
 const listeners = new Map()
@@ -85,6 +85,20 @@ check(replaced.payload.turns[0].seq === 3 && replaced.payload.turns[0].reason ==
 
 onSessionEvent({ id: 's2' }, { type: 'turn/end', seq: 1, time: 4, data: {} })
 check((await readRoute()).payload.turns.length === 2, 'different Sessions are tracked independently')
+
+// DSH 0.3 turn/end reasons are objects with a kind; older string reasons remain readable.
+onSessionEvent({ id: 's3' }, {
+  type: 'turn/end', seq: 4, time: 5,
+  data: { reason: { kind: 'error', error: { message: 'model failed' } }, turn: 2 },
+})
+const errorTurn = (await readRoute()).payload.turns.find(item => item.sessionId === 's3')
+check(errorTurn?.reason === 'error', 'object-shaped failed turn/end reason carries its kind')
+onSessionEvent({ id: 's4' }, {
+  type: 'turn/end', seq: 5, time: 6,
+  data: { reason: { kind: 'completed' }, turn: 1 },
+})
+const completedTurn = (await readRoute()).payload.turns.find(item => item.sessionId === 's4')
+check(completedTurn?.reason === 'completed', 'object-shaped completed turn/end reason carries its kind')
 
 for (let i = 0; i < 250; i += 1) {
   onSessionEvent({ id: `bulk-${i}` }, { type: 'turn/end', seq: i, time: i, data: {} })

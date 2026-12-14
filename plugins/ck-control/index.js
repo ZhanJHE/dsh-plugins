@@ -10,8 +10,10 @@
  */
 import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 import { entryIdOf, MODULES } from '../../shared/modules.js'
+import { dshVersionStatus } from '../../shared/compat.js'
+import { DSH_VERSION_AT_CREATION } from '../../shared/catalog.js'
 
-export const inject = ['webServer', 'pluginManager', 'settings', 'connection']
+export const inject = ['webServer', 'pluginManager', 'settings', 'configEditor', 'profileContext']
 
 const PATH = '/ck-suite/modules'
 const UPDATE_PATH = '/ck-suite/update'
@@ -27,6 +29,7 @@ const BUNDLE_ID = 'ck-plugin-suite'
 const SETTINGS_NS = 'ck-control'
 const REMINDED_KEY = 'remindedVersions'
 const CHECK_TIMEOUT_MS = 8000
+const REQUIRED_DSH_VERSION = DSH_VERSION_AT_CREATION
 
 // After the single-package merge, feature switches live in this row's config,
 // not in per-row plugin enablement. Map the panel's module id to its config key.
@@ -40,13 +43,16 @@ const CONFIG_KEY_OF = Object.freeze({
   'mcp-pack': 'mcpPack',
   'ps-inventory': 'psInventory',
   'opening-injections': 'openingInjections',
-  'subagent-model': 'subagentModel',
+  'session-summary': 'sessionSummary',
+  'agent-memory': 'agentMemory',
 })
 
 const DEFAULTS = Object.freeze({
   turnChime: true, promptQuickfill: true, tokenUsage: true,
   skillsManager: true, mcpConsole: true, psInventory: true, openingInjections: true,
-  subagentModel: true,
+  skillPack: true, mcpPack: true,
+  sessionSummary: true,
+  agentMemory: true,
 })
 
 function isFeatureEnabled(config, key) {
@@ -63,7 +69,7 @@ function isFeatureEnabled(config, key) {
 const PERSISTED_HERE = new Set()
 
 function configEditorOf(ctx) {
-  const editor = ctx.configEditor ?? ctx.get?.('configEditor')
+  const editor = ctx.configEditor
   return typeof editor?.edit === 'function' ? editor : undefined
 }
 
@@ -100,22 +106,38 @@ function isNewer(latest, current) {
   return false
 }
 
-/** Validate the remote index and keep only one exact, pinned git candidate. */
+/**
+ * Validate the remote index. Only versions whose engines.dsh equals this
+ * bundle's single supported DSH version are update candidates. A newer entry
+ * for another DSH version is returned separately so the panel can explain it
+ * without offering an update that DSH would reject.
+ */
 function readLatest(text) {
   const index = JSON.parse(text)
   if (index?.format !== 1 || !Array.isArray(index.plugins)) throw new Error('invalid index format')
   const plugin = index.plugins.find(item => item?.name === BUNDLE_NAME)
   if (plugin === undefined || !Array.isArray(plugin.versions)) throw new Error('bundle entry missing')
   let best
+  let blocked
   for (const item of plugin.versions) {
     if (semverParts(item?.version) === null) continue
     const source = item.source
     if (source?.type !== 'git' || source.url !== REPO_URL || !/^[0-9a-f]{40}$/u.test(source.commit ?? '')) continue
+    const entry = {
+      version: item.version,
+      commit: source.commit,
+      spec: `git+${REPO_URL}#${source.commit}`,
+      requiredDsh: typeof item.engines?.dsh === 'string' ? item.engines.dsh : null,
+    }
+    if (entry.requiredDsh !== REQUIRED_DSH_VERSION) {
+      if (blocked === undefined || isNewer(entry.version, blocked.version)) blocked = entry
+      continue
+    }
     if (best === undefined || isNewer(item.version, best.version)) {
-      best = { version: item.version, commit: source.commit, spec: `git+${REPO_URL}#${source.commit}` }
+      best = entry
     }
   }
-  return best ?? null
+  return { best: best ?? null, blocked: blocked ?? null }
 }
 
 function errorCode(error) {
@@ -288,6 +310,7 @@ export function apply(ctx) {
   const state = {
     current: null,
     latest: null,
+    blocked: null,
     lastCheckAt: null,
     error: null,
     sourceKind: 'unknown',
@@ -298,6 +321,7 @@ export function apply(ctx) {
   }
 
   function updateStatus() {
+    const dsh = dshVersionStatus(REQUIRED_DSH_VERSION, ctx)
     return {
       current: state.current,
       latest: state.latest?.version ?? null,
@@ -306,6 +330,11 @@ export function apply(ctx) {
       updatable: state.updatable,
       lastCheckAt: state.lastCheckAt,
       error: state.error,
+      dshVersion: dsh.current,
+      requiredDshVersion: dsh.required,
+      dshCompatible: dsh.compatible,
+      blockedVersion: state.blocked?.version ?? null,
+      blockedRequiredDsh: state.blocked?.requiredDsh ?? null,
     }
   }
 
@@ -314,17 +343,23 @@ export function apply(ctx) {
     const bundle = bundles.find(item => item?.name === BUNDLE_NAME)
     state.current = typeof bundle?.version === 'string' ? bundle.version : null
     const source = typeof bundle?.source === 'string' ? bundle.source : ''
-    state.sourceKind = source.startsWith('git+') ? 'git' : source.startsWith('link:') ? 'link' : 'unknown'
     state.updatable = bundle?.update === 'git'
+    state.sourceKind = source.startsWith('link:') || source.startsWith('file:')
+      ? 'link'
+      : state.updatable ? 'git' : 'unknown'
   }
 
   /**
-   * DSH activation check. It runs once per plugin activation, never on a timer
-   * or from the panel, and remembers each advertised version so it is shown once.
+   * Automatic check: once per plugin activation, remembering each advertised
+   * version so it is shown once. Manual check: bypass that cache and also show
+   * already-reminded candidates; both coalesce while a fetch is in flight.
    */
-  function checkOnStartup() {
-    if (state.checked) return Promise.resolve(updateStatus())
-    if (state.inFlight !== null) return state.inFlight
+  function checkForUpdates({ manual = false } = {}) {
+    if (!manual && state.checked) return Promise.resolve(updateStatus())
+    if (state.inFlight !== null) {
+      if (!manual) return state.inFlight
+      return state.inFlight.then(() => checkForUpdates({ manual: true }))
+    }
     const task = (async () => {
       try {
         state.reminded = readReminders(ctx)
@@ -341,16 +376,20 @@ export function apply(ctx) {
             error.status = response.status
             throw error
           }
-          const latest = readLatest(await response.text())
-          const candidate = latest !== null && isNewer(latest.version, state.current) ? latest : null
-          if (candidate !== null && !state.reminded.has(candidate.version)) {
+          const found = readLatest(await response.text())
+          const candidate = found.best !== null && isNewer(found.best.version, state.current) ? found.best : null
+          const blocked = found.blocked !== null && isNewer(found.blocked.version, state.current) ? found.blocked : null
+          state.blocked = blocked
+          if (candidate !== null && (manual || !state.reminded.has(candidate.version))) {
             state.latest = candidate
-            try {
-              const persisted = await persistReminder(ctx, candidate.version)
-              state.reminded.add(candidate.version)
-              if (!persisted) console.warn('[ck-control] update reminder stays in memory for this activation')
-            } catch (error) {
-              console.warn('[ck-control] could not persist the update reminder:', error?.code ?? 'internal')
+            if (!state.reminded.has(candidate.version)) {
+              try {
+                const persisted = await persistReminder(ctx, candidate.version)
+                state.reminded.add(candidate.version)
+                if (!persisted) console.warn('[ck-control] update reminder stays in memory for this activation')
+              } catch (error) {
+                console.warn('[ck-control] could not persist the update reminder:', error?.code ?? 'internal')
+              }
             }
           } else {
             state.latest = null
@@ -377,13 +416,21 @@ export function apply(ctx) {
     await refreshInstalled()
     if (state.current === null) throw publicError('插件包未安装，无法更新。')
     if (state.sourceKind !== 'git' || !state.updatable) {
-      throw publicError('当前是本地链接安装，不支持一键更新。请先用 GitHub 固定版本重新安装。')
+      throw publicError(state.sourceKind === 'link'
+        ? '当前是本地链接安装，不支持一键更新。请先用 GitHub 固定版本重新安装。'
+        : '当前安装来源不支持一键更新。请先用 GitHub 固定版本重新安装。')
+    }
+    if (dshVersionStatus(REQUIRED_DSH_VERSION, ctx).compatible === false) {
+      throw publicError(`当前 DSH 版本与本包唯一支持的 ${REQUIRED_DSH_VERSION} 不一致，已阻止更新。`)
     }
     if (state.latest === null) throw publicError('没有可用的已提醒更新。')
     const result = await ctx.pluginManager.updateBundle(BUNDLE_NAME, state.latest.version, {
       spec: state.latest.spec,
     })
-    const application = result?.application ?? 'unknown'
+    // DSH's PluginUpdateResult wraps the ChangeResult; older shapes returned
+    // the ChangeResult itself. Read the inner result first, then fall back.
+    const change = result?.result ?? result
+    const application = change?.application ?? 'unknown'
     if (application === 'applied' || application === 'restart-required') {
       // The update is already submitted. Drop the cached candidate so the
       // panel cannot offer the same version twice, and re-read what is
@@ -394,6 +441,12 @@ export function apply(ctx) {
         console.warn('[ck-control] could not refresh the installed bundle after update:', error?.code ?? 'internal')
       }
       state.latest = null
+    } else {
+      const code = typeof change?.error?.code === 'string' ? `（${change.error.code}）` : ''
+      if (result?.restore !== undefined && result.restore.application !== 'applied' && result.restore.application !== 'restart-required') {
+        throw publicError('插件包更新失败，旧版本也未能恢复。请查看 DSH 插件页的状态。')
+      }
+      throw publicError(`插件包更新未生效${code}，请重试。`)
     }
     return {
       application,
@@ -488,6 +541,15 @@ export function apply(ctx) {
         sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: 'Invalid body' })
         return
       }
+      if (body.action === 'check') {
+        try {
+          await checkForUpdates({ manual: true })
+          sendJson(res, 200, { ok: true, update: updateStatus() })
+        } catch (error) {
+          fail(res, error, '检查更新失败。')
+        }
+        return
+      }
       if (body.action !== 'apply') {
         sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: 'Unknown action' })
         return
@@ -502,7 +564,7 @@ export function apply(ctx) {
   })
 
   ctx.effect(() => {
-    void checkOnStartup().catch(() => {})
+    void checkForUpdates().catch(() => {})
     return () => {}
   })
 

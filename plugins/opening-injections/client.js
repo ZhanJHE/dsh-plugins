@@ -117,7 +117,7 @@ window.__ModuleLoader__.load({
         statTools: '工具',
         chars: '字符',
         systemTitle: '系统提示词',
-        systemNote: '整段渲染文本，优先来自 request/header 的 system；段落名只在运行时注册表里存在，日志不保存。',
+        systemNote: '按 system/message 的章节更新累计重建当前生效指令（不含替换/退役通知）；旧日志回退到 request/header.system 或整段 system/message。',
         contextTitle: '运行时上下文快照',
         injectTitle: '注入消息',
         laterTitle: '开局之后的注入',
@@ -136,7 +136,7 @@ window.__ModuleLoader__.load({
         tokens: 'Token 估算',
         turnStep: '轮/步',
         eventCount: '事件',
-        systemMissing: '本会话日志中没有 system/message 或 request/header.system。',
+        systemMissing: '本会话日志中还没有可用的系统提示词（需要 system/message，或旧日志的 request/header.system）。',
         none: '这一项为空。',
         showMore: '展开全文',
         showLess: '收起',
@@ -212,7 +212,7 @@ window.__ModuleLoader__.load({
         statTools: 'Tools',
         chars: 'chars',
         systemTitle: 'System prompt',
-        systemNote: 'The rendered text, taken from request/header system first; section names exist only in the live registry and are not stored in the log.',
+        systemNote: 'Rebuilt from cumulative system/message section updates (replacement and retirement notices excluded); legacy logs fall back to request/header.system or a whole-prompt message.',
         contextTitle: 'Runtime context snapshot',
         injectTitle: 'Injected messages',
         laterTitle: 'Injections after the opening',
@@ -231,7 +231,7 @@ window.__ModuleLoader__.load({
         tokens: 'token estimate',
         turnStep: 'turn/step',
         eventCount: 'events',
-        systemMissing: 'No system/message or request/header.system in this Session log.',
+        systemMissing: 'No usable system prompt in this Session log yet (system/message, or request/header.system in legacy logs).',
         none: 'Nothing here.',
         showMore: 'Show full text',
         showLess: 'Collapse',
@@ -764,8 +764,8 @@ window.__ModuleLoader__.load({
       if (!response.ok) throw new Error((body && body.error) || response.statusText)
       if (typeof body.path !== 'string' || body.path === '') throw new Error('AGENTS.md path is unavailable')
       const controller = new AbortController()
-      const result = await ctx.remote.session.openWorkspacePath({ path: body.path }, controller.signal)
-      if (result && result.opened === false) throw new Error('The system opener rejected the path')
+      const result = await ctx.remote.desktopFiles.open({ path: body.path }, controller.signal)
+      if (!result || result.ok !== true) throw new Error('The system opener rejected the path')
       return body.path
     }
 
@@ -1333,7 +1333,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.session'],
+      inject: ['slots', 'locale', 'remote', 'remote.desktopFiles'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
         const t = ctx.locale.bind(NS)

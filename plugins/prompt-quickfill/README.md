@@ -36,7 +36,7 @@
 { "action": "move", "id": "...", "direction": "up" }
 ```
 
-错误码：`bad-request`、`invalid-name`、`invalid-text`、`list-full`、`unknown-preset`、`store-corrupt`、`write-failed`、`method-not-allowed`、`internal`。路由经 `shared/http.js` 的 `registerSecureRoute` 注册，鉴权、Origin 与 content-type 由共享层处理。
+错误码：`bad-request`、`invalid-name`、`invalid-text`、`list-full`、`unknown-preset`、`store-corrupt`、`write-failed`、`method-not-allowed`、`internal`。路由经 `shared/http.js` 的 `registerSecureRoute` 注册为 DSH required 鉴权，JSON content-type 由共享层检查。
 
 ## 开关
 

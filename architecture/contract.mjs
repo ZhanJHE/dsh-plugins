@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 15
+export const CONTRACT_VERSION = 19
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -20,7 +20,7 @@ export const ROOT = Object.freeze({
   localeTitle: { en: 'ZhanJH plugin suite', zh: 'ZhanJH的插件包' },
 })
 
-/** The single Loader row after the single-package merge. */
+/** The main feature Loader row; preset rows are declared by PRESETS. */
 export const BUNDLE_ROW = Object.freeze({
   id: 'ck-plugin-suite',
   name: './index.js',
@@ -28,11 +28,62 @@ export const BUNDLE_ROW = Object.freeze({
 })
 
 /**
- * Services the single row itself waits for. Feature-specific services stay on
+ * Agent-preset declarations carried by the same bundle patch. Each preset is
+ * a second Loader row; its child plugin list is copied from `standard` and
+ * pruned. `requiredPackages` and `excludedPackages` are enforced by the
+ * preset structure test so drifting from the intended composition is visible.
+ */
+export const PRESETS = Object.freeze([
+  {
+    id: 'researcher',
+    rowId: 'preset-researcher',
+    rowName: '@deepseek-ai/dsh-agent-preset',
+    name: '研究员',
+    order: 6,
+    skillName: 'researcher-guide',
+    skillFile: 'presets/researcher/skills/researcher-guide/SKILL.md',
+    requiredPackages: [
+      '@deepseek-ai/dsh-persona',
+      '@deepseek-ai/dsh-agent-instructions',
+      '@deepseek-ai/dsh-time-context',
+      '@deepseek-ai/dsh-tool-bash',
+      '@deepseek-ai/dsh-tool-pwsh',
+      '@deepseek-ai/dsh-tool-fs',
+      '@deepseek-ai/dsh-tool-fs-search',
+      '@deepseek-ai/dsh-tool-jobs',
+      '@deepseek-ai/dsh-tool-web',
+      '@deepseek-ai/dsh-skill-filesystem',
+      '@deepseek-ai/dsh-tool-skill',
+      '@deepseek-ai/dsh-tool-ask-user',
+      '@deepseek-ai/dsh-tool-todo',
+      '@deepseek-ai/dsh-tool-document',
+      '@deepseek-ai/dsh-tool-present',
+      '@deepseek-ai/dsh-compaction-basic',
+      '@deepseek-ai/dsh-command-compact',
+      '@deepseek-ai/dsh-tool-subagent-control',
+      '@deepseek-ai/dsh-tool-subagent',
+    ],
+    excludedPackages: [
+      '@deepseek-ai/dsh-tool-schedule',
+      '@deepseek-ai/dsh-command-goal',
+      '@deepseek-ai/dsh-tool-goal',
+      '@deepseek-ai/dsh-workflow-ptc',
+      '@deepseek-ai/dsh-tool-workflow',
+      '@deepseek-ai/dsh-plan-mode',
+      '@deepseek-ai/dsh-plugin-manager/tools',
+      '@deepseek-ai/dsh-plugin-market/tools',
+      '@deepseek-ai/dsh-tool-cordis',
+      '@deepseek-ai/dsh-compaction-tool-result-pruner',
+    ],
+  },
+])
+
+/**
+ * Services the feature row itself waits for. Feature-specific services stay on
  * the sub-plugin that needs them; putting the union here would keep the whole
  * suite pending in a profile that lacks one optional capability.
  */
-export const ROOT_REQUIRED_SERVICES = Object.freeze(['webServer', 'connection'])
+export const ROOT_REQUIRED_SERVICES = Object.freeze(['webServer', 'profileContext'])
 
 /**
  * Context values shared between the root assembler and ck-control. They are
@@ -43,7 +94,7 @@ export const CONTEXT_VALUES = Object.freeze(['ckSuiteLoadErrors'])
 
 /**
  * Feature modules kept as source directories under plugins/. Each maps to a
- * boolean flag in the single row's config. `default` mirrors the old activation
+ * boolean flag in the feature row's config. `default` mirrors the old activation
  * state. `dir` still names the source directory for audit/doc checks.
  */
 export const FEATURES = Object.freeze([
@@ -56,7 +107,8 @@ export const FEATURES = Object.freeze([
   { id: 'mcp-pack', dir: 'mcp-pack', flag: 'mcpPack', default: true },
   { id: 'ps-inventory', dir: 'ps-inventory', flag: 'psInventory', default: true },
   { id: 'opening-injections', dir: 'opening-injections', flag: 'openingInjections', default: true },
-  { id: 'subagent-model', dir: 'subagent-model', flag: 'subagentModel', default: true },
+  { id: 'session-summary', dir: 'session-summary', flag: 'sessionSummary', default: true },
+  { id: 'agent-memory', dir: 'agent-memory', flag: 'agentMemory', default: true },
   { id: 'ck-control', dir: 'ck-control', flag: 'ckControl', default: true },
 ])
 
@@ -84,7 +136,7 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'skills-manager', dir: 'skills-manager', client: true, disabled: false, togglable: true,
-    surfaces: ['skills service', 'settings namespace', 'webServer route', 'setEnabled frontmatter'],
+    surfaces: ['skills service', 'settings namespace', 'webServer route', 'setEnabled frontmatter', 'desktopFiles/open Remote'],
   },
   {
     id: 'mcp-console', dir: 'mcp-console', client: true, disabled: false, togglable: true,
@@ -106,15 +158,20 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'opening-injections', dir: 'opening-injections', client: true, disabled: false, togglable: true,
-    surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'webServer route',
-      'request/header header.system/tools', 'request/context contextWindow',
+    surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'desktopFiles/open Remote', 'webServer route',
+      'request/header tools', 'system/message source.sections', 'legacy request/header.system fallback',
+      'request/context contextWindow',
       'assistant/message usage', 'compaction/prune|start|summary|end',
       'agent/inbox/spliced', 'tool/call', 'tool/result'],
   },
   {
-    id: 'subagent-model', dir: 'subagent-model', client: false, disabled: false, togglable: true,
-    surfaces: ['agent/created event', 'agent.model.select model seat', 'subagent-model-selection-settings namespace',
-      'llm.resolveCallConfig preflight', 'DSH_HOME subagent-model JSON store', 'secure route /ck-suite/subagent-model'],
+    id: 'session-summary', dir: 'session-summary', client: false, disabled: false, togglable: true,
+    surfaces: ['sessionQuery.readSession', 'sessionQuery.readTitle', 'secure route /ck-suite/session-summary', 'DSH_HOME session-summaries JSON store', 'handoff Markdown files'],
+  },
+  {
+    id: 'agent-memory', dir: 'agent-memory', client: false, disabled: false, togglable: true,
+    surfaces: ['AGENTS.md managed block', 'DSH_HOME AGENTS.md path', 'shared ~/.agents/AGENTS.md budget',
+      'memory tool registration', 'secure route /ck-suite/memory', 'tool result render contract'],
   },
   {
     id: 'ck-control', dir: 'ck-control', client: true, disabled: false, togglable: false,

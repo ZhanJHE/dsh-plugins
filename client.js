@@ -18,7 +18,10 @@ const turnChime = ((require) => {
     const PULL_RETRY_MS = 300
     const MAX_PULL_RETRIES = 2
     const MAX_SEEN_KEYS = 400
-    const FAILED_REASONS = new Set(['error', 'failed', 'aborted', 'cancelled', 'canceled'])
+    const FAILED_REASONS = new Set([
+      'error', 'failed', 'aborted', 'cancelled', 'canceled',
+      'blocked', 'interrupted', 'max-tokens',
+    ])
 
     // Runtime dictionaries live here because a Client bundle cannot import
     // locale/*.json (those files only carry Plugin Manager `meta` copy).
@@ -2253,20 +2256,20 @@ const tokenUsage = ((require) => {
                 : compact(stat.value),
           }))),
           h('div', { key: 'chart', style: styles.chartCard }, [
-            !data
-              ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
-              : failed
-                ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+            failed
+              ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+              : !data
+                ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
                 : points.length > 0 && (totals.total > 0)
                   ? h(BarChart, { key: 'bars', points, ariaLabel: label('total'), tr: label })
                   : h('div', { key: 'empty', style: styles.emptyCard }, label('noData')),
           ]),
           h('div', { key: 'share', style: styles.pieCard }, [
             h('div', { key: 'title', style: styles.pieTitle }, label('shareTitle')),
-            !data
-              ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
-              : failed
-                ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+            failed
+              ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+              : !data
+                ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
                 : h(PieChart, { key: 'pie', rows: models, tr: label }),
             h('div', { key: 'shareNote', style: styles.note }, label('shareNote')),
           ]),
@@ -2541,11 +2544,9 @@ const skillsManager = ((require) => {
     const BUILTIN_LABELS = {
       'diagnose-windows-sandbox-acl': 'Windows 沙箱权限诊断',
       'dsh-doc': 'DSH 使用说明与插件开发',
+      'dsh-upgrade-plugin': 'DSH 升级兼容性排查',
       'semantic-scholar': 'Semantic Scholar 论文与作者检索',
       'office': 'Office 文件处理',
-      'office-docx': 'Word 文档读写与校验',
-      'office-pptx': 'PowerPoint 演示文稿读写与校验',
-      'office-xlsx': 'Excel 工作簿与公式读写',
     }
 
     function describeSkill(skill) {
@@ -2939,15 +2940,15 @@ const skillsManager = ((require) => {
 
         const open = (skill) => {
           void run(`open:${skill.name}`, async () => {
-            if (!ctx.remote || !ctx.remote.session || typeof ctx.remote.session.openWorkspacePath !== 'function') {
+            if (!ctx.remote || !ctx.remote.desktopFiles || typeof ctx.remote.desktopFiles.open !== 'function') {
               throw new Error(label('remoteUnavailable'))
             }
             const body = await post({ action: 'open', path: skill.path })
-            const result = await ctx.remote.session.openWorkspacePath(
+            const result = await ctx.remote.desktopFiles.open(
               { path: body.path },
               new AbortController().signal,
             )
-            if (result && result.opened === false) throw new Error(label('openFailed'))
+            if (!result || result.ok !== true) throw new Error(label('openFailed'))
           })
         }
 
@@ -3155,7 +3156,7 @@ const skillsManager = ((require) => {
 
     
   return {
-      inject: ['slots', 'locale', 'remote', 'remote.session'],
+      inject: ['slots', 'locale', 'remote', 'remote.desktopFiles'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
 
@@ -3504,7 +3505,6 @@ const mcpConsole = ((require) => {
                     : (typeof view.status === 'string' ? view.status : '')
                   return {
                     ...row,
-                    configured: row.configured === true || view.configured === true,
                     status: status || row.status,
                   }
                 }))
@@ -4346,7 +4346,7 @@ const openingInjections = ((require) => {
         statTools: '工具',
         chars: '字符',
         systemTitle: '系统提示词',
-        systemNote: '整段渲染文本，优先来自 request/header 的 system；段落名只在运行时注册表里存在，日志不保存。',
+        systemNote: '按 system/message 的章节更新累计重建当前生效指令（不含替换/退役通知）；旧日志回退到 request/header.system 或整段 system/message。',
         contextTitle: '运行时上下文快照',
         injectTitle: '注入消息',
         laterTitle: '开局之后的注入',
@@ -4365,7 +4365,7 @@ const openingInjections = ((require) => {
         tokens: 'Token 估算',
         turnStep: '轮/步',
         eventCount: '事件',
-        systemMissing: '本会话日志中没有 system/message 或 request/header.system。',
+        systemMissing: '本会话日志中还没有可用的系统提示词（需要 system/message，或旧日志的 request/header.system）。',
         none: '这一项为空。',
         showMore: '展开全文',
         showLess: '收起',
@@ -4441,7 +4441,7 @@ const openingInjections = ((require) => {
         statTools: 'Tools',
         chars: 'chars',
         systemTitle: 'System prompt',
-        systemNote: 'The rendered text, taken from request/header system first; section names exist only in the live registry and are not stored in the log.',
+        systemNote: 'Rebuilt from cumulative system/message section updates (replacement and retirement notices excluded); legacy logs fall back to request/header.system or a whole-prompt message.',
         contextTitle: 'Runtime context snapshot',
         injectTitle: 'Injected messages',
         laterTitle: 'Injections after the opening',
@@ -4460,7 +4460,7 @@ const openingInjections = ((require) => {
         tokens: 'token estimate',
         turnStep: 'turn/step',
         eventCount: 'events',
-        systemMissing: 'No system/message or request/header.system in this Session log.',
+        systemMissing: 'No usable system prompt in this Session log yet (system/message, or request/header.system in legacy logs).',
         none: 'Nothing here.',
         showMore: 'Show full text',
         showLess: 'Collapse',
@@ -4993,8 +4993,8 @@ const openingInjections = ((require) => {
       if (!response.ok) throw new Error((body && body.error) || response.statusText)
       if (typeof body.path !== 'string' || body.path === '') throw new Error('AGENTS.md path is unavailable')
       const controller = new AbortController()
-      const result = await ctx.remote.session.openWorkspacePath({ path: body.path }, controller.signal)
-      if (result && result.opened === false) throw new Error('The system opener rejected the path')
+      const result = await ctx.remote.desktopFiles.open({ path: body.path }, controller.signal)
+      if (!result || result.ok !== true) throw new Error('The system opener rejected the path')
       return body.path
     }
 
@@ -5563,7 +5563,7 @@ const openingInjections = ((require) => {
 
     
   return {
-      inject: ['slots', 'locale', 'remote', 'remote.session'],
+      inject: ['slots', 'locale', 'remote', 'remote.desktopFiles'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
         const t = ctx.locale.bind(NS)
@@ -5641,7 +5641,7 @@ const ckControl = ((require) => {
     const NS = 'ck-control'
     const PANEL_KEY = 'ck-control'
     const API = '/ck-suite/modules'
-    const SA_API = '/ck-suite/subagent-model'
+    const MEM_API = '/ck-suite/memory'
 
     // Module id -> merged root config key (kept in step with ck-control/index.js).
     const CONFIG_KEY_OF = {
@@ -5650,7 +5650,8 @@ const ckControl = ((require) => {
       'skills-manager': 'skillsManager', 'mcp-console': 'mcpConsole',
       'skill-pack': 'skillPack', 'mcp-pack': 'mcpPack',
       'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
-      'subagent-model': 'subagentModel',
+      'session-summary': 'sessionSummary',
+      'agent-memory': 'agentMemory',
     }
 
     const DICT = {
@@ -5676,13 +5677,22 @@ const ckControl = ((require) => {
         enable: 'Turn on {name}',
         saving: 'Saving',
         save: 'Save',
+        dshTitle: 'DSH version',
+        dshCurrent: 'Running: {version}',
+        dshRequired: 'Supported: {version} only',
+        dshMatch: 'Compatible',
+        dshMismatch: 'Incompatible',
+        dshUnknown: 'Unavailable',
         updateTitle: 'Plugin suite update',
         updateCurrent: 'Installed: {version}',
         updateLatest: 'Available: {version}',
         updateUpToDate: 'Up to date',
         updateLinkMode: 'Local-link install: updating from GitHub is unavailable. Reinstall from a pinned GitHub version first.',
-        updateApply: 'Update to {version}',
-        updateApplyConfirm: 'Confirm update',
+        updateCheck: 'Check GitHub for updates',
+        updateChecking: 'Checking GitHub…',
+        updateChecked: 'Checked GitHub.',
+        updateBlocked: 'Latest version {version} requires DSH {required}, which differs from this package\'s single supported DSH version. No update is offered.',
+        updateApply: 'Update now to {version}',
         updateApplying: 'Updating',
         updateRestart: 'Update saved. Restart DSH to load it.',
         updateApplied: 'Updated to {version}.',
@@ -5691,22 +5701,59 @@ const ckControl = ((require) => {
         updateErrHttp: 'Update check failed (HTTP {status}).',
         updateErrIndex: 'The remote version index is invalid.',
         updateErrGeneric: 'Update check failed.',
-        saTitle: 'Subagent model',
-        saHint: 'Every subagent (spawn and fork) uses the pinned model and reasoning effort. Delegation tool schemas stay unchanged.',
-        saEnable: 'Override subagent model',
-        saProvider: 'Provider',
-        saModel: 'Model',
-        saEffort: 'Reasoning effort',
-        saDefaultEffort: 'Model default',
-        saLoading: 'Loading the subagent model pin…',
-        saLoadFailed: 'The subagent model pin or catalog could not be loaded. Reopen this panel to retry.',
-        saDisabled: 'Feature is off. Turn the switch above on to edit the pin.',
-        saMissing: 'The pinned route is not in the current catalog.',
-        saSaved: 'Subagent model saved.',
-        saSynced: '{count} live subagent(s) synced.',
-        saSaveFailed: 'The subagent model pin was not saved. Please retry.',
-        saSelectProvider: 'Select a provider',
-        saSelectModel: 'Select a model',
+        memTitle: 'Agent memory',
+        memHint: 'Long-term memory lives in the managed block of the AGENTS.md in the DSH user home. Content outside the block is preserved; new sessions read the block automatically. Turning the feature off does not remove or stop injecting this block.',
+        memPath: 'Memory file: {path}',
+        memLoading: 'Loading memory…',
+        memLoadFailed: 'Memory could not be loaded. Try again.',
+        memDisabled: 'Agent memory is off. The memory tool and editor are disabled. Any memory block still in the AGENTS.md in the DSH user home remains injected into new sessions. To stop any remaining injection, remove that block from AGENTS.md or turn the feature on and use “Clear memory and disable”.',
+        memUsage: '{entries}/{maxEntries} entries · memory block {blockBytes} / available {availableBytes} bytes',
+        memChars: '{chars} characters of memory text',
+        memBudget: 'Conservative write budget {budgetBytes} bytes (derived from the user-global instruction cap): AGENTS.md outside the block {outsideBytes} bytes, ~/.agents/AGENTS.md {agentsBytes} bytes, plus {reserveBytes} bytes reserved. DSH determines the actual rendered/truncated text.',
+        memOverBudget: 'The memory block is larger than the currently available quota. Delete entries or shorten other AGENTS.md content first.',
+        memBudgetFull: 'The memory block and other instruction content have reached the conservative write budget ({budgetBytes} bytes). Delete entries or shorten other AGENTS.md content before adding more.',
+        memHalfBudget: 'More than half of the available memory quota is in use.',
+        memListFull: 'The {maxEntries}-entry limit is reached. Merge or delete old entries first.',
+        memAddPlaceholder: 'Write one long-term memory (max {max} characters)',
+        memAdd: 'Add',
+        memEdit: 'Edit',
+        memSave: 'Save',
+        memCancel: 'Cancel',
+        memDelete: 'Delete',
+        memDeleteConfirm: 'Click again to delete',
+        memDeleteConfirmEntry: 'Click again to delete {id}',
+        memDeleteEntry: 'Delete {id}',
+        memEditEntry: 'Edit {id}',
+        memEditLabel: 'Memory text for {id}',
+        memAddLabel: 'New memory text',
+        memEmpty: 'No memory entries yet.',
+        memEmptyHint: 'Store only long-lived, non-sensitive facts or preferences. Do not record task progress or credentials.',
+        memSaved: 'Memory saved.',
+        memUpdated: 'Memory updated.',
+        memDeleted: 'Memory deleted.',
+        memCleared: 'Memory block cleared.',
+        memNothingToClear: 'There is no memory block to clear.',
+        memActionFailed: 'The memory change was not saved. Please try again.',
+        memClear: 'Clear memory',
+        memClearConfirm: 'Click again to clear memory',
+        memClearDisable: 'Clear memory and disable',
+        memClearDisableConfirm: 'Click again to clear memory and disable',
+        memClearDisableDone: 'Memory cleared and Agent memory disabled.',
+        memClearDisableNoBlock: 'No memory block to clear; Agent memory is disabled.',
+        memClearDisableRestart: '{message} Restart DSH to finish disabling.',
+        memClearDisableFailed: 'Memory was cleared, but disabling Agent memory failed. Use the switch above to retry.',
+        memUnsavedEdit: 'Save or cancel the current edit before editing another entry.',
+        memRefresh: 'Refresh',
+        memRetryAfterFix: 'I fixed it, retry',
+        memErrCorrupt: 'The ck-memory markers in AGENTS.md are invalid, so nothing was written. Repair or remove the managed block manually, then retry.',
+        memErrUnreadable: 'Could not read AGENTS.md. Check its permissions or content and try again.',
+        memErrUnwritable: 'Could not save AGENTS.md. Check its permissions and try again.',
+        memErrBudgetUnreadable: 'Could not read ~/.agents/AGENTS.md, so the conservative write budget cannot be computed.',
+        memErrBudgetExceeded: 'The memory block exceeds the available quota. Delete entries or shorten other AGENTS.md content.',
+        memErrListFull: 'The memory entry limit has been reached. Merge or delete old entries first.',
+        memErrNotFound: 'That memory entry no longer exists. Refresh and try again.',
+        memErrInvalidText: 'Memory text must be non-empty and within the character limit.',
+        memErrInvalidId: 'The memory id is invalid. Refresh and try again.',
       },
       zh: {
         title: '插件包选项',
@@ -5730,13 +5777,22 @@ const ckControl = ((require) => {
         enable: '启用{name}',
         saving: '保存中',
         save: '保存',
+        dshTitle: 'DSH 版本',
+        dshCurrent: '当前：{version}',
+        dshRequired: '唯一支持：{version}',
+        dshMatch: '匹配',
+        dshMismatch: '不匹配',
+        dshUnknown: '无法读取',
         updateTitle: '插件包更新',
         updateCurrent: '已安装：{version}',
         updateLatest: '可更新到：{version}',
         updateUpToDate: '已是最新版本',
         updateLinkMode: '当前是本地链接安装，无法从 GitHub 更新。请先用固定 commit 的 GitHub 版本重新安装。',
-        updateApply: '更新到 {version}',
-        updateApplyConfirm: '确认更新',
+        updateCheck: '检查 GitHub 更新',
+        updateChecking: '正在检查 GitHub…',
+        updateChecked: 'GitHub 更新检查完成。',
+        updateBlocked: '最新版本 {version} 需要 DSH {required}，与本包唯一支持的 DSH 版本不一致，未提供更新。',
+        updateApply: '一键更新到 {version}',
         updateApplying: '更新中',
         updateRestart: '更新已保存，重启 DSH 后生效。',
         updateApplied: '已更新到 {version}。',
@@ -5745,22 +5801,59 @@ const ckControl = ((require) => {
         updateErrHttp: '检查更新失败（HTTP {status}）。',
         updateErrIndex: '远端版本索引无效。',
         updateErrGeneric: '检查更新失败。',
-        saTitle: '子代理模型',
-        saHint: '所有子代理（含 fork）固定使用指定的模型与思考强度；模型侧委派工具接口不变。',
-        saEnable: '启用子代理模型覆写',
-        saProvider: '提供商',
-        saModel: '模型',
-        saEffort: '思考强度',
-        saDefaultEffort: '模型默认',
-        saLoading: '正在读取子代理模型配置…',
-        saLoadFailed: '子代理模型配置或模型目录加载失败。重新打开本面板后重试。',
-        saDisabled: '功能已关闭。打开上面的开关后再编辑固定路由。',
-        saMissing: '当前固定的路由不在模型目录中。',
-        saSaved: '子代理模型已保存。',
-        saSynced: '已同步 {count} 个运行中子代理。',
-        saSaveFailed: '子代理模型未保存，请重试。',
-        saSelectProvider: '选择提供商',
-        saSelectModel: '选择模型',
+        memTitle: '智能体记忆',
+        memHint: '长期记忆保存在 DSH 用户目录的 AGENTS.md 受管块中；块外内容逐字节保留。新会话会自动读取。关闭功能不会删除或停止注入该块。',
+        memPath: '记忆文件：{path}',
+        memLoading: '正在读取记忆…',
+        memLoadFailed: '记忆读取失败，请重试。',
+        memDisabled: '智能体记忆已关闭。memory 工具和编辑区已停用。DSH 用户目录的 AGENTS.md 中如果仍有记忆块，它仍会被新会话注入。要停止可能保留的注入，请手工删除该块，或重新打开开关后使用“清空并停用”。',
+        memUsage: '{entries}/{maxEntries} 条 · 记忆块 {blockBytes} / 可用 {availableBytes} 字节',
+        memChars: '记忆正文 {chars} 个字符',
+        memBudget: '保守写入预算 {budgetBytes} 字节（基于用户全局指令上限）：AGENTS.md 块外内容 {outsideBytes} 字节，~/.agents/AGENTS.md {agentsBytes} 字节，另预留 {reserveBytes} 字节；实际渲染与截断由 DSH 决定。',
+        memOverBudget: '记忆块已超过当前可用额度，请先删减条目或精简 AGENTS.md 的其他内容。',
+        memBudgetFull: '记忆块与其他指令内容已占用保守写入预算（{budgetBytes} 字节），请先删减条目或精简 AGENTS.md 的其他内容后再新增。',
+        memHalfBudget: '已使用可用记忆额度的一半以上。',
+        memListFull: '已达 {maxEntries} 条上限，请先合并或删除旧条目。',
+        memAddPlaceholder: '写入一条长期记忆（最多 {max} 个字符）',
+        memAdd: '添加',
+        memEdit: '编辑',
+        memSave: '保存',
+        memCancel: '取消',
+        memDelete: '删除',
+        memDeleteConfirm: '再点一次确认删除',
+        memDeleteConfirmEntry: '再点一次删除 {id}',
+        memDeleteEntry: '删除 {id}',
+        memEditEntry: '编辑 {id}',
+        memEditLabel: '编辑记忆内容 {id}',
+        memAddLabel: '新的记忆内容',
+        memEmpty: '当前没有记忆。',
+        memEmptyHint: '只记录长期有效且非敏感的信息，例如偏好和约定；不要记录任务进度或凭据。',
+        memSaved: '记忆已保存。',
+        memUpdated: '记忆已更新。',
+        memDeleted: '记忆已删除。',
+        memCleared: '记忆块已清空。',
+        memNothingToClear: '当前没有可清空的记忆块。',
+        memActionFailed: '记忆修改未保存，请重试。',
+        memClear: '清空记忆',
+        memClearConfirm: '再点一次确认清空',
+        memClearDisable: '清空并停用',
+        memClearDisableConfirm: '再点一次确认清空并停用',
+        memClearDisableDone: '已清空记忆并停用智能体记忆。',
+        memClearDisableNoBlock: '当前没有可清空的记忆块；智能体记忆已停用。',
+        memClearDisableRestart: '{message} 需要重启 DSH 才能完成停用。',
+        memClearDisableFailed: '记忆已清空，但停用智能体记忆失败。请用上面的开关重试。',
+        memUnsavedEdit: '请先保存或取消当前编辑，再编辑其他条目。',
+        memRefresh: '刷新',
+        memRetryAfterFix: '已修复，重试',
+        memErrCorrupt: 'AGENTS.md 的 ck-memory 标记损坏，未做任何写入。请手工修复或删除该标记块，然后重试。',
+        memErrUnreadable: '无法读取 AGENTS.md，请检查文件权限或内容后重试。',
+        memErrUnwritable: '无法保存 AGENTS.md，请检查文件权限后重试。',
+        memErrBudgetUnreadable: '无法读取 ~/.agents/AGENTS.md，无法计算保守写入预算。',
+        memErrBudgetExceeded: '记忆块超过当前可用额度，请先删减条目或精简 AGENTS.md 的其他内容。',
+        memErrListFull: '记忆已达条数上限，请先合并或删除旧条目。',
+        memErrNotFound: '该记忆条目已不存在，请刷新后重试。',
+        memErrInvalidText: '记忆内容必须非空且不超过长度上限。',
+        memErrInvalidId: '记忆 id 无效，请刷新后重试。',
       },
     }
 
@@ -5780,7 +5873,31 @@ const ckControl = ((require) => {
     }
 
     function publicError(data, fallback) {
-      return typeof data?.error === 'string' && data.error ? data.error : fallback
+      if (typeof data?.error === 'string' && data.error) return data.error
+      if (typeof data?.message === 'string' && data.message) return data.message
+      return fallback
+    }
+
+    const MEMORY_ERROR_KEYS = {
+      'memory-block-corrupt': 'memErrCorrupt',
+      'memory-file-unreadable': 'memErrUnreadable',
+      'memory-file-unwritable': 'memErrUnwritable',
+      'memory-budget-unreadable': 'memErrBudgetUnreadable',
+      'memory-budget-exceeded': 'memErrBudgetExceeded',
+      'memory-list-full': 'memErrListFull',
+      'memory-not-found': 'memErrNotFound',
+      'invalid-memory-text': 'memErrInvalidText',
+      'invalid-memory-id': 'memErrInvalidId',
+    }
+
+    /** Localize an agent-memory error without echoing the Host's Chinese text. */
+    function memoryErrorText(t, dataOrCode, fallback) {
+      const code = typeof dataOrCode === 'string'
+        ? dataOrCode
+        : typeof dataOrCode?.code === 'string'
+          ? dataOrCode.code
+          : ''
+      return t(MEMORY_ERROR_KEYS[code] ?? fallback)
     }
 
     function readOnlyText(t, reason) {
@@ -5812,16 +5929,28 @@ const ckControl = ((require) => {
 .ckctl-btn{padding:5px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));border-radius:4px;background:transparent;color:var(--dsw-alias-label-primary,#e6e6e6);cursor:pointer;font:inherit;font-size:11px}
 .ckctl-btn[disabled]{opacity:.5;cursor:default}
 .ckctl-btn-primary{background:var(--dsw-alias-brand-primary,#4f7cff);color:var(--dsw-alias-bg-base,#1f2024);border-color:transparent}
-.ckctl-row button:focus-visible,.ckctl-row input:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#4f7cff));outline-offset:1px}
+.ckctl-row button:focus-visible,.ckctl-row input:focus-visible,.ckctl-row textarea:focus-visible,.ckctl-sa-footer button:focus-visible,.ckctl-retry:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#4f7cff));outline-offset:1px}
 .ckctl-retry{align-self:flex-start;padding:5px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));border-radius:4px;background:transparent;color:var(--dsw-alias-label-primary,#e6e6e6);cursor:pointer;font:inherit;font-size:11px}
 .ckctl-switch{position:relative;flex:0 0 auto;width:34px;height:20px;box-sizing:border-box;border:1px solid var(--dsw-alias-label-secondary,#9aa0aa);border-radius:999px;padding:0;cursor:pointer;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.35));transition:background .15s}
 .ckctl-switch[aria-checked="true"]{background:var(--dsw-alias-brand-primary,#4f7cff);border-color:var(--dsw-alias-brand-primary,#4f7cff)}
 .ckctl-switch[disabled]{opacity:.5;cursor:default}
 .ckctl-knob{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-label-secondary,#9aa0aa);transition:transform .15s,background .15s}
 .ckctl-switch[aria-checked="true"] .ckctl-knob{transform:translateX(14px);background:var(--dsw-alias-bg-base,#1f2024)}
-.ckctl-select{max-width:220px;padding:5px 7px;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));border-radius:4px;background:var(--dsw-alias-bg-base,transparent);color:inherit;font:inherit;font-size:12px}
 .ckctl-sa-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px 0}
 .ckctl-sa-footer{display:flex;align-items:center;gap:8px;padding:8px 10px}
+.ckctl-mem-usage{display:flex;flex-direction:column;gap:4px;padding:8px 10px 0}
+.ckctl-mem-bar{height:4px;border-radius:2px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.25));overflow:hidden}
+.ckctl-mem-fill{height:100%;background:var(--dsw-alias-brand-primary,#4f7cff)}
+.ckctl-mem-fill-warn{background:var(--dsw-alias-state-warn-primary,#e0b75a)}
+.ckctl-mem-fill-over{background:var(--dsw-alias-state-error-primary,#ff8b8b)}
+.ckctl-mem-list{max-height:320px;overflow:auto}
+.ckctl-mem-grow{flex:1 1 auto;min-width:0}
+.ckctl-mem-editing{background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.08))}
+.ckctl-mem-input{width:100%;min-width:0;box-sizing:border-box;line-height:1.5;resize:vertical}
+.ckctl-mem-path{overflow-wrap:anywhere}
+.ckctl-mem-meta{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary,#9aa0aa)}
+.ckctl-mem-text{font-size:12px;line-height:1.5;word-break:break-word}
+.ckctl-mem-danger{color:var(--dsw-alias-state-error-primary,#ff8b8b)}
 `
 
     function Switch({ checked, disabled, onChange, label }) {
@@ -5861,7 +5990,6 @@ const ckControl = ((require) => {
       const [drafts, setDrafts] = useState({})
       const [update, setUpdate] = useState(null)
       const [updateBusy, setUpdateBusy] = useState('')
-      const [confirmUpdate, setConfirmUpdate] = useState(false)
 
       const markBusy = key => setBusy(prev => new Set(prev).add(key))
       const clearBusy = key => setBusy(prev => {
@@ -5914,6 +6042,7 @@ const ckControl = ((require) => {
           if (!data.ok) {
             revert()
             setError(publicError(data, t('applyFailed')))
+            return { ok: false }
           } else {
             // Keep the merged Client factory's flags in step with the Host
             // config before the HMR reload swaps the factory.
@@ -5922,10 +6051,12 @@ const ckControl = ((require) => {
               window.__CK_SET_FLAGS__({ [flagKey]: next })
             }
             if (data.needsRestart) setNotice(t('restartRequired', { name: module.name }))
+            return { ok: true, needsRestart: data.needsRestart === true }
           }
         } catch {
           revert()
           setError(t('applyFailed'))
+          return { ok: false }
         } finally {
           clearBusy(module.id)
         }
@@ -5968,7 +6099,6 @@ const ckControl = ((require) => {
         setUpdateBusy(action)
         setError('')
         setNotice('')
-        setConfirmUpdate(false)
         try {
           const response = await fetch('/ck-suite/update', {
             method: 'POST',
@@ -5979,7 +6109,10 @@ const ckControl = ((require) => {
           const data = await response.json()
           if (!data.ok) throw Object.assign(new Error('request rejected'), { data })
           setUpdate(data.update ?? update)
-          if (data.needsRestart) setNotice(t('updateRestart'))
+          if (action === 'check') {
+            if (data.update?.error) setError(updateErrorText(t, data.update.error))
+            else setNotice(t('updateChecked'))
+          } else if (data.needsRestart) setNotice(t('updateRestart'))
           else setNotice(t('updateApplied', { version: data.update?.current ?? '' }))
         } catch (caught) {
           setError(publicError(caught?.data, t('updateFailed')))
@@ -6004,6 +6137,22 @@ const ckControl = ((require) => {
           : null,
         h('section', { key: 'global', className: 'ckctl-group' }, [
           h('h2', { key: 'title', className: 'ckctl-group-title' }, t('globalTitle')),
+          h('div', { key: 'dsh-version', className: 'ckctl-row ckctl-global-row' }, [
+            h('div', { key: 'main', className: 'ckctl-row-main' }, [
+              h('span', { key: 'label', className: 'ckctl-row-label' }, t('dshTitle')),
+              h('span', { key: 'current', className: 'ckctl-row-meta' },
+                t('dshCurrent', { version: update?.dshVersion ?? t('dshUnknown') })),
+              h('span', { key: 'required', className: 'ckctl-row-meta' },
+                t('dshRequired', { version: update?.requiredDshVersion ?? '—' })),
+            ]),
+            h('div', { key: 'state', className: 'ckctl-row-actions' }, [
+              update?.dshCompatible === true
+                ? h('span', { key: 'match', className: 'ckctl-ok', role: 'status' }, t('dshMatch'))
+                : update?.dshCompatible === false
+                  ? h('span', { key: 'mismatch', className: 'ckctl-row-warn', role: 'alert' }, t('dshMismatch'))
+                  : null,
+            ]),
+          ]),
           h('div', { key: 'update', className: 'ckctl-row ckctl-global-row' }, [
             h('div', { key: 'main', className: 'ckctl-row-main' }, [
               h('span', { key: 'label', className: 'ckctl-row-label' }, t('updateTitle')),
@@ -6011,8 +6160,13 @@ const ckControl = ((require) => {
                 t('updateCurrent', { version: update?.current ?? '—' })),
               update?.latest
                 ? h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateLatest', { version: update.latest }))
-                : h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateUpToDate')),
-              update?.sourceKind === 'link' || update?.updatable === false
+                : update?.blockedVersion
+                  ? h('span', { key: 'blocked', className: 'ckctl-row-warn' }, t('updateBlocked', {
+                    version: update.blockedVersion,
+                    required: update.blockedRequiredDsh ?? '—',
+                  }))
+                  : h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateUpToDate')),
+              update?.sourceKind === 'link'
                 ? h('span', { key: 'mode', className: 'ckctl-row-warn' }, t('updateLinkMode'))
                 : null,
               update?.error
@@ -6020,19 +6174,21 @@ const ckControl = ((require) => {
                 : null,
             ]),
             h('div', { key: 'actions', className: 'ckctl-row-actions' }, [
-              update?.latest && update?.updatable === true && update?.sourceKind === 'git'
+              h('button', {
+                key: 'check',
+                type: 'button',
+                className: 'ckctl-btn',
+                disabled: updateBusy !== '',
+                onClick: () => { void requestUpdate('check') },
+              }, updateBusy === 'check' ? t('updateChecking') : t('updateCheck')),
+              update?.latest && update?.updatable === true
                 ? h('button', {
                   key: 'apply',
                   type: 'button',
                   className: 'ckctl-btn',
                   disabled: updateBusy !== '',
-                  onClick: () => {
-                    if (!confirmUpdate) { setConfirmUpdate(true); return }
-                    void requestUpdate('apply')
-                  },
-                }, confirmUpdate
-                  ? t('updateApplyConfirm')
-                  : updateBusy === 'apply' ? t('updateApplying') : t('updateApply', { version: update.latest }))
+                  onClick: () => { void requestUpdate('apply') },
+                }, updateBusy === 'apply' ? t('updateApplying') : t('updateApply', { version: update.latest }))
                 : null,
             ]),
           ]),
@@ -6109,8 +6265,14 @@ const ckControl = ((require) => {
                   h('div', { key: 'actions', className: 'ckctl-row-actions' }, control),
                 ])
               })),
-              module.editor === 'subagent-model'
-                ? h(SubagentModelEditor, { key: 'editor', module, t })
+              module.editor === 'agent-memory'
+                ? h(AgentMemoryEditor, {
+                  key: 'editor',
+                  module,
+                  t,
+                  moduleBusy: busy.has(module.id),
+                  onDisable: () => toggle(module, false),
+                })
                 : null,
             ])
           })),
@@ -6125,156 +6287,470 @@ const ckControl = ((require) => {
     }
 
     /**
-     * The subagent model pin editor. Talks to the subagent-model Host routes
-     * directly; no Client bridge is involved because that module is Host-only.
+     * The agent-memory editor. Talks to /ck-suite/memory directly; the tool and
+     * the route share one serialized AGENTS.md store on the Host.
      */
-    function SubagentModelEditor({ module, t }) {
-      const [pin, setPin] = useState(null)
-      const [groups, setGroups] = useState(null)
-      const [draft, setDraft] = useState(null)
+    function AgentMemoryEditor({ module, t, onDisable, moduleBusy = false }) {
+      const [data, setData] = useState(null)
+      const [draft, setDraft] = useState('')
+      const [editing, setEditing] = useState(null)
+      const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
-      const [busy, setBusy] = useState(false)
+      const [loadCode, setLoadCode] = useState('')
+      const [loadPath, setLoadPath] = useState('')
       const [loadFailed, setLoadFailed] = useState(false)
+      const [confirming, setConfirming] = useState('')
+      const [reload, setReload] = useState(0)
+
+      const retryLoad = () => {
+        setData(null)
+        setLoadFailed(false)
+        setLoadCode('')
+        setLoadPath('')
+        setReload(value => value + 1)
+      }
 
       useEffect(() => {
         if (!module.enabled) return undefined
         let live = true
-        setLoadFailed(false)
-        Promise.all([
-          fetch(SA_API, { credentials: 'same-origin' }).then(response => response.json()),
-          fetch(`${SA_API}/catalog`, { credentials: 'same-origin' }).then(response => response.json()),
-        ]).then(([pinData, catalogData]) => {
-          if (!live) return
-          if (!pinData?.ok || !catalogData?.ok) { setLoadFailed(true); return }
-          const next = {
-            enabled: pinData.pin?.enabled === true,
-            provider: pinData.pin?.provider ?? '',
-            model: pinData.pin?.model ?? '',
-            reasoningEffort: pinData.pin?.reasoningEffort ?? '',
-          }
-          setPin(next)
-          setDraft(current => current === null ? next : current)
-          setGroups(Array.isArray(catalogData.groups) ? catalogData.groups : [])
-        }, () => { if (live) setLoadFailed(true) })
-        return () => { live = false }
-      }, [module.enabled])
-
-      if (!module.enabled) {
-        return h('div', { className: 'ckctl-nested' }, h(HintRow, { text: t('saDisabled') }))
-      }
-      if (loadFailed) {
-        return h('div', { className: 'ckctl-nested' }, h(HintRow, { text: t('saLoadFailed') }))
-      }
-      if (draft === null || groups === null) {
-        return h('div', { className: 'ckctl-nested' }, h(HintRow, { text: t('saLoading') }))
-      }
-
-      const group = groups.find(item => item.id === draft.provider)
-      const model = group?.models.find(item => item.id === draft.model)
-      const efforts = model?.efforts ?? []
-      const missing = draft.enabled && draft.provider !== '' && draft.model !== ''
-        && (group === undefined || model === undefined)
-      const dirty = JSON.stringify(draft) !== JSON.stringify(pin)
-
-      const save = () => {
-        setBusy(true)
+        setData(null)
+        setEditing(null)
+        setConfirming('')
         setError('')
         setNotice('')
-        fetch(SA_API, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            action: 'save',
-            enabled: draft.enabled,
-            provider: draft.provider,
-            model: draft.model,
-            ...draft.reasoningEffort === '' ? {} : { reasoningEffort: draft.reasoningEffort },
-          }),
-        }).then(response => response.json()).then((data) => {
-          if (!data?.ok) {
-            setError(typeof data?.error === 'string' && data.error !== '' ? data.error : t('saSaveFailed'))
+        setLoadFailed(false)
+        setLoadCode('')
+        setLoadPath('')
+        fetch(MEM_API, { credentials: 'same-origin' }).then(response => response.json()).then((body) => {
+          if (!live) return
+          if (!body?.ok) {
+            setLoadFailed(true)
+            setLoadCode(typeof body?.code === 'string' ? body.code : '')
+            setLoadPath(typeof body?.path === 'string' ? body.path : '')
             return
           }
-          const next = {
-            enabled: data.pin?.enabled === true,
-            provider: data.pin?.provider ?? '',
-            model: data.pin?.model ?? '',
-            reasoningEffort: data.pin?.reasoningEffort ?? '',
-          }
-          setPin(next)
-          setDraft(next)
-          setNotice(data.liveSynced > 0
-            ? `${t('saSaved')} ${t('saSynced', { count: String(data.liveSynced) })}`
-            : t('saSaved'))
-        }, () => { setError(t('saSaveFailed')) }).then(() => { setBusy(false) }, () => { setBusy(false) })
+          setData({
+            entries: Array.isArray(body.entries) ? body.entries : [],
+            usage: body.usage ?? null,
+            path: typeof body.path === 'string' ? body.path : '',
+          })
+        }, () => {
+          if (!live) return
+          setLoadFailed(true)
+          setLoadCode('')
+          setLoadPath('')
+        })
+        return () => { live = false }
+      }, [module.enabled, reload, t])
+
+      if (!module.enabled) {
+        const parts = []
+        if (error !== '') {
+          parts.push(h('p', {
+            key: 'error',
+            className: 'ckctl-row-warn',
+            role: 'alert',
+            style: { padding: '0 10px', margin: 0 },
+          }, error))
+        }
+        if (notice !== '') {
+          parts.push(h('p', {
+            key: 'notice',
+            className: 'ckctl-row-desc',
+            role: 'status',
+            style: { padding: '0 10px', color: 'var(--dsw-alias-state-success-primary,#79d3a4)' },
+          }, notice))
+        }
+        if (data !== null && typeof data.path === 'string' && data.path !== '') {
+          parts.push(h('p', {
+            key: 'path',
+            className: 'ckctl-row-desc ckctl-mem-path',
+            style: { padding: '0 10px', margin: 0 },
+          }, t('memPath', { path: data.path })))
+        }
+        parts.push(h(HintRow, { key: 'hint', text: t('memDisabled') }))
+        return h('div', { className: 'ckctl-nested' }, parts)
+      }
+      if (loadFailed) {
+        const corrupt = loadCode === 'memory-block-corrupt'
+        return h('div', { className: 'ckctl-nested' }, [
+          h('p', {
+            key: 'error',
+            className: 'ckctl-row-warn',
+            role: 'alert',
+            style: { padding: '8px 10px', margin: 0 },
+          }, loadCode === '' ? t('memLoadFailed') : memoryErrorText(t, loadCode, 'memLoadFailed')),
+          loadPath === '' ? null : h('p', {
+            key: 'path',
+            className: 'ckctl-row-desc ckctl-mem-path',
+            style: { padding: '0 10px', margin: 0 },
+          }, t('memPath', { path: loadPath })),
+          h('div', { key: 'retry', className: 'ckctl-sa-footer' },
+            h('button', {
+              type: 'button',
+              className: 'ckctl-retry',
+              onClick: retryLoad,
+            }, corrupt ? t('memRetryAfterFix') : t('retry'))),
+        ])
+      }
+      if (data === null) {
+        return h('div', { className: 'ckctl-nested' }, h(HintRow, { text: t('memLoading') }))
       }
 
-      return h('div', { className: 'ckctl-nested' },
-        h('div', { className: 'ckctl-sa-head' },
-          h('span', { className: 'ckctl-option-label' }, t('saTitle'))),
-        h('div', { className: 'ckctl-sa-head' },
-          h('span', { className: 'ckctl-row-desc' }, t('saHint'))),
-        error === '' ? null : h('p', { className: 'ckctl-row-warn', role: 'alert' }, error),
-        notice === '' ? null : h('p', { className: 'ckctl-ok', role: 'status' }, notice),
-        h('div', { className: 'ckctl-row ckctl-option-row' },
-          h('div', { className: 'ckctl-row-main' },
-            h('span', { className: 'ckctl-option-label' }, t('saEnable'))),
-          h('div', { className: 'ckctl-row-actions' },
-            h(Switch, {
-              checked: draft.enabled,
-              disabled: busy,
-              label: t('saEnable'),
-              onChange: () => setDraft(current => ({ ...current, enabled: !current.enabled })),
-            }))),
-        h('div', { className: 'ckctl-row ckctl-option-row' },
-          h('div', { className: 'ckctl-row-main' },
-            h('div', { className: 'ckctl-option-controls' },
-              h('select', {
-                className: 'ckctl-select',
-                value: draft.provider,
-                'aria-label': t('saProvider'),
-                disabled: busy || !draft.enabled,
-                onChange: (event) => {
-                  const provider = event.target.value
-                  setDraft(current => ({ ...current, provider, model: '', reasoningEffort: '' }))
-                },
-              },
-                h('option', { value: '' }, t('saSelectProvider')),
-                groups.map(item => h('option', { key: item.id, value: item.id }, item.name))),
-              h('select', {
-                className: 'ckctl-select',
-                value: draft.model,
-                'aria-label': t('saModel'),
-                disabled: busy || !draft.enabled || group === undefined,
-                onChange: (event) => {
-                  const nextModel = event.target.value
-                  setDraft(current => ({ ...current, model: nextModel, reasoningEffort: '' }))
-                },
-              },
-                h('option', { value: '' }, t('saSelectModel')),
-                (group?.models ?? []).map(item => h('option', { key: item.id, value: item.id }, item.name))),
-              h('select', {
-                className: 'ckctl-select',
-                value: draft.reasoningEffort,
-                'aria-label': t('saEffort'),
-                disabled: busy || !draft.enabled || efforts.length === 0,
-                onChange: (event) => {
-                  const effort = event.target.value
-                  setDraft(current => ({ ...current, reasoningEffort: effort }))
-                },
-              },
-                h('option', { value: '' }, t('saDefaultEffort')),
-                efforts.map(level => h('option', { key: level.id, value: level.id }, level.name)))),
-            missing ? h('span', { className: 'ckctl-row-warn' }, t('saMissing')) : null)),
-        h('div', { className: 'ckctl-sa-footer' },
+      const entries = data.entries
+      const usage = data.usage ?? {}
+      const blockBytes = Number(usage.blockBytes) || 0
+      const availableBytes = Number(usage.availableBytes) || 0
+      const outsideBytes = Number(usage.outsideBytes) || 0
+      const agentsBytes = Number(usage.agentsBytes) || 0
+      const reserveBytes = Number(usage.reserveBytes) || 0
+      const budgetBytes = Number(usage.instructionBudgetBytes) || 65536
+      const characters = entries.reduce((total, entry) => total + (typeof entry.text === 'string' ? entry.text.length : 0), 0)
+      const percent = availableBytes > 0
+        ? Math.min(100, Math.round((blockBytes / availableBytes) * 100))
+        : blockBytes > 0 ? 100 : 0
+      const entryLimit = Number(usage.maxEntryChars) || 500
+      const maxEntries = Number(usage.maxEntries) || 200
+      const overBudget = usage.overBudget === true || blockBytes > availableBytes
+      const budgetFull = availableBytes <= 0 || blockBytes >= availableBytes
+      const halfUsed = availableBytes > 0 && !overBudget && blockBytes * 2 > availableBytes
+      const atLimit = entries.length >= maxEntries
+      const blocked = busy !== '' || moduleBusy
+      const editingChanged = editing !== null && editing.text.trim() !== '' && editing.text !== editing.original
+      const editingDirty = editing !== null && editing.text !== editing.original
+      const canAdd = draft.trim() !== '' && !budgetFull && !atLimit
+
+      function accept(body) {
+        setData(current => ({
+          entries: Array.isArray(body.entries) ? body.entries : current?.entries ?? [],
+          usage: body.usage ?? current?.usage ?? null,
+          path: typeof body.path === 'string' && body.path !== ''
+            ? body.path
+            : current?.path ?? '',
+        }))
+      }
+
+      async function post(payload, successText) {
+        setBusy(payload.action)
+        setError('')
+        setNotice('')
+        setConfirming('')
+        try {
+          const response = await fetch(MEM_API, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok || !body?.ok) {
+            setError(memoryErrorText(t, body, 'memActionFailed'))
+            return null
+          }
+          accept(body)
+          if (successText) setNotice(successText)
+          return body
+        } catch {
+          setError(t('memActionFailed'))
+          return null
+        } finally {
+          setBusy('')
+        }
+      }
+
+      function add() {
+        if (blocked || draft.trim() === '' || budgetFull || atLimit) return
+        void post({ action: 'save', text: draft }, t('memSaved')).then((body) => {
+          if (body !== null) setDraft('')
+        })
+      }
+
+      function beginEdit(entry) {
+        if (blocked) return
+        if (editing !== null && editing.id !== entry.id && editing.text !== editing.original) {
+          setNotice('')
+          setError(t('memUnsavedEdit'))
+          return
+        }
+        setConfirming('')
+        setError('')
+        setNotice('')
+        setEditing({ id: entry.id, text: entry.text, original: entry.text })
+      }
+
+      function cancelEdit() {
+        if (blocked) return
+        setEditing(null)
+      }
+
+      function saveEdit() {
+        if (blocked || editing === null || editing.text.trim() === '' || editing.text === editing.original) return
+        void post({ action: 'update', id: editing.id, text: editing.text }, t('memUpdated')).then((body) => {
+          if (body !== null) setEditing(null)
+        })
+      }
+
+      function remove(entry) {
+        if (blocked) return
+        void post({ action: 'forget', id: entry.id }, t('memDeleted'))
+      }
+
+      function deleteClick(entry) {
+        if (blocked) return
+        const key = `delete:${entry.id}`
+        if (confirming !== key) {
+          setConfirming(key)
+          return
+        }
+        setConfirming('')
+        remove(entry)
+      }
+
+      async function clearMemory(disable) {
+        if (blocked) return
+        const body = await post({ action: 'clear' })
+        if (body === null) return
+        setEditing(null)
+        setDraft('')
+        if (!disable || typeof onDisable !== 'function') {
+          setNotice(body.cleared === true ? t('memCleared') : t('memNothingToClear'))
+          return
+        }
+        let result = null
+        try {
+          result = await onDisable()
+        } catch {
+          result = null
+        }
+        if (result?.ok === true) {
+          const base = body.cleared === true ? t('memClearDisableDone') : t('memClearDisableNoBlock')
+          setNotice(result.needsRestart === true
+            ? t('memClearDisableRestart', { message: base })
+            : base)
+        } else {
+          setError(t('memClearDisableFailed'))
+        }
+      }
+
+      function clearClick(disable) {
+        if (blocked) return
+        if (editingDirty) {
+          setNotice('')
+          setError(t('memUnsavedEdit'))
+          return
+        }
+        const key = disable ? 'clear-disable' : 'clear'
+        if (confirming !== key) {
+          setConfirming(key)
+          return
+        }
+        setConfirming('')
+        void clearMemory(disable)
+      }
+
+      function onAddKeyDown(event) {
+        if (event.nativeEvent?.isComposing === true) return
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault()
+          add()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          event.currentTarget.blur?.()
+        }
+      }
+
+      function onEditKeyDown(event) {
+        if (event.nativeEvent?.isComposing === true) return
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault()
+          saveEdit()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          cancelEdit()
+        }
+      }
+
+      const clearLabel = confirming === 'clear' ? t('memClearConfirm') : t('memClear')
+      const clearDisableLabel = confirming === 'clear-disable'
+        ? t('memClearDisableConfirm')
+        : t('memClearDisable')
+
+      return h('div', { className: 'ckctl-nested' }, [
+        h('div', { key: 'head', className: 'ckctl-sa-head' }, [
+          h('span', { key: 'title', className: 'ckctl-option-label' }, t('memTitle')),
           h('button', {
+            key: 'refresh',
             type: 'button',
-            className: 'ckctl-btn ckctl-btn-primary',
-            disabled: busy || !dirty || (draft.enabled && (draft.provider === '' || draft.model === '')),
-            onClick: save,
-          }, busy ? t('saving') : t('save'))))
+            className: 'ckctl-btn',
+            disabled: blocked || editing !== null,
+            title: editing !== null ? t('memUnsavedEdit') : undefined,
+            onClick: retryLoad,
+          }, t('memRefresh')),
+        ]),
+        h('div', { key: 'hint', className: 'ckctl-sa-head' },
+          h('span', { className: 'ckctl-row-desc' }, t('memHint'))),
+        h('div', { key: 'path', className: 'ckctl-sa-head' },
+          h('span', { className: 'ckctl-row-desc ckctl-mem-path' },
+            t('memPath', { path: data.path || 'AGENTS.md' }))),
+        error === '' ? null : h('p', {
+          key: 'error',
+          className: 'ckctl-row-warn',
+          role: 'alert',
+          style: { padding: '0 10px', margin: 0 },
+        }, error),
+        notice === '' ? null : h('p', {
+          key: 'notice',
+          className: 'ckctl-row-desc',
+          role: 'status',
+          style: { padding: '0 10px', color: 'var(--dsw-alias-state-success-primary,#79d3a4)' },
+        }, notice),
+        h('div', { key: 'usage', className: 'ckctl-mem-usage' }, [
+          h('span', { key: 'text', className: 'ckctl-row-desc' },
+            t('memUsage', {
+              entries: String(entries.length),
+              maxEntries: String(maxEntries),
+              blockBytes: String(blockBytes),
+              availableBytes: String(availableBytes),
+            })),
+          h('span', { key: 'chars', className: 'ckctl-row-desc' },
+            t('memChars', { chars: String(characters) })),
+          h('span', { key: 'budget', className: 'ckctl-row-desc' },
+            t('memBudget', {
+              budgetBytes: String(budgetBytes),
+              outsideBytes: String(outsideBytes),
+              agentsBytes: String(agentsBytes),
+              reserveBytes: String(reserveBytes),
+            })),
+          overBudget ? h('span', { key: 'over', className: 'ckctl-row-warn' }, t('memOverBudget')) : null,
+          budgetFull && !overBudget
+            ? h('span', { key: 'full', className: 'ckctl-row-warn' }, t('memBudgetFull', { budgetBytes: String(budgetBytes) }))
+            : null,
+          halfUsed && !budgetFull
+            ? h('span', { key: 'half', className: 'ckctl-row-warn' }, t('memHalfBudget'))
+            : null,
+          atLimit
+            ? h('span', { key: 'limit', className: 'ckctl-row-warn' }, t('memListFull', { maxEntries: String(maxEntries) }))
+            : null,
+          h('div', { key: 'bar', className: 'ckctl-mem-bar' },
+            h('div', {
+              className: `ckctl-mem-fill${overBudget ? ' ckctl-mem-fill-over' : halfUsed ? ' ckctl-mem-fill-warn' : ''}`,
+              style: { width: `${percent}%` },
+            })),
+        ]),
+        h('div', { key: 'add', className: 'ckctl-row ckctl-option-row' }, [
+          h('div', { key: 'main', className: 'ckctl-row-main ckctl-mem-grow' }, [
+            h('textarea', {
+              key: 'input',
+              className: 'ckctl-input ckctl-mem-input',
+              rows: 2,
+              value: draft,
+              maxLength: entryLimit,
+              placeholder: t('memAddPlaceholder', { max: String(entryLimit) }),
+              'aria-label': t('memAddLabel'),
+              disabled: blocked,
+              onChange: event => setDraft(event.target.value),
+              onKeyDown: onAddKeyDown,
+            }),
+            h('span', { key: 'count', className: 'ckctl-mem-meta' }, `${draft.length}/${entryLimit}`),
+          ]),
+          h('div', { key: 'actions', className: 'ckctl-row-actions' },
+            h('button', {
+              type: 'button',
+              className: 'ckctl-btn ckctl-btn-primary',
+              disabled: blocked || !canAdd,
+              onClick: add,
+            }, busy === 'save' ? t('saving') : t('memAdd'))),
+        ]),
+        entries.length === 0
+          ? h('div', { key: 'empty', style: { padding: '8px 10px' } }, [
+            h('p', { key: 'title', className: 'ckctl-row-desc', style: { margin: 0 } }, t('memEmpty')),
+            h('p', { key: 'hint', className: 'ckctl-row-desc', style: { margin: '4px 0 0' } }, t('memEmptyHint')),
+          ])
+          : h('div', { key: 'entries', className: 'ckctl-mem-list', role: 'list' }, entries.map((entry) => {
+            const isEditing = editing !== null && editing.id === entry.id
+            const deleteConfirm = confirming === `delete:${entry.id}`
+            return h('div', {
+              key: entry.id,
+              className: `ckctl-row ckctl-option-row${isEditing ? ' ckctl-mem-editing' : ''}`,
+              role: 'listitem',
+            }, [
+              h('div', { key: 'main', className: 'ckctl-row-main ckctl-mem-grow' }, [
+                h('span', { key: 'meta', className: 'ckctl-mem-meta' },
+                  `${entry.id} · ${entry.date}${isEditing ? ` · ${editing.text.length}/${entryLimit}` : ''}`),
+                isEditing
+                  ? h('textarea', {
+                    key: 'input',
+                    className: 'ckctl-input ckctl-mem-input',
+                    rows: 3,
+                    value: editing.text,
+                    maxLength: entryLimit,
+                    'aria-label': t('memEditLabel', { id: entry.id }),
+                    autoFocus: true,
+                    disabled: blocked,
+                    onChange: event => setEditing(current => current === null
+                      ? null
+                      : { ...current, text: event.target.value }),
+                    onKeyDown: onEditKeyDown,
+                  })
+                  : h('span', { key: 'text', className: 'ckctl-mem-text' }, entry.text),
+              ]),
+              h('div', { key: 'actions', className: 'ckctl-row-actions' }, isEditing ? [
+                h('button', {
+                  key: 'save',
+                  type: 'button',
+                  className: 'ckctl-btn ckctl-btn-primary',
+                  disabled: blocked || !editingChanged,
+                  onClick: saveEdit,
+                }, busy === 'update' ? t('saving') : t('memSave')),
+                h('button', {
+                  key: 'cancel',
+                  type: 'button',
+                  className: 'ckctl-btn',
+                  disabled: blocked,
+                  onClick: cancelEdit,
+                }, t('memCancel')),
+              ] : [
+                h('button', {
+                  key: 'edit',
+                  type: 'button',
+                  className: 'ckctl-btn',
+                  disabled: blocked,
+                  'aria-label': t('memEditEntry', { id: entry.id }),
+                  onClick: () => beginEdit(entry),
+                }, t('memEdit')),
+                h('button', {
+                  key: 'delete',
+                  type: 'button',
+                  className: 'ckctl-btn ckctl-mem-danger',
+                  disabled: blocked,
+                  'aria-label': deleteConfirm
+                    ? t('memDeleteConfirmEntry', { id: entry.id })
+                    : t('memDeleteEntry', { id: entry.id }),
+                  onClick: () => deleteClick(entry),
+                }, deleteConfirm ? t('memDeleteConfirm') : t('memDelete')),
+              ]),
+            ])
+          })),
+        h('div', { key: 'footer', className: 'ckctl-sa-footer' }, [
+          h('button', {
+            key: 'clear',
+            type: 'button',
+            className: 'ckctl-btn ckctl-mem-danger',
+            disabled: blocked,
+            onClick: () => clearClick(false),
+          }, clearLabel),
+          typeof onDisable === 'function'
+            ? h('button', {
+              key: 'clear-disable',
+              type: 'button',
+              className: 'ckctl-btn ckctl-mem-danger',
+              disabled: blocked,
+              onClick: () => clearClick(true),
+            }, clearDisableLabel)
+            : null,
+        ]),
+      ])
     }
 
     
@@ -6310,7 +6786,7 @@ modules.set('ckControl', ckControl);
     const DEFAULT_FLAGS = {
       turnChime: true, promptQuickfill: true, tokenUsage: true, skillsManager: true,
       mcpConsole: true, psInventory: true, openingInjections: true,
-      subagentModel: true, ckControl: true,
+      ckControl: true,
     }
     function readFlags() {
       try {
@@ -6326,7 +6802,7 @@ modules.set('ckControl', ckControl);
     }
 
     return {
-      inject: ['slots', 'locale', 'layout', 'remote', 'remote.mcpManager', 'remote.session'],
+      inject: ['slots', 'locale', 'layout', 'remote', 'remote.desktopFiles', 'remote.mcpManager'],
       apply(ctx) {
         const flags = readFlags()
         for (const [key, mod] of modules) {

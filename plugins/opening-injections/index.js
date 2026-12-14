@@ -18,6 +18,12 @@ import { join } from 'node:path'
 import { dshHome } from '../../shared/compat.js'
 import { registerSecureRoute, sendJson } from '../../shared/http.js'
 import { buildContextReport, buildStepDetail } from './context.js'
+import {
+  applyLegacySystemPrompt,
+  applySystemMessage,
+  createSystemPromptState,
+  systemPromptText,
+} from './system-prompt.js'
 
 const ROUTE = '/dsh-opening-injections/inspect'
 const CONTEXT_ROUTE = '/dsh-opening-injections/context'
@@ -96,6 +102,7 @@ async function inspectSession(ctx, sessionId) {
   let step = 0
   /** seq of the first request/header; null until this Session actually opens. */
   let openingBoundary = null
+  const systemState = createSystemPromptState()
   let systemPrompt
   let headerSeen = false
   let model
@@ -112,10 +119,17 @@ async function inspectSession(ctx, sessionId) {
     } else if (event.type === 'step/start') {
       step = Number(event.data && event.data.step) || step
     } else if (event.type === 'request/header') {
-      if (openingBoundary === null) openingBoundary = seq
+      const header = event.data && event.data.header
+      if (openingBoundary === null) {
+        openingBoundary = seq
+        if (header && (typeof header.system === 'string' || Array.isArray(header.system))) {
+          applyLegacySystemPrompt(systemState, header.system)
+        }
+        const text = systemPromptText(systemState)
+        if (text.length > 0) systemPrompt = capText(text, SYSTEM_LIMIT)
+      }
       if (!headerSeen) {
         headerSeen = true
-        const header = event.data && event.data.header
         const config = header && header.config ? header.config : {}
         model = {
           provider: typeof config.provider === 'string' ? config.provider : '',
@@ -125,17 +139,10 @@ async function inspectSession(ctx, sessionId) {
         tools = header && Array.isArray(header.tools)
           ? header.tools.map(tool => (tool && typeof tool.name === 'string' ? tool.name : '')).filter(Boolean)
           : []
-        // Current DSH stores the rendered system prompt on the request header;
-        // older logs used a system/message event, handled below.
-        if (systemPrompt === undefined && header && typeof header.system === 'string' && header.system.length > 0) {
-          systemPrompt = capText(header.system, SYSTEM_LIMIT)
-        }
       }
     } else if (event.type === 'system/message') {
-      if (systemPrompt === undefined) {
-        const text = textOfMessage(event.data && event.data.message)
-        if (text.length > 0) systemPrompt = capText(text, SYSTEM_LIMIT)
-      }
+      const message = event.data && event.data.message
+      if (message !== null && typeof message === 'object') applySystemMessage(systemState, message)
     }
 
     const message = event.type === 'developer/message'
@@ -387,7 +394,7 @@ async function handleAgents(req, res) {
   }
 }
 
-export const inject = ['webServer', 'sessionQuery', 'connection', 'sessions']
+export const inject = ['webServer', 'sessionQuery', 'sessions']
 
 /**
  * Register the inspection, context and instruction-file routes on the composed

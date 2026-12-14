@@ -15,11 +15,12 @@ const readJson = file => JSON.parse(readFileSync(join(root, file), 'utf8'))
 const readText = file => readFileSync(join(root, file), 'utf8')
 
 // Every count and default comes from the contract, never from a copied list.
-const { FEATURES, SUBPACKAGES } = await import(pathToFileURL(join(root, 'architecture', 'contract.mjs')).href)
+const { BUNDLE_ROW, FEATURES, PRESETS, SUBPACKAGES } = await import(pathToFileURL(join(root, 'architecture', 'contract.mjs')).href)
+const { DSH_VERSION_AT_CREATION } = await import(pathToFileURL(join(root, 'shared', 'catalog.js')).href)
 const flagDefaults = Object.fromEntries(FEATURES.map(feature => [feature.flag, feature.default]))
 const featureIdToFlag = Object.fromEntries(FEATURES.map(feature => [feature.id, feature.flag]))
 
-// 1. Root manifest is the single bundle: one row, one Host entry, one client.
+// 1. Root manifest is the single bundle: feature + preset rows, one Host entry, one client.
 const manifest = readJson('package.json')
 check(manifest.name === '@local/ck-plugin-suite', 'root package name')
 check(manifest.dsh?.bundle?.patch === './cordis.patch.yml', 'root bundle patch')
@@ -38,7 +39,14 @@ for (const locale of ['en', 'zh']) {
 }
 check(existsSync(join(root, 'docs/DETAIL.md')), 'bundle detail document exists')
 check(existsSync(join(root, 'icon.svg')), 'icon.svg exists')
-check(typeof manifest.engines?.dsh === 'string' && manifest.engines.dsh.startsWith('>='), 'engines.dsh declares a compatible range')
+check(manifest.engines?.dsh === DSH_VERSION_AT_CREATION,
+  `engines.dsh is the exact single DSH_VERSION_AT_CREATION (${DSH_VERSION_AT_CREATION})`)
+const market = readJson('market/index.json')
+const marketVersions = (market.plugins ?? [])
+  .filter(plugin => plugin?.name === manifest.name)
+  .flatMap(plugin => Array.isArray(plugin.versions) ? plugin.versions : [])
+check(marketVersions.length > 0 && marketVersions.every(entry => entry.engines?.dsh === DSH_VERSION_AT_CREATION),
+  'every market entry pins the same exact DSH version')
 check((manifest.files ?? []).includes('docs'), 'files[] includes the detail document')
 
 // 3. Patch rows: ids, relative names and feature flags.
@@ -49,14 +57,30 @@ for (const block of patch.split(/^    - id: /mu).slice(1)) {
   const name = /^\s+name:\s*['"]?([^'"\s]+)['"]?\s*$/mu.exec(block)?.[1]
   rows.push({ id, name, disabled: /^\s+disabled:\s*true\s*$/mu.test(block), block })
 }
-check(rows.length === 1, `single patch row: got ${rows.length}, expected 1`)
-const only = rows[0]
-check(only?.id === 'ck-plugin-suite', 'single row id is ck-plugin-suite')
-check(only?.name === './index.js', 'single row targets ./index.js')
-check(existsSync(join(root, only?.name ?? '')), 'single row target exists')
-// 9 feature flags live in the row config; the contract owns the defaults.
+check(rows.length === 1 + PRESETS.length, `patch rows: got ${rows.length}, expected ${1 + PRESETS.length}`)
+check(new Set(rows.map(row => row.id)).size === rows.length, 'patch row ids are unique')
+const only = rows.find(row => row.id === BUNDLE_ROW.id)
+check(only?.name === BUNDLE_ROW.name, `feature row name is ${BUNDLE_ROW.name}`)
+check(existsSync(join(root, BUNDLE_ROW.name)), 'feature row target exists')
+// Every feature flag lives in the feature row's config; the contract owns the defaults.
 for (const [key, value] of Object.entries(flagDefaults)) {
   check(new RegExp(`^\\s+${key}:\\s*${value}\\s*$`, 'mu').test(only?.block ?? ''), `config flag ${key}=${value}`)
+}
+for (const preset of PRESETS) {
+  const row = rows.find(item => item.id === preset.rowId)
+  check(row?.name === preset.rowName, `${preset.rowId} targets ${preset.rowName}`)
+  check(new RegExp(`^\\s+id:\\s*${preset.id}\\s*$`, 'mu').test(row?.block ?? ''),
+    `${preset.rowId} declares id ${preset.id}`)
+  check(row?.block.includes(`name: ${preset.name}`), `${preset.rowId} declares display name ${preset.name}`)
+  check(new RegExp(`^\\s+order:\\s*${preset.order}\\s*$`, 'mu').test(row?.block ?? ''),
+    `${preset.rowId} declares order ${preset.order}`)
+  check(existsSync(join(root, preset.skillFile)), `${preset.rowId} skill file exists`)
+  for (const pkg of preset.requiredPackages) {
+    check(row?.block.includes(`name: '${pkg}'`), `${preset.rowId} includes ${pkg}`)
+  }
+  for (const pkg of preset.excludedPackages) {
+    check(!row?.block.includes(`name: '${pkg}'`), `${preset.rowId} excludes ${pkg}`)
+  }
 }
 
 // 4. Feature modules stay in plugins/* as source organization, not npm packages.
@@ -86,6 +110,10 @@ const control = readText('plugins/ck-control/index.js')
 check(control.includes("path: PATH") && control.includes("'/ck-suite/modules'"), 'control Host API route')
 check(control.includes('editor.edit('), 'control Host writes feature flags via configEditor')
 check(control.includes('CONFIG_KEY_OF'), 'control Host maps module ids to config keys')
+check(/export const inject = \[[^\]]*'configEditor'[^\]]*\]/u.test(control),
+  'control Host declares configEditor in its inject list')
+check(/export const inject = \[[^\]]*'profileContext'[^\]]*\]/u.test(control),
+  'control Host declares profileContext in its inject list')
 check(control.includes("'prompt-quickfill': 'promptQuickfill'"), 'control Host maps prompt-quickfill')
 check(control.includes("'settings'"), 'control Host injects settings')
 check(control.includes('settings.update'), 'control Host writes settings')
@@ -101,6 +129,9 @@ check(controlClient.includes("'prompt-quickfill': 'promptQuickfill'"), 'control 
 
 // 6. A previously exported plugin stays out of the bundle.
 check(!existsSync(join(root, 'plugins', 'plugin-exporter')), 'plugin-exporter removed')
+// The custom subagent model override was removed in favor of the official DSH settings page.
+check(!existsSync(join(root, 'plugins', 'subagent-model')), 'custom subagent-model feature removed')
+check(!/^\s+subagentModel:\s*/mu.test(only?.block ?? ''), 'custom subagent-model flag removed')
 
 // 6b. Every control-panel module maps to a root config flag.
 const { MODULES } = await import(pathToFileURL(join(root, 'shared', 'modules.js')).href)
@@ -162,6 +193,15 @@ const stripComments = source => {
   return out
 }
 
+// 6a2. The memory editor exposes the approved character/byte budget contract.
+const memoryClient = stripComments(controlClient)
+for (const key of ['memChars', 'memHalfBudget']) {
+  const localized = (memoryClient.match(new RegExp(`\\b${key}:`, 'gu')) ?? []).length
+  check(localized === 2, `memory editor localizes ${key} in both languages`)
+}
+check(memoryClient.includes('instructionBudgetBytes'), 'memory editor uses the reported instruction budget')
+check(memoryClient.includes('ckctl-mem-fill-warn'), 'memory editor has the half-quota warning style')
+
 // 6c. Exact routes register through the shared authenticated helper only.
 const pluginJs = []
 const collectJs = dir => {
@@ -182,11 +222,14 @@ for (const file of pluginJs) {
       `${file.replace(root, '.')} imports route helpers from shared/http.js`)
   }
 }
-check(readText('shared/http.js').includes('connection.requestRejection'),
-  'shared/http.js owns connection authentication')
+const httpSource = stripComments(readText('shared/http.js'))
+check(httpSource.includes("auth: 'required'"),
+  'shared/http.js registers routes with DSH required authentication')
+check(!httpSource.includes('connection.requestRejection'),
+  'shared/http.js does not use the removed pre-0.3 rejection seam')
 
-// 6d. A Host plugin that declares `kind: 'exact'` must declare the auth inputs in
-//     its inject array: 'connection', or 'webServer' + 'credentials' for token routes.
+// 6d. A Host plugin that declares `kind: 'exact'` must declare webServer in its
+//     inject array; route authentication itself is owned by the DSH WebServer.
 const exactRoutePlugins = []
 for (const dir of pluginDirs) {
   const prefix = join(root, 'plugins', dir) + sep
@@ -198,8 +241,8 @@ for (const dir of pluginDirs) {
   for (const match of code.matchAll(/(?:export const inject\s*=\s*|\.inject\s*\()\s*\[([^\]]*)\]/gu)) {
     for (const token of match[1].match(/['"]([^'"]+)['"]/gu) ?? []) injected.add(token.slice(1, -1))
   }
-  check(injected.has('connection') || (injected.has('webServer') && injected.has('credentials')),
-    `${dir} exact-route inject declares connection or webServer+credentials (got ${[...injected].join(',') || 'none'})`)
+  check(injected.has('webServer'),
+    `${dir} exact-route inject declares webServer (got ${[...injected].join(',') || 'none'})`)
   if (dir === 'prompt-quickfill') {
     check(code.includes('registerSecureRoute('), 'prompt-quickfill uses the secure route helper')
   }
@@ -220,8 +263,8 @@ check(skillsClient.includes('describeSkill(') && skillsClient.includes('ã€([^ã€
   'skills-manager parses the Chinese group and summary from descriptions')
 check(skillsClient.includes('BUILTIN_LABELS'),
   'skills-manager gives installed skills a Chinese label')
-for (const key of ['diagnose-windows-sandbox-acl', 'dsh-doc', 'semantic-scholar',
-  'office', 'office-docx', 'office-pptx', 'office-xlsx']) {
+for (const key of ['diagnose-windows-sandbox-acl', 'dsh-doc', 'dsh-upgrade-plugin', 'semantic-scholar',
+  'office']) {
   check(skillsClient.includes(`'${key}':`), `builtin Chinese label for ${key}`)
 }
 check(skillsClient.includes('cardGrid') && skillsClient.includes("label('builtinGroup')"),
@@ -230,17 +273,37 @@ check(skillsClient.includes("label('noDescription')"),
   'skills-manager shows the description fallback on cards')
 
 // 6f. A Client proxy only exposes a remote namespace when it is injected by name.
+const clientInjectUnion = new Set()
 for (const file of pluginJs.filter(item => item.endsWith('client.js'))) {
   const code = stripComments(readFileSync(file, 'utf8'))
   const injected = new Set()
   for (const match of code.matchAll(/inject\s*:\s*\[([^\]]*)\]/gu)) {
     for (const token of match[1].match(/['"]([^'"]+)['"]/gu) ?? []) injected.add(token.slice(1, -1))
   }
+  for (const name of injected) clientInjectUnion.add(name)
   const used = new Set([...code.matchAll(/\bctx\.remote\.([A-Za-z0-9_]+)/gu)].map(match => match[1]))
   for (const name of used) {
     check(injected.has(`remote.${name}`),
       `${file.replace(root, '.')} injects remote.${name} for ctx.remote.${name}`)
   }
+}
+const rootClientCode = stripComments(readText('client.js'))
+const rootInjectMatch = [...rootClientCode.matchAll(/inject\s*:\s*\[([^\]]*)\]/gu)].at(-1)
+check(Boolean(rootInjectMatch), 'merged root client declares inject')
+if (rootInjectMatch) {
+  const rootInject = new Set([...rootInjectMatch[1].matchAll(/['"]([^'"]+)['"]/gu)].map(match => match[1]))
+  for (const name of clientInjectUnion) {
+    check(rootInject.has(name), `merged root client injects ${name}`)
+  }
+  for (const name of rootInject) {
+    check(clientInjectUnion.has(name), `merged root client has no unexpected inject ${name}`)
+  }
+}
+for (const dir of ['skills-manager', 'opening-injections']) {
+  const code = stripComments(readText(`plugins/${dir}/client.js`))
+  check(code.includes('remote.desktopFiles.open'), `${dir} opens Host paths through desktopFiles/open`)
+  check(code.includes('result.ok !== true'), `${dir} checks the desktopFiles RemoteResult`)
+  check(!code.includes('remote.session.openWorkspacePath'), `${dir} does not use the removed session open interface`)
 }
 
 // 6g. Brand primary is near-white in the dark theme: never pair it with white text.
@@ -269,7 +332,9 @@ for (const dir of ['mcp-console', 'skills-manager']) {
 const jsFiles = []
 const walk = dir => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', '.git'].includes(entry.name)) continue
+    // vendor/ holds the ignored official DSH checkout used for compatibility
+    // review, not bundle source; syntax-checking it would make counts drift.
+    if (['node_modules', '.git', 'vendor'].includes(entry.name)) continue
     const target = join(dir, entry.name)
     if (entry.isDirectory()) walk(target)
     else if (entry.name.endsWith('.js') || entry.name.endsWith('.mjs')) jsFiles.push(target)

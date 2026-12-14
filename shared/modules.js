@@ -63,10 +63,16 @@ export const MODULES = Object.freeze([
     options: [],
   },
   {
-    id: 'subagent-model',
-    name: '子代理模型',
-    description: '所有子代理（含 fork）固定使用在这里指定的模型与思考强度；模型侧工具接口不变。',
-    editor: 'subagent-model',
+    id: 'session-summary',
+    name: '会话摘要',
+    description: '从本地会话日志生成结构化摘要，并保存可恢复的交接 Markdown。',
+    options: [],
+  },
+  {
+    id: 'agent-memory',
+    name: '智能体记忆',
+    description: '在 DSH 用户目录的 AGENTS.md 受管块中保存长期记忆；提供 memory 工具和面板管理。',
+    editor: 'agent-memory',
     options: [],
   },
 ])

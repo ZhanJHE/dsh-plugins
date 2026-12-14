@@ -12,6 +12,13 @@
  *
  * This module is pure: it never reads files, services or the Session object.
  */
+import {
+  applyLegacySystemPrompt,
+  applySystemMessage,
+  createSystemPromptState,
+  systemPromptOrigin,
+  systemPromptText,
+} from './system-prompt.js'
 
 /** Returned steps are capped so one huge Session cannot flood the panel. */
 export const MAX_STEPS = 200
@@ -168,14 +175,6 @@ export function promptTokensOf(usage) {
   }
 }
 
-/** Header system text as a string. */
-function systemText(header) {
-  const value = header ? header.system : undefined
-  if (typeof value === 'string') return value
-  if (Array.isArray(value)) return textOfContent(value)
-  return ''
-}
-
 /** Header tools as normalized records with their serialized size. */
 function toolRecords(header) {
   const tools = header && Array.isArray(header.tools) ? header.tools : []
@@ -278,7 +277,9 @@ export function analyzeContext(events, options = {}) {
     stepByKey: new Map(),
     compactions: [],
     pendingMarkers: [],
-    header: { system: '', tools: [], seq: 0 },
+    header: { tools: [], seq: 0 },
+    system: createSystemPromptState(),
+    systemSeen: false,
     systemChanged: false,
     toolsChanged: false,
     model: { provider: '', model: '' },
@@ -289,7 +290,7 @@ export function analyzeContext(events, options = {}) {
     truncatedItems: false,
   }
 
-  const currentSystem = () => state.header.system
+  const currentSystem = () => systemPromptText(state.system)
   const currentTools = () => state.header.tools
 
   const applyPrune = (data) => {
@@ -316,7 +317,7 @@ export function analyzeContext(events, options = {}) {
     const system = currentSystem()
     if (system.length > 0) {
       categories.system += system.length
-      if (wantsItems) grouped.push({ category: 'system', weight: system.length, label: 'system', source: 'request/header', preview: preview(system).text, meta: {} })
+      if (wantsItems) grouped.push({ category: 'system', weight: system.length, label: 'system', source: systemPromptOrigin(state.system), preview: preview(system).text, meta: {} })
     }
     for (const tool of currentTools()) {
       categories.tools += tool.size
@@ -384,11 +385,14 @@ export function analyzeContext(events, options = {}) {
       state.step = Number(event.data?.step) || state.step
     } else if (event.type === 'request/header') {
       const header = event.data?.header ?? {}
-      const nextSystem = systemText(header)
       const nextTools = toolRecords(header)
-      if (state.header.seq !== 0 && nextSystem !== state.header.system) state.systemChanged = true
+      if (typeof header.system === 'string' || Array.isArray(header.system)) {
+        const changed = applyLegacySystemPrompt(state.system, header.system)
+        if (state.systemSeen && changed) state.systemChanged = true
+        state.systemSeen = true
+      }
       if (state.header.seq !== 0 && JSON.stringify(nextTools) !== JSON.stringify(state.header.tools)) state.toolsChanged = true
-      state.header = { system: nextSystem, tools: nextTools, seq }
+      state.header = { tools: nextTools, seq }
       const model = modelOf(event)
       if (model !== undefined) state.model = model
     } else if (event.type === 'request/context') {
@@ -404,10 +408,11 @@ export function analyzeContext(events, options = {}) {
     } else if (event.type === 'developer/message') {
       pushMessage(state, event.data?.message, seq, state.turn, state.step, 'developer', state.seenIds)
     } else if (event.type === 'system/message') {
-      // header.system is authoritative; this is only a fallback for older logs.
-      if (state.header.system.length === 0) {
-        const message = event.data?.message
-        state.header.system = textOfContent(contentOf(message))
+      const message = event.data?.message
+      if (message !== null && typeof message === 'object') {
+        const changed = applySystemMessage(state.system, message)
+        if (state.systemSeen && changed) state.systemChanged = true
+        state.systemSeen = true
       }
     } else if (event.type === 'agent/inbox/spliced') {
       const inserted = event.data?.inserted

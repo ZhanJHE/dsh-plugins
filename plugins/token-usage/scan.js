@@ -301,12 +301,13 @@ function viewOf(state) {
   if (cached) return cached
   const totals = emptySums()
   const endpoints = new Map()
-  for (const [, sums] of entriesOf(state.days)) {
+  for (const [key, sums] of entriesOf(state.days)) {
     addSums(totals, sums)
-    let row = endpoints.get(sums.endpoint)
+    const endpoint = splitBucket(key).endpoint
+    let row = endpoints.get(endpoint)
     if (!row) {
       row = { tokens: 0, requests: 0 }
-      endpoints.set(sums.endpoint, row)
+      endpoints.set(endpoint, row)
     }
     row.tokens += totalOf(sums)
     row.requests += sums.n

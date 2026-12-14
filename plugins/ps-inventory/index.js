@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { registerSecureRoute, sendFailure, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
-export const inject = ['webServer', 'connection']
+export const inject = ['webServer']
 
 const execFileAsync = promisify(execFile)
 const PATH = '/ps-inventory/api'

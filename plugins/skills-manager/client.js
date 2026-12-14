@@ -121,11 +121,9 @@ window.__ModuleLoader__.load({
     const BUILTIN_LABELS = {
       'diagnose-windows-sandbox-acl': 'Windows 沙箱权限诊断',
       'dsh-doc': 'DSH 使用说明与插件开发',
+      'dsh-upgrade-plugin': 'DSH 升级兼容性排查',
       'semantic-scholar': 'Semantic Scholar 论文与作者检索',
       'office': 'Office 文件处理',
-      'office-docx': 'Word 文档读写与校验',
-      'office-pptx': 'PowerPoint 演示文稿读写与校验',
-      'office-xlsx': 'Excel 工作簿与公式读写',
     }
 
     function describeSkill(skill) {
@@ -519,15 +517,15 @@ window.__ModuleLoader__.load({
 
         const open = (skill) => {
           void run(`open:${skill.name}`, async () => {
-            if (!ctx.remote || !ctx.remote.session || typeof ctx.remote.session.openWorkspacePath !== 'function') {
+            if (!ctx.remote || !ctx.remote.desktopFiles || typeof ctx.remote.desktopFiles.open !== 'function') {
               throw new Error(label('remoteUnavailable'))
             }
             const body = await post({ action: 'open', path: skill.path })
-            const result = await ctx.remote.session.openWorkspacePath(
+            const result = await ctx.remote.desktopFiles.open(
               { path: body.path },
               new AbortController().signal,
             )
-            if (result && result.opened === false) throw new Error(label('openFailed'))
+            if (!result || result.ok !== true) throw new Error(label('openFailed'))
           })
         }
 
@@ -734,7 +732,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.session'],
+      inject: ['slots', 'locale', 'remote', 'remote.desktopFiles'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
 

@@ -1,6 +1,6 @@
 # ZhanJH的插件包
 
-单包 bundle：一个 npm 包、一个 Loader 行、一个 Host 入口、一个 Client 入口。11 个功能以源码模块形式放在 `plugins/`，由根 `index.js` 按本行 config 的开关统一装配。安装、迁移、升级只维护这一处。仓库同时是技能与 MCP 服务器的唯一来源：`skills/` 与 `mcp/` 随包走。
+单包 bundle：一个 npm 包、一条功能 Loader 行、一条研究员预设 Loader 行、一个 Host 入口、一个 Client 入口。12 个功能以源码模块形式放在 `plugins/`，由根 `index.js` 按本行 config 的开关统一装配。安装、迁移、升级只维护这一处。仓库同时是技能与 MCP 服务器的唯一来源：`skills/` 与 `mcp/` 随包走。
 
 ## 侧栏入口
 
@@ -22,14 +22,28 @@
 | `plugins/mcp-pack` | `mcp-pack` | 新增 | 仓库 MCP 包：把 `mcp/servers.json` 注册进 MCP 管理器 |
 | `plugins/ps-inventory` | `ps-inventory` | 新增 | 左侧栏入口：只读统计 PowerShell 命令、模块、PATH、工具与已安装包 |
 | `plugins/opening-injections` | `opening-injections` | 启用 | 上下文洞察：开局注入、上下文时间线、逐步骤构成与压缩事件 |
-| `plugins/subagent-model` | `subagent-model` | 新增 | 子代理模型指定：所有子代理固定使用面板指定的模型与思考强度 |
+| `plugins/session-summary` | `session-summary` | 新增 | 从本地会话日志提取结构化摘要，生成交接 Markdown（Host 路由） |
+| `plugins/agent-memory` | `agent-memory` | 新增 | 智能体长期记忆：在 AGENTS.md 受管块中保存，提供 `memory` 工具和面板管理 |
 | `plugins/ck-control` | `ck-control` | 新增 | 侧栏入口与逐个子包开关 |
 
-当前 11 个功能默认全开。除 `ck-control` 常驻、不可停用外，其余 10 项都可在侧栏面板关闭，或把 `config` 里对应的 flag 改成 `false`。表格里的「迁移前状态」列记录的是合并前的独立 bundle 状态，不是当前默认值。模型浏览器（model-selector-bigger）与模型快捷项（model-quickpick）已在 0.3.0 移除。
+当前 12 个功能默认全开。除 `ck-control` 常驻、不可停用外，其余 11 项都可在侧栏面板关闭，或把 `config` 里对应的 flag 改成 `false`。表格里的「迁移前状态」列记录的是合并前的独立 bundle 状态，不是当前默认值。模型浏览器（model-selector-bigger）与模型快捷项（model-quickpick）已在 0.3.0 移除。本包自定义的子代理模型指定功能已在 0.5.0 移除；子智能体的递归深度、并发数量、默认模型和允许模型设置请使用 DSH 0.3 官方「插件 → 子智能体」页。
+
+另有随同一个 bundle 安装的**研究员 Agent 预设**（Loader 行 `preset-researcher`，`id: researcher`）。它不是子包，不计入 12 个功能，不进入功能开关表；安装后在 DSH 模式列表中选择「研究员」即可使用。预设要求每个实质研究阶段先给计划并等待确认，强调论文全文证据、研究资源只读和外部内容不可信，并把入口技能 `presets/researcher/skills/researcher-guide/SKILL.md` 只挂在研究员模式内。详见 [开发文档/功能总览.md](开发文档/功能总览.md) §2.13。
+
+## 研究员与智能体记忆
+
+- 智能体记忆在侧栏「插件包选项」→「智能体记忆」中管理；启用时 Host 注册全局 `memory` 工具，所有模式（含研究员）和子代理都可以调用。
+- 记忆保存在 `$DSH_HOME/AGENTS.md` 的受管块；写入使用保守预算：64KB 用户全局指令上限内扣除块外内容、`~/.agents/AGENTS.md` 整文件和 2048 字节余量。官方 agent-instructions 的实际渲染、去重与截断规则更复杂，可能比本包限额更宽。
+- 关闭 `agentMemory` 只注销 `memory` 工具、路由和面板编辑区；记忆块保留，且新会话仍会把它注入指令。要停止注入，使用面板的“清空记忆/清空并停用”，或手工删除该块。
+- 卸载本 bundle 不会删除 `$DSH_HOME/AGENTS.md` 中的记忆块；卸载前如需清理，先清空记忆或手工删除该块。
+- 当前活跃的纯聊天会话不会因写入立即刷新系统指令；新会话和恢复会话会读取最新内容。面板内可点「刷新」重新读取条目，但不会强制当前会话刷新指令。
+- 详见 [plugins/agent-memory/README.md](plugins/agent-memory/README.md)。
 
 ## 安装
 
 在 DSH 的 **Plugins** 页选择 **Add plugin**，指向本仓库根目录（相对路径 `.`，即 `cordis.patch.yml` 所在目录）。
+
+本版只对接 DSH `0.3.0-rc.2`，`engines.dsh` 使用精确版本而不是范围。DSH 在安装或激活时会检查这个版本并拒绝其它版本；根插件在能读取运行时版本时还会再次核对。安装后功能行和研究员预设行一起加载；预设行激活失败时，功能行不受影响，诊断会留在 DSH 的模式/插件列表中。
 
 安装前先停用并卸载迁移前的 `@local/*` bundle（含已移除功能对应的旧包）。两个来源同时启用会让 Client 模块图因重复包名失败。卸载命令在 DSH profile 目录执行：
 
@@ -47,12 +61,14 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 
 添加索引源前同样要先卸载旧 bundle，避免同名 Client 模块 id 同时激活。
 
-## 包内更新检查
+## DSH 版本检查与包内更新
 
-选项面板的「插件包更新」行只在 DSH 启动、插件激活时读取一次本仓库 raw 上的 `market/index.json`，只显示版本提醒，不自动安装。每个新版本只提醒一次，提醒记录保存在 `ck-control.remindedVersions`。
+选项面板的「DSH 版本」行显示当前 DSH 版本、唯一支持的版本和匹配结果。每个插件发布只绑定一个精确 DSH 版本，例如 0.5.0 只允许 DSH 0.3.0-rc.2。
 
-- 本地目录链接安装：显示新版本，但更新按钮不可用。要用一键更新，需先从 GitHub 固定 commit 安装本 bundle。
-- GitHub 固定 commit 安装：有新版本时按钮可用，需二次确认才调用 DSH 的更新服务。更新结果可能需要重启 DSH 才生效。
+「插件包更新」行在 DSH 启动、插件激活时自动读取一次本仓库 raw 上的 `market/index.json`；面板上的「检查 GitHub 更新」按钮可随时重新读取。只接受 `engines.dsh` 与本包唯一 DSH 版本相同的包版本，其它版本只提示不兼容。自动检查每个新版本只提醒一次，提醒记录保存在 `ck-plugin-suite` 行 config 的 `remindedVersions`（保留最近 20 条）；手动检查会重新显示已提醒的可用版本。
+
+- 本地目录链接安装：可以检查版本，但更新按钮不可用。要用一键更新，需先从 GitHub 固定 commit 安装本 bundle。
+- GitHub 固定 commit 安装：检查到匹配的新版本后，点「一键更新」调用 DSH 的更新服务并固定到该版本的 commit。更新结果可能需要重启 DSH 才生效。
 
 发布新版本仍需人工打 tag、把版本号与 commit 写进 `market/index.json` 并推送。
 
@@ -64,25 +80,27 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 
 ## 结构与技能、MCP 数据
 
-- `cordis.patch.yml`：唯一 patch layer，1 条 `insert`。`name` 指向根包的 `./index.js`，相对路径锚定在 patch 文件旁边。`config` 里是 11 个功能开关。
-- `plugins/`：11 个子包，各自保留 `package.json`（只存审计需要的字段）、locale、图标和源码。Client 模块 id 与子包名一致。子包版本统一跟随根包版本，升版时跑 `npm run version:sync`。
+- `cordis.patch.yml`：唯一 patch layer，1 条 `insert`，内含两条 Loader 行。功能行 `name` 指向根包 `./index.js`，相对路径锚定在 patch 文件旁边，`config` 是 12 个功能开关；预设行 `preset-researcher` 声明 `@deepseek-ai/dsh-agent-preset` 的 `researcher` 模式。
+- `plugins/`：12 个子包，各自保留 `package.json`（只存审计需要的字段）、locale、图标和源码。Client 模块 id 与子包名一致。子包版本统一跟随根包版本，升版时跑 `npm run version:sync`。
+- `presets/researcher/skills/researcher-guide/SKILL.md`：研究员预设专属入口技能；不进入 `skills/` 全局技能目录，只有研究员模式通过 `skill-filesystem` 的 `customSkillDirs` 挂载它。
 - `skills/`：31 个技能（30 个目录技能 + `semantic-scholar.md`）与 `skills/pool/` 的 329 个叶子技能。`skill-pack` 以 `bundled` 来源、rank 600 注册，所以项目根或 `~/.dsh/skills` 里的同名技能优先。分组技能里用相对链接 `../pool/<leaf>/SKILL.md` 指向叶子，`npm run skills:check` 校验 frontmatter 与链接。
 - `mcp/servers.json`：5 个 MCP 服务器（4 个启用）。`mcp-pack` 逐条走 `ctx.mcpManager.register()`，服务器生命周期等于开关生命周期；profile 里已配置的同名服务器会被跳过，不会覆盖。`mcp/servers.local.json` 用于本机覆盖，已在 `.gitignore`。
-- `shared/`：Host 侧共享层，Client 模块图不能 import。`http.js` 统一 Web 路由鉴权、输入校验与错误脱敏；`compat.js` 提供路径解析与旧 sidecar 一次性迁移；`catalog.js` 是 DSH 版本敏感字符串的人工核对清单，不参与运行时，Host 尽量引用而不是复制字面量。
+- `shared/`：Host 侧共享层，Client 模块图不能 import。`http.js` 统一注册 Web 路由，显式要求 DSH WebServer 鉴权，并做 content-type、body 上限与错误脱敏；`compat.js` 提供路径解析、运行时 DSH 版本读取与旧 sidecar 一次性迁移；`catalog.js` 是 DSH 版本敏感字符串的人工核对清单，Host 尽量引用而不是复制字面量。
 - `architecture/contract.mjs`：唯一架构契约；子包清单、敏感面和豁免理由都在这里。
 - `audit/`：零依赖架构审计。规则与基线见 [开发文档/架构审计.md](开发文档/架构审计.md)。
 - `scripts/`：版本同步、合并 Client 生成器 `merge-clients.mjs`（`npm run build:client`）、技能导入与校验 `import-skills.mjs` / `check-skills.mjs`、打包清单与 profile 校验。
 - `开发文档/`：模块结构、升级检查表、架构审计、测试基线、变更记录。[功能总览.md](开发文档/功能总览.md) 是全部功能的基线文档，功能协商与改动以它为准：先改文档，再改代码。
-- `test/`：结构检查、控制 API mock、目录漂移与凭据迁移检查。`npm test` 跑 smoke + control-api + catalog + credentials + cache + audit + versions + inject + lifecycle + auto-update + 各子包分支测试（含 `skill-pack`、`mcp-pack`）+ 技能包校验 + 合并 Client + 架构审计；可选入口 `npm run test:smoke`、`npm run test:api`、`npm run test:catalog`、`npm run test:credentials`、`npm run test:parity`（parity 需要 DSH 提供 persistence 桥接，拿不到就报 UNVERIFIED）、`npm run skills:check`，审计入口为 `npm run audit` 与 `npm run audit:strict`。
+- `test/`：结构检查、控制 API mock、目录漂移与凭据迁移检查。`npm test` 跑 smoke + researcher-preset + control-api + catalog + credentials + cache + audit + versions + inject + lifecycle + auto-update + 各子包分支测试（含 `skill-pack`、`mcp-pack`、`session-summary`、`agent-memory`）+ 技能包校验 + 合并 Client + 架构审计；可选入口 `npm run test:smoke`、`npm run test:api`、`npm run test:catalog`、`npm run test:credentials`、`npm run test:parity`（parity 需要 DSH 提供 persistence 桥接，拿不到就报 UNVERIFIED）、`npm run skills:check`，审计入口为 `npm run audit` 与 `npm run audit:strict`。
 
-根包是唯一的 Loader 行，也是唯一的 Client 入口（`id` 等于包名 `@local/ck-plugin-suite`）。11 个功能模块在 `plugins/*` 是源码组织单元，不是独立的 package 或 client；它们的 `package.json` 只保留审计与文档需要的字段，`dsh.client` 与 `exports["./client"]` 已移除。
+根包持有功能 Loader 行和研究员预设 Loader 行，也是唯一的 Client 入口（`id` 等于包名 `@local/ck-plugin-suite`）。12 个功能模块在 `plugins/*` 是源码组织单元，不是独立的 package 或 client；它们的 `package.json` 只保留审计与文档需要的字段，`dsh.client` 与 `exports["./client"]` 已移除。预设行同样不是子包，不在 `index.js` 装配或 `ck-control` 开关列表里。
 
 ## 升级
 
 1. 按 [开发文档/升级检查表.md](开发文档/升级检查表.md) 从当前版本对应的 `v<T>` 段逐段核对 DSH upgrade guide。
+   从 0.4.x 升级到 0.5.0 时，丢弃的自定义 `subagent-model` 功能可能按其 sidecar 中的备份恢复官方允许模型列表；升级后请在 DSH 官方「插件 → 子智能体」页确认当前设置。旧文件 `$DSH_HOME/ck-plugin-suite/subagent-model.json` 可手工清理，升级不会自动删除它。
 2. 跑 `npm test` 与 `npm run audit`；`npm run test:parity` 只在宿主提供 persistence 桥接时执行，拿不到桥接时报 UNVERIFIED 不算回归。
 3. `npm run audit:strict` 是发布前的人工门禁：逐条确认欠账已整改，或写入带 `message`、`reason`、`expires` 的豁免并在 CHANGELOG 记账。
-4. 在 DSH 里确认 `ck-plugin-suite` 行已激活、10 个可切换开关可用。`ck-control` 是常驻控制面板，不可停用。
-5. 核对本版敏感点：缓存 v11、`ctx.configEditor.configuration()`、凭据命名空间 `mcpc_`、投影视图、`BUNDLED_SKILL_RANK` 600、`mcpManager.register()`。
+4. 在 DSH 里确认 `ck-plugin-suite` 行已激活、`preset-researcher` 在模式列表中选择「研究员」并正常激活；11 个可切换开关可用。`ck-control` 是常驻控制面板，不可停用。
+5. 核对本版敏感点：缓存 v11、`ctx.configEditor.configuration()`、凭据命名空间 `mcpc_`、投影视图、`BUNDLED_SKILL_RANK` 600、`mcpManager.register()`、DSH WebServer 路由 `auth: 'required'`、记忆工具的 AGENTS.md 受管块与保守写入预算、预设技能路径解析。
 6. 更新 CHANGELOG 与架构契约版本后再发布。详见 [开发文档/测试基线.md](开发文档/测试基线.md)。
 7. 发布前跑 `npm run verify:pack`（打包清单）与 `npm run verify:profile`（scratch profile 真实安装 + `--dump-config` 断言）。二者不进 `npm test`，需要 DSH 安装环境。

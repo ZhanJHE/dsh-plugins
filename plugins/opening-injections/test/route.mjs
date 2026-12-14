@@ -10,7 +10,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 
-const events = [
+let events = [
   { type: 'turn/start', seq: 1, data: { turn: 1 } },
   { type: 'step/start', seq: 2, data: { turn: 1, step: 1 } },
   {
@@ -79,6 +79,62 @@ const detail = await call('/dsh-opening-injections/context', '?session=s1&view=s
 check(detail.status === 200, `detail status is 200 (got ${detail.status})`)
 check(detail.data.step?.seq === 6, 'detail carries the requested step')
 check(Array.isArray(detail.data.categories) && detail.data.categories.length > 0, 'detail carries categories')
+
+const legacyOpening = await call('/dsh-opening-injections/inspect', '?session=s1')
+check(legacyOpening.status === 200, 'legacy opening report returns 200')
+check(legacyOpening.data.systemPrompt?.text === 'system prompt', 'legacy request/header.system still fills the opening prompt')
+
+// Current DSH shape: the prompt arrives in system/message sections before the
+// first request/header and request/header no longer carries a system field.
+events = [
+  { type: 'turn/start', seq: 1, data: { turn: 1 } },
+  { type: 'step/start', seq: 2, data: { turn: 1, step: 1 } },
+  {
+    type: 'system/message',
+    seq: 3,
+    data: {
+      turn: 1,
+      step: 1,
+      message: {
+        role: 'system',
+        content: [{ type: 'text', text: 'workspace' }, { type: 'text', text: 'persona' }],
+        source: {
+          kind: 'system-prompt',
+          sections: [
+            { name: 'workspace', order: 1, state: 'active', contentIndex: 0 },
+            { name: 'persona', order: 2, state: 'active', contentIndex: 1 },
+          ],
+        },
+      },
+    },
+  },
+  {
+    type: 'request/header',
+    seq: 4,
+    data: { header: { config: { provider: 'p', model: 'm' }, tools: [] } },
+  },
+  {
+    type: 'system/message',
+    seq: 5,
+    data: {
+      turn: 1,
+      step: 1,
+      message: {
+        role: 'system',
+        content: [{ type: 'text', text: 'persona v2' }],
+        source: {
+          kind: 'system-prompt',
+          sections: [{ name: 'persona', order: 2, state: 'active', contentIndex: 0 }],
+        },
+      },
+    },
+  },
+]
+const opening = await call('/dsh-opening-injections/inspect', '?session=s1')
+check(opening.status === 200, 'section-based opening report returns 200')
+check(opening.data.openingState === 'captured', 'a first request/header captures the opening')
+check(opening.data.systemPrompt?.text === 'workspace\n\npersona',
+  'opening prompt uses pre-request system/message sections, not later updates')
 
 const missing = await call('/dsh-opening-injections/context', '?view=summary')
 check(missing.status === 400, 'missing session is rejected')

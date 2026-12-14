@@ -10,7 +10,7 @@
  * 本模块无 import、无副作用，引用不会改变运行时行为。
  */
 
-export const DSH_VERSION_AT_CREATION = '0.2.2-rc.5'
+export const DSH_VERSION_AT_CREATION = '0.3.0-rc.2'
 
 /** Client slot ids contributed to or consumed by this suite. */
 export const SLOTS = Object.freeze({
@@ -42,7 +42,6 @@ export const EVENT_TYPES = Object.freeze({
   compactionSummary: 'compaction/summary',
   compactionEnd: 'compaction/end',
   modelSelection: 'model/selection',
-  agentCreated: 'agent/created',
   sessionEvent: 'session/event',
   sessionDisposed: 'session/disposed',
 })
@@ -56,7 +55,10 @@ export const SESSION_FIELDS = Object.freeze({
   runtimeContextForm: 'snapshot',
   surfaceReplace: 'replace',
   inheritedEventCount: 'inheritedEventCount',
-  headerSystem: 'header.system',
+  legacyHeaderSystem: 'header.system',
+  systemSections: 'source.sections',
+  systemReset: 'source.reset',
+  sectionContentIndex: 'contentIndex',
   headerTools: 'header.tools',
   contextWindow: 'contextWindow',
   inputTokens: 'inputTokens',
@@ -80,13 +82,12 @@ export const THEME_TOKEN_PREFIXES = Object.freeze(['--dsw-alias-', '--dsw-', '--
 
 /** Host service methods used across the suite. */
 export const SERVICE_METHODS = Object.freeze({
-  webServer: ['register', 'getOrigin'],
+  webServer: ['register'],
   sessionPersistence: ['list', 'stat', 'open'],
   sessionQuery: ['listEvents', 'listSessions', 'readSession', 'readTitle'],
   skills: ['registerProvider'],
   mcpManager: ['list', 'register', 'restart', 'probe'],
-  llm: ['listProviders', 'listModels', 'resolveModelInfo', 'resolveCallConfig'],
-  agents: ['list'],
+  tools: ['register'],
 })
 
 /** Internal seams with no stability promise. Isolate them in compat.js. */
@@ -95,7 +96,7 @@ export const PRIVATE_SEAMS = Object.freeze([
   '$DSH_HOME layout',
   'session JSONL / zstd frame format',
   'AGENTS.md path resolution',
-  'DSH_INSTALL_DIR / DSH_USER_AGENT_SUFFIX',
+  'profileContext.installAnchor / DSH_INSTALL_DIR / DSH_USER_AGENT_SUFFIX',
   'data-dre-styles / document.body portals',
   'skill provider rank 600 (BUNDLED_SKILL_RANK) mirrors the bundled root',
 ])
@@ -103,14 +104,16 @@ export const PRIVATE_SEAMS = Object.freeze([
 /** Which plugin owns which sensitive surface. Used by the upgrade checklist. */
 export const TOUCHPOINTS = Object.freeze([
   { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes', 'revision route', 'configEditor.configuration', 'cache v11'] },
-  { plugin: 'opening-injections', surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'session.openWorkspacePath Remote', 'webServer route', 'request/header header.system/tools', 'request/context contextWindow', 'assistant/message usage', 'compaction events', 'agent/inbox/spliced', 'tool/call', 'tool/result'] },
+  { plugin: 'opening-injections', surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'desktopFiles/open Remote', 'webServer route', 'request/header tools', 'system/message source.sections/order/state/contentIndex', 'legacy request/header.system fallback', 'request/context contextWindow', 'assistant/message usage', 'compaction events', 'agent/inbox/spliced', 'tool/call', 'tool/result'] },
   { plugin: 'prompt-quickfill', surfaces: ['webServer route /dsh-prompt-quickfill', 'DSH_HOME preset JSON store', 'composer dock slot', 'shell.overlay slot', 'InputActions.setDraft'] },
   { plugin: 'turn-chime', surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'] },
-  { plugin: 'skills-manager', surfaces: ['skills.list()', 'customSkillDirs settings', 'webServer route'] },
+  { plugin: 'skills-manager', surfaces: ['skills.list()', 'customSkillDirs settings', 'webServer route', 'desktopFiles/open Remote'] },
   { plugin: 'mcp-console', surfaces: ['mcpManager Remote', 'settings revision', 'credential templates', 'webServer route', 'credentialRef'] },
   { plugin: 'skill-pack', surfaces: ['skills.registerProvider', 'BUNDLED_SKILL_RANK 600', 'skills/ pack root', 'frontmatter contract'] },
   { plugin: 'mcp-pack', surfaces: ['mcpManager.register', 'mcp/servers.json', 'credential templates'] },
   { plugin: 'ps-inventory', surfaces: ['PowerShell execFile / PATH', 'webServer route'] },
-  { plugin: 'subagent-model', surfaces: ['agent/created event', 'agent.model.select model seat', 'subagent-model-selection-settings namespace', 'llm.resolveCallConfig preflight', 'DSH_HOME subagent-model JSON store', 'secure route /ck-suite/subagent-model'] },
-  { plugin: 'ck-control', surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'raw GitHub index fetch', 'pluginManager.updateBundle'] },
+  { plugin: 'session-summary', surfaces: ['sessionQuery.readSession', 'sessionQuery.readTitle', 'secure route /ck-suite/session-summary', 'DSH_HOME session-summaries JSON store', 'handoff Markdown files'] },
+  { plugin: 'agent-memory', surfaces: ['AGENTS.md managed block', 'DSH_HOME AGENTS.md path', 'shared ~/.agents/AGENTS.md 64KB instruction budget', 'tools.register memory tool', 'secure route /ck-suite/memory', 'ck-control memory editor'] },
+  { plugin: 'ck-control', surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'profileContext.installAnchor', 'raw GitHub index fetch', 'engines.dsh update filtering', 'pluginManager.updateBundle'] },
+  { plugin: 'preset-researcher', surfaces: ['@deepseek-ai/dsh-agent-preset declaration', 'standard preset plugin list', 'skill-filesystem customSkillDirs', 'package self-reference for preset skill path', 'AGENTS.md 64KB instruction budget'] },
 ])

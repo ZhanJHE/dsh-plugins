@@ -1207,20 +1207,20 @@ window.__ModuleLoader__.load({
                 : compact(stat.value),
           }))),
           h('div', { key: 'chart', style: styles.chartCard }, [
-            !data
-              ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
-              : failed
-                ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+            failed
+              ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+              : !data
+                ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
                 : points.length > 0 && (totals.total > 0)
                   ? h(BarChart, { key: 'bars', points, ariaLabel: label('total'), tr: label })
                   : h('div', { key: 'empty', style: styles.emptyCard }, label('noData')),
           ]),
           h('div', { key: 'share', style: styles.pieCard }, [
             h('div', { key: 'title', style: styles.pieTitle }, label('shareTitle')),
-            !data
-              ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
-              : failed
-                ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+            failed
+              ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
+              : !data
+                ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
                 : h(PieChart, { key: 'pie', rows: models, tr: label }),
             h('div', { key: 'shareNote', style: styles.note }, label('shareNote')),
           ]),

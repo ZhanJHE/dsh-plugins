@@ -2,7 +2,7 @@
  * Host-only helpers for exact webServer routes.
  *
  * Client bundles cannot import this module. Every browser-facing route in the
- * suite registers through registerSecureRoute so authentication, origin checks,
+ * suite registers through registerSecureRoute so DSH's route authentication,
  * body limits and error redaction stay in one place.
  */
 import { requireService } from './compat.js'
@@ -86,52 +86,6 @@ export function readJsonBody(req, limit = 65536) {
   })
 }
 
-/**
- * Return the status to reject with, or undefined when the request is admitted.
- * A missing connection service fails closed: an unauthenticated route is worse
- * than a route that temporarily answers 503.
- */
-export function rejectionStatus(ctx, req) {
-  const connection = ctx.get('connection')
-  if (connection === undefined || typeof connection.requestRejection !== 'function') {
-    return STATUS_BY_CODE.serviceUnavailable
-  }
-  const rejection = connection.requestRejection({ headers: req.headers })
-  if (rejection !== undefined) return rejection
-  const headers = req.headers || {}
-  // A browser that declares a cross-site fetch is rejected even if its Origin
-  // happens to string-match the local server origin.
-  const site = headers['sec-fetch-site']
-  if (typeof site === 'string' && site.trim().toLowerCase() === 'cross-site') {
-    return STATUS_BY_CODE.forbidden
-  }
-  const origin = headers.origin
-  if (typeof origin === 'string' && origin !== '') {
-    let expected
-    try {
-      expected = ctx.get('webServer')?.getOrigin?.()
-    } catch {
-      expected = undefined
-    }
-    if (typeof expected === 'string' && expected !== '') {
-      let normalizedOrigin
-      let normalizedExpected
-      try {
-        // Compare origins, not raw strings: trailing slashes and default ports
-        // are equivalent (`http://127.0.0.1:13143/` vs `http://127.0.0.1:13143`).
-        normalizedOrigin = new URL(origin).origin
-        normalizedExpected = new URL(expected).origin
-      } catch {
-        // An Origin that is not a URL cannot be admitted.
-        return STATUS_BY_CODE.forbidden
-      }
-      if (normalizedOrigin !== normalizedExpected) return STATUS_BY_CODE.forbidden
-    }
-  }
-  // No Origin: an ordinary direct connection, which stays allowed.
-  return undefined
-}
-
 function acceptsJson(req) {
   const value = req.headers?.['content-type']
   return typeof value === 'string' && value.toLowerCase().includes('application/json')
@@ -139,8 +93,14 @@ function acceptsJson(req) {
 
 /**
  * Register an authenticated exact route as an owned effect.
- * Handlers keep their own response bodies; this wrapper only adds admission,
- * method-level media checks and stable 500 responses.
+ *
+ * DSH 0.3 WebServer resolves every route's auth policy and Connection supplies
+ * the browser source checks and credential verification before the handler
+ * runs. `auth: 'required'` here is intentional: these routes must never become
+ * anonymous by accident. The old pre-0.3 `connection.requestRejection` seam is
+ * gone; calling it made every plugin route answer 503 on DSH 0.3.
+ * Handlers keep their own response bodies; this wrapper only adds the
+ * method-level media check and stable 500 responses.
  */
 export function registerSecureRoute(ctx, route, options = {}) {
   const webServer = ctx.get('webServer')
@@ -149,12 +109,8 @@ export function registerSecureRoute(ctx, route, options = {}) {
   return ctx.effect(() => webServer.register({
     kind: 'exact',
     ...route,
+    auth: 'required',
     handler: async (req, res) => {
-      const status = rejectionStatus(ctx, req)
-      if (status !== undefined) {
-        sendFailure(res, status, 'unauthorized', 'This request is not authenticated.')
-        return
-      }
       if (jsonMethods.includes(req.method) && !acceptsJson(req)) {
         sendFailure(res, STATUS_BY_CODE.unsupportedMediaType, 'unsupported-media-type', 'Expected application/json.')
         return

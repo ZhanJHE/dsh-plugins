@@ -7,7 +7,10 @@ window.__ModuleLoader__.load({
     const PULL_RETRY_MS = 300
     const MAX_PULL_RETRIES = 2
     const MAX_SEEN_KEYS = 400
-    const FAILED_REASONS = new Set(['error', 'failed', 'aborted', 'cancelled', 'canceled'])
+    const FAILED_REASONS = new Set([
+      'error', 'failed', 'aborted', 'cancelled', 'canceled',
+      'blocked', 'interrupted', 'max-tokens',
+    ])
 
     // Runtime dictionaries live here because a Client bundle cannot import
     // locale/*.json (those files only carry Plugin Manager `meta` copy).

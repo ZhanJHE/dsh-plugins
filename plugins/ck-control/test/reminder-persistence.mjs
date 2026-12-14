@@ -29,7 +29,7 @@ class MockReq {
   resume() {}
 }
 
-function fixture({ config = {}, version = '1.9.1', installed = '1.9.0', update = 'git', updateResult = { application: 'applied' } } = {}) {
+function fixture({ config = {}, version = '1.9.1', installed = '1.9.0', update = 'git', updateResult = { from: '1.9.0', to: '1.9.1', step: 'install', result: { application: 'applied' } } } = {}) {
   const routes = []
   const writes = []
   const updates = []
@@ -61,6 +61,7 @@ function fixture({ config = {}, version = '1.9.1', installed = '1.9.0', update =
   const ctx = {
     fiber: { entry },
     effect(fn) { const dispose = fn(); return typeof dispose === 'function' ? dispose : () => {} },
+    configEditor: editor,
     get(name) {
       if (name === 'webServer') return webServer
       if (name === 'connection') return { requestRejection: () => undefined }
@@ -87,6 +88,7 @@ function fixture({ config = {}, version = '1.9.1', installed = '1.9.0', update =
         name: '@local/ck-plugin-suite',
         versions: [{
           version,
+          engines: { dsh: '0.3.0-rc.2' },
           source: { type: 'git', url: 'https://github.com/ZhanJHE/dsh-plugins.git', commit: SHA },
         }],
       }],

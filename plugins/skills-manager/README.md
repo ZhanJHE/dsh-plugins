@@ -12,12 +12,12 @@
 - 技能以卡片网格（自适应多列）展示。每张卡片包含：中文标题与英文 id、说明、`【分组】` 标签、来源与提供方标签、文件路径、一个启用开关，以及「预览」「打开」两个按钮。
   - 中文标题来自 `description`，去掉 `【分组】` 与「N 个技能：」前缀；安装包自带的技能没有中文描述，用固定中文标签代替。卡片按分组再按 id 排序，停用的卡片降低透明度。
   - 启用开关同时控制模型与人工调用：开启写入 `disable-model-invocation: false` 和 `user-invocable: true`，关闭写入相反值；调用 `setEnabled`。没有文件路径的技能，以及来自只读 app.asar 的内置技能，开关与「打开」按钮均不可用；内置技能卡片带「内置 · 只读」标签。
-  - 「预览」通过 `read` 拉取正文并在页面下方只读展示；「打开」先经 Host 校验路径，再调用 `ctx.remote.session.openWorkspacePath` 用系统默认程序打开；失败在页面显示错误。
+  - 「预览」通过 `read` 拉取正文并在页面下方只读展示；「打开」先经 Host 校验路径，再调用 `ctx.remote.desktopFiles.open` 用系统默认程序打开；失败在页面显示错误。
 - 筛选项只保留搜索框和来源筛选，分组筛选已移除。
 
 ## 接口
 
-Host 注册精确路由 `GET/POST /skills-manager/api`。同源校验：`Origin` 头缺失或等于 `ctx.webServer.getOrigin()`，否则返回 403。所有响应体都是 `{ ok: ... }`。
+Host 注册精确路由 `GET/POST /skills-manager/api`，经 `shared/http.js` 注册为 DSH WebServer required 鉴权；Connection 负责来源检查，共享层检查 JSON content-type。所有响应体都是 `{ ok: ... }`。
 
 GET 返回 `{ ok:true, skills, roots }`：
 - `skills` 由 `ctx.skills.list()` 映射得到，不传 cwd，因此只包含自定义目录、用户 DSH/agents 目录与运行时/内置技能，不含任何项目或会话专属目录。每项额外带 `writable` 布尔值，表示文件是否可写（内置技能与无文件路径的技能为 `false`）。

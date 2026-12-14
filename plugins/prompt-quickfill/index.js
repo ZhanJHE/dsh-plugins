@@ -17,8 +17,8 @@ import { dirname, join } from 'node:path'
 import { dshHome } from '../../shared/compat.js'
 import { readJsonBody, registerSecureRoute, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 
-/** Services this Host half needs; registerSecureRoute reads both through ctx. */
-export const inject = ['webServer', 'connection']
+/** Services this Host half needs; registerSecureRoute reads webServer through ctx. */
+export const inject = ['webServer']
 
 const ROUTE_PATH = '/dsh-prompt-quickfill'
 const STORE_SUBDIR = 'ck-plugin-suite'

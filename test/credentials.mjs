@@ -14,7 +14,7 @@ const check = (ok, message) => { if (!ok) failures.push(message) }
 const tick = () => new Promise(resolveTick => setImmediate(resolveTick))
 
 function mockCtx(overrides = {}) {
-  const state = { set: [], update: [], registered: [] }
+  const state = { set: [], replace: [], registered: [] }
   const services = {
     webServer: { getOrigin: () => 'http://127.0.0.1:2360', register: route => { state.registered.push(route); return () => {} } },
     connection: { requestRejection: () => undefined },
@@ -24,7 +24,7 @@ function mockCtx(overrides = {}) {
         revision: 3,
         value: { servers: { demo: { transport: 'stdio', command: 'node', env: { DEMO_TOKEN: 'literal-secret' } } } },
       }],
-      update: async (ns, patch, revision) => { state.update.push([ns, patch, revision]) },
+      replace: async (ns, section, revision) => { state.replace.push([ns, section, revision]) },
     },
     credentials: {
       describe: async ref => ({ configured: false, writable: true }),
@@ -61,8 +61,8 @@ try {
 
   check(state.set.length === 1 && state.set[0][0]?.startsWith('mcpc_') && state.set[0][1] === 'literal-secret',
     'literal env value is stored under a plugin-owned ref')
-  check(state.update.length === 1 && state.update[0][2] === 3, 'settings.update uses the describe revision')
-  const saved = state.update[0]?.[1]?.servers?.demo?.env?.DEMO_TOKEN
+  check(state.replace.length === 1 && state.replace[0][2] === 3, 'settings.replace uses the describe revision')
+  const saved = state.replace[0]?.[1]?.servers?.demo?.env?.DEMO_TOKEN
   check(saved === `\${credential:${state.set[0]?.[0]}}`, 'config carries the matching template, not the value')
   check(existsSync(join(home, 'dsh-mcp-console-credentials-migrated.json')), 'migration marker written')
 
@@ -71,7 +71,7 @@ try {
   apply(second.ctx)
   await tick()
   await tick()
-  check(second.state.set.length === 0 && second.state.update.length === 0, 'migration runs once')
+  check(second.state.set.length === 0 && second.state.replace.length === 0, 'migration runs once')
 } finally {
   process.env.DSH_HOME = undefined
   try { rmSync(home, { recursive: true, force: true }) } catch {}
@@ -91,7 +91,7 @@ try {
         revision: revisions[updates.length] ?? 6,
         value: { servers: { demo: { env: { TOKEN: 'secret' } } } },
       }],
-      update: async (ns, patch, revision) => {
+      replace: async (ns, patch, revision) => {
         updates.push([ns, patch, revision])
         if (updates.length === 1) {
           const error = new Error('conflict')
@@ -107,7 +107,7 @@ try {
   await tick()
   check(updates.length === 2, 'migration retries once on revision conflict')
   check(updates[1]?.[2] === 6, 'retry uses a freshly read revision')
-  check(existsSync(join(conflictHome, 'dsh-mcp-console-credentials-migrated.json')), 'marker written only after a successful update')
+  check(existsSync(join(conflictHome, 'dsh-mcp-console-credentials-migrated.json')), 'marker written only after a successful replace')
 } finally {
   process.env.DSH_HOME = undefined
   try { rmSync(conflictHome, { recursive: true, force: true }) } catch {}

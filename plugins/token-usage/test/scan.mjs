@@ -154,6 +154,12 @@ function totalsOf(folded) {
   check(PROJECTION_VERSION === 2, 'projection stateVersion is 2')
   check(totalOf(live) === totalOf(cold) && live.n === cold.n, 'live projection matches cold fold')
   check(projection.wire.view(state).tokens === totalOf(cold), 'wire.view totals include cacheWriteTokens')
+  const view = projection.wire.view(state)
+  const endpointTotals = new Map(view.endpoints.map(row => [row.key, row.tokens]))
+  check(endpointTotals.has('p1') && endpointTotals.get('p2') === 15 && endpointTotals.has('unknown'),
+    'wire.view groups tokens by endpoint instead of undefined')
+  check(view.endpoints.reduce((sum, row) => sum + row.tokens, 0) === view.tokens,
+    'wire.view endpoint totals add up to the global total')
 }
 
 // 8. BaseURL normalization strips credentials instead of persisting them.

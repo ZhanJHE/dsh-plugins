@@ -18,7 +18,7 @@ import {
   ALLOW_UNUSED_CATALOG, BASELINE_REASONS, CLIENT_SUBPACKAGES, CONTRACT_CHANGELOG_MARKER,
   CONTRACT_VERSION, CONTEXT_VALUES, ENTRY_IDS, HEX_ALLOW_FILES, HTTP_OWNERS, HUMAN_ONLY_CATALOG_TABLES,
   PATH_OWNERS, ROOT, ROOT_REQUIRED_SERVICES, RULE_SEVERITY, SUBPACKAGES, TOGGLABLE_IDS, packageNameOf,
-  BUNDLE_ROW, FEATURES,
+  BUNDLE_ROW, FEATURES, PRESETS,
 } from '../architecture/contract.mjs'
 import {
   EVENT_TYPES, SESSION_FIELDS, SERVICE_METHODS, SLOTS, TOUCHPOINTS,
@@ -130,7 +130,7 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
   if (manifest.exports?.['./client'] !== './client.js') add('STRUCT-01', 'package.json', 0, 'single bundle must export ./client')
   if (!existsSync(join(root, 'client.js'))) add('STRUCT-01', 'client.js', 0, 'merged client.js is missing')
   if (manifest.dsh?.bundle?.patch !== ROOT.patch) add('STRUCT-01', 'package.json', 0, `dsh.bundle.patch must be ${ROOT.patch}`)
-  const requiredFiles = ['package.json', ROOT.patch.slice(2), 'index.js', 'locale/*.json', 'icon.svg', 'README.md', 'plugins', 'shared', 'test', '开发文档']
+  const requiredFiles = ['package.json', ROOT.patch.slice(2), 'index.js', 'locale/*.json', 'icon.svg', 'README.md', 'plugins', 'presets', 'shared', 'test', '开发文档']
   for (const entry of requiredFiles) {
     if (!manifest.files?.includes(entry)) add('STRUCT-01', 'package.json', 0, `files[] missing ${entry}`)
   }
@@ -165,15 +165,53 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
 }
 
 {
-  if (patchRows.length !== 1) add('STRUCT-03', ROOT.patch.slice(2), 0, `single-row bundle has ${patchRows.length} rows`)
-  const row = patchRows[0]
-  if (row?.id !== BUNDLE_ROW.id) add('STRUCT-03', ROOT.patch.slice(2), 0, `row id must be ${BUNDLE_ROW.id} (got ${row?.id})`)
+  const expectedRows = 1 + PRESETS.length
+  if (patchRows.length !== expectedRows) {
+    add('STRUCT-03', ROOT.patch.slice(2), 0, `expected ${expectedRows} Loader rows, got ${patchRows.length}`)
+  }
+  const row = patchRows.find(item => item.id === BUNDLE_ROW.id)
+  if (row === undefined) add('STRUCT-03', ROOT.patch.slice(2), 0, `feature row ${BUNDLE_ROW.id} is missing`)
   if (row?.name !== BUNDLE_ROW.name) add('STRUCT-03', ROOT.patch.slice(2), 0, `row name must be ${BUNDLE_ROW.name} (got ${row?.name})`)
-  if (!existsSync(join(root, (row?.name ?? '').replace(/^\.\//u, '')))) add('STRUCT-03', ROOT.patch.slice(2), 0, 'row target is missing')
-  // Every feature flag defaults in the single row's config.
+  if (!existsSync(join(root, BUNDLE_ROW.name.replace(/^\.\//u, '')))) add('STRUCT-03', ROOT.patch.slice(2), 0, 'row target is missing')
+  // Every feature flag defaults in the feature row's config.
   for (const feature of FEATURES) {
     if (!new RegExp(`^\\s+${feature.flag}:\\s*${feature.default}\\s*$`, 'mu').test(row?.block ?? '')) {
       add('STRUCT-03', ROOT.patch.slice(2), 0, `config flag ${feature.flag}=${feature.default} is missing`)
+    }
+  }
+  for (const preset of PRESETS) {
+    const presetRow = patchRows.find(item => item.id === preset.rowId)
+    if (presetRow === undefined) {
+      add('STRUCT-03', ROOT.patch.slice(2), 0, `preset row ${preset.rowId} is missing`)
+      continue
+    }
+    if (presetRow.name !== preset.rowName) {
+      add('STRUCT-03', ROOT.patch.slice(2), 0, `${preset.rowId} must name ${preset.rowName} (got ${presetRow.name})`)
+    }
+    if (presetRow.disabled) add('STRUCT-03', ROOT.patch.slice(2), 0, `${preset.rowId} must not be disabled in the bundle patch`)
+    for (const [field, value] of [['id', preset.id], ['name', preset.name], ['order', String(preset.order)]]) {
+      if (!new RegExp(`^\\s+${field}:\\s*${String(value).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}\\s*$`, 'mu').test(presetRow.block)) {
+        add('STRUCT-03', ROOT.patch.slice(2), 0, `${preset.rowId} config.${field} must be ${value}`)
+      }
+    }
+    if (!existsSync(join(root, preset.skillFile))) {
+      add('STRUCT-03', preset.skillFile, 0, 'preset skill file is missing')
+    }
+    for (const pkg of preset.requiredPackages) {
+      if (!presetRow.block.includes(`name: '${pkg}'`)) {
+        add('STRUCT-03', ROOT.patch.slice(2), 0, `${preset.rowId} is missing ${pkg}`)
+      }
+    }
+    for (const pkg of preset.excludedPackages) {
+      if (presetRow.block.includes(`name: '${pkg}'`)) {
+        add('STRUCT-03', ROOT.patch.slice(2), 0, `${preset.rowId} must not include ${pkg}`)
+      }
+    }
+  }
+  for (const patchRow of patchRows) {
+    if (patchRow.id === BUNDLE_ROW.id) continue
+    if (!PRESETS.some(preset => preset.rowId === patchRow.id)) {
+      add('STRUCT-03', ROOT.patch.slice(2), 0, `unexpected Loader row ${patchRow.id}`)
     }
   }
 }
@@ -305,15 +343,16 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
   }
 
   const readme = text('README.md')
+  const insertEntries = (text(ROOT.patch).match(/^-\s+insert:/gmu) ?? []).length
   for (const match of readme.matchAll(/(\d+)\s*条\s*`?insert`?/gu)) {
-    if (Number(match[1]) !== patchRows.length) {
-      add('DOC-01', 'README.md', lineOf(readme, match.index), `claims ${match[1]} insert rows, actual ${patchRows.length}`)
+    if (Number(match[1]) !== insertEntries) {
+      add('DOC-01', 'README.md', lineOf(readme, match.index), `claims ${match[1]} insert entries, actual ${insertEntries}`)
     }
   }
 
   const noRowClaim = readme.indexOf('根包没有 Loader 行')
   if (noRowClaim >= 0) {
-    add('DOC-01', 'README.md', lineOf(readme, noRowClaim), 'README claims the root package has no Loader row; the single row is that row')
+    add('DOC-01', 'README.md', lineOf(readme, noRowClaim), 'README claims the root package has no Loader row; the feature row is that row')
   }
 
   const disabledClaim = /`?disabled: true`?/u.exec(readme)
@@ -402,8 +441,8 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
       if (CONTEXT_VALUES.includes(name)) continue
       if (!injected.has(name)) add('LIFE-02', `plugins/${entry.dir}`, 0, `ctx.get('${name}') is not declared in inject (${[...injected].join(',') || 'none'})`)
     }
-    if (/registerSecureRoute\s*\(/u.test(code) && !(injected.has('webServer') && injected.has('connection'))) {
-      add('WEB-01', `plugins/${entry.dir}`, 0, 'secure routes require webServer and connection in inject')
+    if (/registerSecureRoute\s*\(/u.test(code) && !injected.has('webServer')) {
+      add('WEB-01', `plugins/${entry.dir}`, 0, 'secure routes require webServer in inject')
     }
     if (/registerTokenRoute\s*\(/u.test(code) && !(injected.has('webServer') && injected.has('credentials'))) {
       add('WEB-01', `plugins/${entry.dir}`, 0, 'token routes require webServer and credentials in inject')

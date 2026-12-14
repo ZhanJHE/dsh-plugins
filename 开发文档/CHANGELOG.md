@@ -1,5 +1,25 @@
 # 变更记录
 
+## 0.5.0 — 研究员预设、智能体记忆、会话摘要、单 DSH 版本与 GitHub 更新（2026-12-15，架构契约 v19）
+
+- 单 DSH 版本对接：0.5.0 只允许 DSH `0.3.0-rc.2`。根 `package.json` 与市场条目的 `engines.dsh` 都改为精确字符串；根入口和面板通过 launcher 提供的 `profileContext.installAnchor` 读取运行时 DSH `package.json`（`$DSH_INSTALL_DIR` 仅作后备），不一致时根入口拒绝装配；控制面板新增「DSH 版本」行显示当前值、唯一支持值和匹配结果；读不到运行时仍由 DSH 的 `engines.dsh` 检查兜底。新增 `test/dsh-version.mjs`。架构契约升到 v19：根入口和 ck-control 注入 `profileContext`，`ROOT_REQUIRED_SERVICES` 增加该项。
+- 控制面板的 GitHub 更新：在原有启动检查与固定 commit 更新基础上，新增面板「检查 GitHub 更新」手动动作（`POST /ck-suite/update {action:'check'}`），手动检查可重新显示已经提醒过的候选；只接受 `engines.dsh` 等于本包唯一 DSH 版本的条目，更高但不兼容的版本只提示、不提供更新按钮。更新按钮改为「一键更新」，点击直接调用 `pluginManager.updateBundle`，不再二次确认；本地链接安装仍可检查但不可更新。测试覆盖手动检查、已提醒候选重现、不兼容版本提示与原有 apply 分支。
+- DSH 0.3.0-rc.2 兼容基线：`shared/http.js` 移除已删除的 `connection.requestRejection` 与手工 Origin 鉴权，注册路由时显式使用 WebServer 的 `auth: 'required'`；Connection 负责来源检查和凭据验证。根行及各功能 Host 子包的 `inject` 移除不再使用的 `connection`。
+- DSH 0.3 其他迁移：`opening-injections` 按 `system/message.source.sections` 累计重建系统提示词（旧 `request/header.system` 仅作旧日志回退）；`skills-manager` 与 `opening-injections` 的「打开」改用 `ctx.remote.desktopFiles.open` 并按 RemoteResult `.ok` 判定成功，移除已删除的 `session/openWorkspacePath`；合并后的根 Client inject 由各子模块 inject 求并集，补齐 `remote.desktopFiles` 并移除 `remote.session`；技能总览同步 DSH 0.3 的内置技能（`office`、`dsh-doc`、`dsh-upgrade-plugin`、`diagnose-windows-sandbox-acl`）。
+- 修复 token-usage 等插件路由在 DSH 0.3 下因旧鉴权 helper 失败返回 503、前端又把请求失败显示成“加载中”的问题；图表、饼图等失败状态现在先显示“不可用”。
+- 新增 `agent-memory` 功能（`agentMemory` 开关）：全局 `memory` 工具、`/ck-suite/memory` 路由、控制面板记忆编辑器。AGENTS.md 受管块逐字节保留块外内容，按 64KB 用户指令预算计算额度，损坏标记拒绝写入，支持清空与清空并停用。面板显示 Host 解析出的实际文件路径、记忆正文字符数、预算拆分与错误本地化，补上可用额度过半时的黄色提醒与黄色用量条，提供刷新与损坏标记修复后重试，单条删除/清空/停用有二次确认和未保存编辑保护；关闭开关时明确提示记忆块仍会被新会话注入。
+- 新增研究员 Agent 预设 `preset-researcher`（`id: researcher`，第二条 Loader 行），从 `standard` 复制并裁剪工具组合；新增 `presets/researcher/skills/researcher-guide/SKILL.md` 入口技能。研究员 persona 要求分阶段计划确认、全文证据、区分摘要候选、可执行建议、只读研究资源、把论文与网页视为不可信外部内容。
+- `session-summary` 收尾：确定性会话摘要提取、版本 1 摘要缓存（原子写、串行写、损坏保护）、交接 Markdown 与鉴权路由；0.5.0 不增加独立 UI 或模型工具入口。
+- 架构契约升到 v17：功能模块 12→13，新增 `PRESETS` 与 `agent-memory` 敏感面，Loader 行为 2 条（功能行 + 研究员预设行），根 `/ck-suite/memory` 等路由依赖 DSH required 鉴权。
+- 预设结构测试（含必需/禁止工具和入口技能挂载范围）、记忆存储/工具/路由/接线测试（含超预算恢复与空块清空）、客户端 inject 并集与 `desktopFiles` RemoteResult 静态断言、会话摘要测试与两条 Loader 行审计已接入；最终 `npm test`（smoke `2 rows, 12 subpackages, 84 JS files`、契约 v19）、`npm run build:client`（6816 行）、`npm run audit`、`npm run verify:pack`（514 个文件）和 `npm run verify:profile` 通过；`npm run audit:strict` 保留 3 条既有 DATA-01 豁免警告。临时 Web profile 探针确认 `researcher` 注册且无 broken、工具组合不含 goal/schedule/workflow 等排除项、全局 `memory` 工具存在。正式发布时已完成根包/子包 0.5.0、`market/index.json` 版本与 40 位提交 SHA、tag `v0.5.0`；浏览器 UI 与完整研究员会话行为待实际验证。
+- 按用户决定移除本包自定义的子代理模型指定功能：删除 `plugins/subagent-model` 子包、根 `subagentModel` 开关、控制面板编辑器及相关文案/CSS、共享 catalog 条目与测试；架构契约当时升到 v18，随后单版本对接把根行 `profileContext` 注入纳入契约并升到 v19。功能模块 13→12、子包 13→12、可切换 12→11，Client 模块保持 8。DSH 0.3.0-rc.2 官方已有的子智能体设置（递归深度、并发数量、默认模型、允许模型）继续由官方「插件 → 子智能体」页面管理。用户现有的 `$DSH_HOME/ck-plugin-suite/subagent-model.json` 保留不自动删除；从 0.4.x 升级时旧功能的卸载清理可能按该备份恢复官方 allowedModels，升级后应在官方设置页确认当前值。
+- 修复 `ck-control` 一键更新对 DSH 0.3 `pluginManager.updateBundle` 返回值的处理：官方返回 `PluginUpdateResult`，真正的 `ChangeResult` 在内层 `result`；此前读顶层 `application` 会把成功更新显示为未知状态。现在兼容嵌套返回与旧的顶层形态，失败/取消/旧版本恢复失败时返回错误并且不清除待更新版本。`test/auto-update.mjs` 与 `plugins/ck-control/test/reminder-persistence.mjs` 的 mock 改为真实嵌套结构，并覆盖失败分支。
+- 修复 `ck-control` 访问 `configEditor` 服务未在 inject 声明中的问题：Cordis 会抛出 `cannot get property "configEditor" without inject`，使模块开关与更新提醒持久化失败。`plugins/ck-control/index.js` 的 inject 现在包含 `configEditor`；smoke 断言这一声明。
+- 修复 `mcp-console` 的配置写入：`settings.update()` 对普通对象递归合并，删除服务器或清空可选字段时旧值会保留；`save` / `delete` / `toggle` 与凭据迁移改用 `settings.replace()` 整段替换 `servers`。新增 `plugins/mcp-console/test/settings.mjs` 覆盖删除、清空字段与 revision。GET 行的 `configured` 现在只表示 settings 可编辑来源；`mcpManager` 运行时视图的 `view.configured` 也包含插件注册项，client 的 watch 不再据此放开编辑。
+- 修复 `turn-chime`：DSH 0.3 的 `turn/end.data.reason` 是带 `kind` 的对象，Host 之前只读字符串导致真实失败回合被当成成功；现在提取 `reason.kind` 并保留旧字符串兼容，失败原因集合补上 `blocked`、`interrupted`、`max-tokens`，测试覆盖对象形状与这些原因。
+- 修复 `token-usage` 的 session projection `wire.view`：此前读取不存在的 `sums.endpoint`，所有 token 被归到 `undefined` 端点；现在从 day bucket key 解析 endpoint，测试断言端点分组与总额守恒。UI 热路径不受此 bug 影响。
+- 记忆预算文案校正：`agent-memory` 的 64KB 公式是用户已确认的**保守写入配额**（整份 `~/.agents/AGENTS.md` 计入并预留 2048 字节），不是 DSH `agent-instructions` 渲染、去重、截断的精确预算；README、面板和详细方案已明确这一点。公式本身未改。
+
 ## 0.4.1 — 发布后审计修补
 
 - 市场索引使用 0.4.1 正式提交的完整 40 位 SHA，并由版本测试校验本地 Git 对象可解析。

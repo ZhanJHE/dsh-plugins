@@ -19,6 +19,14 @@ const flags = {
 const calls = []
 const settingCalls = []
 const settings = { subagent: { maxActiveSubagents: 8 } }
+const configEditor = {
+  async edit(entry, change) {
+    const next = change({ ...flags }, {})
+    Object.assign(flags, next)
+    calls.push(['configEditor.edit', next])
+    return undefined
+  },
+}
 let settingsRevision = 1
 let forceStale = false
 let restartResult = false
@@ -36,6 +44,7 @@ globalThis.fetch = async () => ({
       name: '@local/ck-plugin-suite',
       versions: [{
         version: '1.8.4',
+        engines: { dsh: '0.3.0-rc.2' },
         source: {
           type: 'git',
           url: 'https://github.com/ZhanJHE/dsh-plugins.git',
@@ -48,18 +57,11 @@ globalThis.fetch = async () => ({
 const ctx = {
   effect(fn) { return fn() },
   fiber: { entry: { options: { id: 'ck-plugin-suite', config: flags } } },
-  configEditor: {
-    async edit(entry, change) {
-      const next = change({ ...flags }, {})
-      Object.assign(flags, next)
-      calls.push(['configEditor.edit', next])
-      return undefined
-    },
-  },
+  configEditor,
   get(name) {
     if (name === 'connection') return { requestRejection: () => undefined }
     if (name === 'webServer') return ctx.webServer
-    if (name === 'configEditor') return ctx.configEditor
+    if (name === 'configEditor') return configEditor
     return undefined
   },
   webServer: {
@@ -97,7 +99,9 @@ const ctx = {
     async listBundles() {
       return [{ name: '@local/ck-plugin-suite', version: '1.8.4', source: 'link:C:/test', update: undefined }]
     },
-    async updateBundle() { return { application: 'applied' } },
+    async updateBundle() {
+      return { from: '1.8.4', to: '1.8.5', step: 'install', result: { application: 'applied' } }
+    },
   },
 }
 
@@ -106,6 +110,7 @@ apply(ctx)
 const moduleRoute = capturedRoutes.find(route => route.path === '/ck-suite/modules')
 const updateRoute = capturedRoutes.find(route => route.path === '/ck-suite/update')
 check(capturedRoutes.length === 2, 'both routes registered')
+check(capturedRoutes.every(route => route.auth === 'required'), 'routes rely on DSH required authentication')
 check(moduleRoute !== undefined, 'module route path')
 check(updateRoute !== undefined, 'update route path')
 
@@ -155,6 +160,7 @@ check(list.data.modules?.find(m => m.id === 'turn-chime')?.enabled === true, 'GE
 check(list.data.update?.current === '1.8.4', 'GET reports the installed version')
 check(list.data.update?.sourceKind === 'link', 'GET reports the local-link install')
 check(list.data.update?.latest === null, 'no newer version is advertised by the mocked index')
+check(list.data.update?.requiredDshVersion === '0.3.0-rc.2', 'GET reports the single supported DSH version')
 
 const set = new MockReq(JSON.stringify({ id: 'turn-chime', enabled: false }), {}, 'POST')
 const pending = call(set)
@@ -173,10 +179,6 @@ bad.emit('data', bad.body)
 bad.emit('end')
 const badResult = await badPending
 check(badResult.status === 400, 'unknown id rejected')
-
-const foreign = new MockReq(null, { origin: 'https://evil.example' })
-const foreignResult = await call(foreign)
-check(foreignResult.status === 403, 'foreign origin rejected')
 
 const wrongMethod = new MockReq(null, {}, 'DELETE')
 check((await call(wrongMethod)).status === 405, 'unsupported method rejected')
@@ -220,12 +222,12 @@ forceStale = false
 check(stale.status === 200, 'flag writes do not use the settings revision')
 check(settingCalls.length === staleBefore, 'flag writes never call settings.update')
 
-// Update route: checks happen only at activation; apply is blocked for link installs.
+// Update route: a manual check re-reads GitHub; apply is blocked for link installs.
 const checkReq = new MockReq(JSON.stringify({ action: 'check' }), {}, 'POST')
 const checkPending = call(checkReq, updateRoute)
 checkReq.emit('data', checkReq.body)
 checkReq.emit('end')
-check((await checkPending).status === 400, 'manual check action is rejected')
+check((await checkPending).status === 200, 'manual check action is accepted')
 
 const applyReq = new MockReq(JSON.stringify({ action: 'apply' }), {}, 'POST')
 const applyPending = call(applyReq, updateRoute)
@@ -246,4 +248,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`  - ${failure}`)
   process.exit(1)
 }
-console.log('OK — control API GET/POST/validation/origin checks passed')
+console.log('OK — control API GET/POST/validation/auth-policy checks passed')

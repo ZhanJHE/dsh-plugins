@@ -9,7 +9,7 @@
 import { EVENT_TYPES } from '../../shared/catalog.js'
 import { registerSecureRoute, sendJson } from '../../shared/http.js'
 
-export const inject = ['webServer', 'connection']
+export const inject = ['webServer']
 
 const TURNS_PATH = '/dsh-turn-chime/turns'
 const MAX_RECORDS = 200
@@ -22,11 +22,16 @@ export function apply(ctx) {
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     if (!session || !event || event.type !== EVENT_TYPES.turnEnd) return
     const data = event.data && typeof event.data === 'object' ? event.data : {}
+    const reason = typeof data.reason === 'string'
+      ? data.reason
+      : data.reason && typeof data.reason.kind === 'string'
+        ? data.reason.kind
+        : null
     turns.set(session.id, {
       sessionId: session.id,
       seq: event.seq,
       time: event.time,
-      reason: typeof data.reason === 'string' ? data.reason : null,
+      reason,
       turn: Number.isInteger(data.turn) ? data.turn : null,
       at: Date.now(),
     })

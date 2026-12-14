@@ -180,6 +180,16 @@ await heartbeat('session-e', false)
 check(notices[0]?.options?.body === 'notify.body.failure', 'failed turn uses the failure copy')
 setAway(false)
 
+for (const [index, reason] of ['aborted', 'blocked', 'interrupted', 'max-tokens'].entries()) {
+  const sessionId = `session-fail-${index}`
+  fetchQueue = [{ ok: true, turns: [turn(sessionId, 20 + index, reason)] }]
+  setAway(true)
+  notices.length = 0
+  await heartbeat(sessionId, false)
+  check(notices[0]?.options?.body === 'notify.body.failure', `${reason} turn uses the failure copy`)
+  setAway(false)
+}
+
 // 7. Denied permission suppresses the notification.
 fetchQueue = [{ ok: true, turns: [turn('session-f', 6)] }]
 setAway(true)

@@ -2,12 +2,12 @@
 user-invocable: false
 disable-model-invocation: true
 name: skills-map
-description: "【总览】36 个技能的 9 个分组索引：按用途找到对应技能，含组内成员、内置技能说明与叶子技能池入口。"
+description: "【总览】仓库技能与 DSH 内置技能的 9 个分组索引：按用途找到对应技能，含组内成员、内置技能说明与叶子技能池入口。"
 ---
 
 # Skills 总览
 
-DSH 的技能目录是平铺的，没有原生分组容器。本包自带 31 个技能（30 个目录技能加 1 个扁平文件 `semantic-scholar.md`，含本索引），由 `skill-pack` 子包以 `bundled` 来源注册，`description` 前面已加 `【组名】`，Skills 管理界面和 `/` 菜单里按描述就能区分。另 6 个技能来自 DSH 安装包，仓库里没有文件，不能改描述，在下面用「内置」标出。合计 37 个。
+DSH 的技能目录是平铺的，没有原生分组容器。本包自带 31 个技能（30 个目录技能加 1 个扁平文件 `semantic-scholar.md`，含本索引），由 `skill-pack` 子包以 `bundled` 来源注册，`description` 前面已加 `【组名】`，Skills 管理界面和 `/` 菜单里按描述就能区分。另有 DSH 安装包提供的内置技能，仓库里没有文件，不能改描述，在下面用「内置」标出；当前 DSH 0.3.0-rc.2 中为 `office`、`dsh-doc`、`dsh-upgrade-plugin`、`diagnose-windows-sandbox-acl`。内置技能随 DSH 版本变化，不计入仓库技能数。
 
 不确定用哪个技能时，先按本文件找组，再加载组内技能。需要具体叶子技能时，先加载对应的 `*-skills` 汇总技能，里面用相对路径链接到本仓库 `skills/pool` 的 329 个叶子技能。
 
@@ -46,9 +46,6 @@ DSH 的技能目录是平铺的，没有原生分组容器。本包自带 31 个
 | `document-skills` | PDF 抽文本、参考文献解析、文档问答 |
 | `ocr-translate-skills` | OCR、公式识别、学术翻译 |
 | `office` | Office 文件总入口（内置） |
-| `office-docx` | Word 读写与校验（内置） |
-| `office-pptx` | PowerPoint 读写与校验（内置） |
-| `office-xlsx` | Excel 读写与校验（内置） |
 
 ## 5. 数据与可视化
 
@@ -89,6 +86,7 @@ DSH 的技能目录是平铺的，没有原生分组容器。本包自带 31 个
 |---|---|
 | `code-exec-skills` | 代码运行、Jupyter/Colab 与沙箱执行 |
 | `dsh-doc` | DSH 自身功能、插件、MCP、预设的文档（内置） |
+| `dsh-upgrade-plugin` | DSH 升级后插件兼容性排查与修复指引（内置） |
 | `diagnose-windows-sandbox-acl` | Windows DSH 沙箱 ACL 异常诊断（内置） |
 
 ## 维护约定
