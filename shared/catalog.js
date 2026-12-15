@@ -86,7 +86,6 @@ export const SERVICE_METHODS = Object.freeze({
   sessionPersistence: ['list', 'stat', 'open'],
   sessionQuery: ['listEvents', 'listSessions', 'readSession', 'readTitle'],
   skills: ['registerProvider'],
-  mcpManager: ['list', 'register'],
   tools: ['register'],
 })
 
@@ -103,13 +102,12 @@ export const PRIVATE_SEAMS = Object.freeze([
 
 /** Which plugin owns which sensitive surface. Used by the upgrade checklist. */
 export const TOUCHPOINTS = Object.freeze([
-  { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes', 'revision route', 'configEditor.configuration', 'cache v11'] },
+  { plugin: 'token-usage', surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes', 'revision route', 'configEditor.configuration', 'cache v11', 'shell.bottom single slot priority'] },
   { plugin: 'opening-injections', surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'desktopFiles/open Remote', 'webServer route', 'request/header tools', 'system/message source.sections/order/state/contentIndex', 'legacy request/header.system fallback', 'request/context contextWindow', 'assistant/message usage', 'compaction events', 'agent/inbox/spliced', 'tool/call', 'tool/result'] },
   { plugin: 'prompt-quickfill', surfaces: ['webServer route /dsh-prompt-quickfill', 'DSH_HOME preset JSON store', 'composer dock slot', 'shell.overlay slot', 'InputActions.setDraft'] },
   { plugin: 'turn-chime', surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'] },
   { plugin: 'skills-manager', surfaces: ['skills.list()', 'customSkillDirs settings', 'webServer route', 'desktopFiles/open Remote'] },
   { plugin: 'skill-pack', surfaces: ['skills.registerProvider', 'BUNDLED_SKILL_RANK 600', 'skills/ pack root', 'frontmatter contract'] },
-  { plugin: 'mcp-pack', surfaces: ['mcpManager.register', 'mcp/servers.json', 'credential templates'] },
   { plugin: 'ps-inventory', surfaces: ['PowerShell execFile / PATH', 'webServer route'] },
   { plugin: 'session-summary', surfaces: ['sessionQuery.readSession', 'sessionQuery.readTitle', 'secure route /ck-suite/session-summary', 'DSH_HOME session-summaries JSON store', 'handoff Markdown files'] },
   { plugin: 'agent-memory', surfaces: ['AGENTS.md managed block', 'DSH_HOME AGENTS.md path', 'shared ~/.agents/AGENTS.md 64KB instruction budget', 'tools.register memory tool', 'secure route /ck-suite/memory', 'ck-control memory editor'] },

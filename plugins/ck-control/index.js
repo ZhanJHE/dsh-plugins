@@ -43,7 +43,6 @@ const CONFIG_KEY_OF = Object.freeze({
   'token-usage': 'tokenUsage',
   'skills-manager': 'skillsManager',
   'skill-pack': 'skillPack',
-  'mcp-pack': 'mcpPack',
   'ps-inventory': 'psInventory',
   'opening-injections': 'openingInjections',
   'session-summary': 'sessionSummary',
@@ -53,7 +52,7 @@ const CONFIG_KEY_OF = Object.freeze({
 const DEFAULTS = Object.freeze({
   turnChime: true, promptQuickfill: true, tokenUsage: true,
   skillsManager: true, psInventory: true, openingInjections: true,
-  skillPack: true, mcpPack: true,
+  skillPack: true,
   sessionSummary: true,
   agentMemory: true,
 })

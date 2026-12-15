@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
       'turn-chime': 'turnChime', 'prompt-quickfill': 'promptQuickfill',
       'token-usage': 'tokenUsage',
       'skills-manager': 'skillsManager',
-      'skill-pack': 'skillPack', 'mcp-pack': 'mcpPack',
+      'skill-pack': 'skillPack',
       'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
       'session-summary': 'sessionSummary',
       'agent-memory': 'agentMemory',

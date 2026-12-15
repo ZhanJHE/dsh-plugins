@@ -15,7 +15,6 @@ import { apply as applyPromptQuickfill, inject as injectPromptQuickfill } from '
 import { apply as applyTokenUsage, inject as injectTokenUsage } from './plugins/token-usage/index.js'
 import { apply as applySkillsManager, inject as injectSkillsManager } from './plugins/skills-manager/index.js'
 import { apply as applySkillPack, inject as injectSkillPack } from './plugins/skill-pack/index.js'
-import { apply as applyMcpPack, inject as injectMcpPack } from './plugins/mcp-pack/index.js'
 import { apply as applyPsInventory, inject as injectPsInventory } from './plugins/ps-inventory/index.js'
 import { apply as applyOpeningInjections, inject as injectOpeningInjections } from './plugins/opening-injections/index.js'
 import { apply as applySessionSummary, inject as injectSessionSummary } from './plugins/session-summary/index.js'
@@ -28,7 +27,7 @@ import { DSH_VERSION_AT_CREATION } from './shared/catalog.js'
  * Services this row waits for. Every feature needs the browser carrier; DSH's
  * WebServer owns route authentication and Connection supplies source checks
  * without plugin code calling the removed pre-0.3 rejection seam. Optional
- * capabilities such as `mcpManager`, `skills` or `sessionPersistence` stay on
+ * capabilities such as `skills`, `settings` or `sessionPersistence` stay on
  * the sub-plugin that needs them, so a profile without one of them does not
  * keep the whole suite pending.
  */
@@ -41,7 +40,6 @@ const DEFAULTS = Object.freeze({
   tokenUsage: true,
   skillsManager: true,
   skillPack: true,
-  mcpPack: true,
   psInventory: true,
   openingInjections: true,
   sessionSummary: true,
@@ -60,7 +58,6 @@ const FEATURE_MODULES = Object.freeze([
   { id: 'token-usage', flag: 'tokenUsage', inject: injectTokenUsage, apply: applyTokenUsage },
   { id: 'skills-manager', flag: 'skillsManager', inject: injectSkillsManager, apply: applySkillsManager },
   { id: 'skill-pack', flag: 'skillPack', inject: injectSkillPack, apply: applySkillPack },
-  { id: 'mcp-pack', flag: 'mcpPack', inject: injectMcpPack, apply: applyMcpPack },
   { id: 'ps-inventory', flag: 'psInventory', inject: injectPsInventory, apply: applyPsInventory },
   { id: 'opening-injections', flag: 'openingInjections', inject: injectOpeningInjections, apply: applyOpeningInjections },
   { id: 'session-summary', flag: 'sessionSummary', inject: injectSessionSummary, apply: applySessionSummary },
@@ -86,10 +83,10 @@ export function apply(ctx, config = {}) {
   const loadErrors = new Map()
   for (const feature of FEATURE_MODULES) {
     if (!enabled(config, feature.flag)) continue
-    // Never probe optional services synchronously here: providers such as
-    // mcpManager may activate later in the same cold start. Each child plugin
-    // declares its own inject list, so Cordis waits for those services and
-    // applies the feature when they become available.
+    // Never probe optional services synchronously here: providers may activate
+    // later in the same cold start. Each child plugin declares its own inject
+    // list, so Cordis waits for those services and applies the feature when
+    // they become available.
     const fiber = ctx.plugin({
       name: feature.id,
       inject: feature.inject,

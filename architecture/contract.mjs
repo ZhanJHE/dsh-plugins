@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 20
+export const CONTRACT_VERSION = 21
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -103,7 +103,6 @@ export const FEATURES = Object.freeze([
   { id: 'token-usage', dir: 'token-usage', flag: 'tokenUsage', default: true },
   { id: 'skills-manager', dir: 'skills-manager', flag: 'skillsManager', default: true },
   { id: 'skill-pack', dir: 'skill-pack', flag: 'skillPack', default: true },
-  { id: 'mcp-pack', dir: 'mcp-pack', flag: 'mcpPack', default: true },
   { id: 'ps-inventory', dir: 'ps-inventory', flag: 'psInventory', default: true },
   { id: 'opening-injections', dir: 'opening-injections', flag: 'openingInjections', default: true },
   { id: 'session-summary', dir: 'session-summary', flag: 'sessionSummary', default: true },
@@ -131,7 +130,7 @@ export const SUBPACKAGES = Object.freeze([
   {
     id: 'token-usage', dir: 'token-usage', client: true, disabled: false, togglable: true,
     surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes',
-      'revision route', 'sessionProjections contract', 'storage cache v11'],
+      'revision route', 'sessionProjections contract', 'storage cache v11', 'shell.bottom single slot priority'],
   },
   {
     id: 'skills-manager', dir: 'skills-manager', client: true, disabled: false, togglable: true,
@@ -141,11 +140,6 @@ export const SUBPACKAGES = Object.freeze([
     id: 'skill-pack', dir: 'skill-pack', client: false, disabled: false, togglable: true,
     surfaces: ['skills service', 'skills.registerProvider', 'BUNDLED_SKILL_RANK 600', 'skills/ pack root',
       'skill frontmatter contract'],
-  },
-  {
-    id: 'mcp-pack', dir: 'mcp-pack', client: false, disabled: false, togglable: true,
-    surfaces: ['mcpManager service', 'mcpManager.register', 'mcp/servers.json catalog',
-      'credential templates', 'profile name collision skip'],
   },
   {
     id: 'ps-inventory', dir: 'ps-inventory', client: true, disabled: false, togglable: true,

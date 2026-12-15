@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.5.3 — 移除仓库 MCP 包，修复 shell.bottom 单槽冲突（2026-12-15，架构契约 v21）
+
+- 完成 MCP 功能收尾：删除 `plugins/mcp-pack/`（此前读取 `mcp/servers.json` 并调用 `ctx.mcpManager.register()` 的独立子包）、`mcpPack` 开关、仓库 `mcp/servers.json` 目录、`.gitignore` 的 `mcp/servers.local.json`、根入口装配与 `ck-control` 的 Host/Client 映射、`shared/modules.js` 面板条目、`shared/catalog.js` 的 `mcpManager` 服务敏感面、`architecture/contract.mjs` 的 mcp-pack 功能/子包及对应测试命令和打包前缀。本包自此不再携带或注册任何 MCP 服务器；官方 Connectors 页仍是 profile 服务器行的管理入口。
+- MCP 迁移：将 github、tavily、semantic-scholar、arxiv 的命令、参数、环境变量、`${credential:REF}` 引用与启动超时迁入官方 `@deepseek-ai/dsh-mcp-manager/server` 的 profile 行（`mcp-server-github`、`mcp-server-tavily`、`mcp-server-semantic-scholar`、`mcp-server-arxiv`），先禁用旧 `mcpPack` 开关卸载插件注册，再启用官方行；凭据库与旧数据不删除。使用 0.5.2 及更早版本的其他 profile 升级时，先在旧版关闭「仓库 MCP 包」（或在 `ck-plugin-suite` 行临时设 `mcpPack: false`），再在官方 Connectors 页创建对应服务器行并确认可用，最后升级 0.5.3；直接在 0.5.2 上建同名行会与仍生效的插件注册冲突。升级完成后 `mcpPack` 键、旧 `mcp/` 目录与 `mcp/servers.local.json` 可删除。
+- 修复 `shell.bottom` 单槽冲突：`plugins/token-usage/client.js` 对 single 槽位 `shell.bottom` 的注册从默认 priority 0 改为显式 priority 100，向官方 `experimental-inspector`（默认 priority 0）让位。两者同时启用时不再抛出 `single slot "shell.bottom" already has a registration at priority 0`，整个 Client bundle 也不会因此装配失败；未启用 Inspector 时 Token 底部状态条仍渲染，启用 Inspector 后其 Client 连接成功即占用底部槽位（面板未展开时底部为空），期间 Token 底部状态条不显示，Token 侧栏入口与主面板继续可用。`test/smoke.mjs` 增加非零 priority 与根 `client.js` 生成物回归断言。该问题来自本包对 single 槽位的假设与 Inspector 占用同优先级，不是 DSH 版本不兼容。
+- 架构契约升到 v21：功能 11→10、子包 11→10、可切换 10→9、Client 模块保持 7；根入口与各子包版本统一到 0.5.3，`engines.dsh` 仍为精确 `0.3.0-rc.2`。`test/inject.mjs` 去除对已删除 `mcp-pack` 的依赖，改为验证通用可选服务晚到和子插件 `apply` 失败上报；README、DETAIL、功能总览、升级检查表、模块结构与测试基线同步。
+- 本次验证：`npm test` 通过（smoke：`2 rows, 10 subpackages, 76 JS files checked`；`ARCH — 0 errors, 0 warnings, 3 waived (contract v21)`）；`npm run build:client` 输出 `merged 7 client modules into client.js (6128 lines)`；`npm run verify:pack` 为 499 个文件；`npm run verify:profile` 的临时 Web profile 安装与两行组合检查通过；`npm run version:sync` 把 10 个子包对齐到 0.5.3；`git diff --check` 通过。`npm run audit:strict` 保留 3 条既有 DATA-01 warning、0 errors（退出码 1），按基线接受。
+- 市场索引版本 0.5.3，T 与 M 发布流程同 0.5.2。
+
 ## 0.5.2 — 修复启动与更新检查，统一包名与插件介绍（2026-12-15，架构契约保持 v20）
 
 - 修复根入口冷启动竞态：移除同步 `ctx.get(name, false)` 预检，启用功能统一通过 `ctx.plugin({ inject })` 交由 Cordis 等待服务就绪。`mcp-pack` 不再在 `mcp-manager` 服务尚未注册时被误判为 `missing-service` 并跳过；`ckSuiteLoadErrors` 只记录真正的子插件 `apply` 失败。`test/inject.mjs` 新增服务晚到与 `apply` 失败的回归用例。

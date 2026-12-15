@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "ZhanJH plugin suite",
-    "description": "Eleven independently switchable DSH features, plus the Researcher preset.",
+    "description": "Ten DSH features, nine independently switchable, plus the Researcher preset.",
     "detail": "docs/DETAIL.md"
   }
 }

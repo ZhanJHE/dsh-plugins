@@ -1066,6 +1066,11 @@ const tokenUsage = ((require) => {
     const ROUTE_SOURCES = '/dsh-token-usage/sources'
     const ROUTE_REVISION = '/dsh-token-usage/revision'
     const PANEL_KEY = 'token-usage'
+    // `shell.bottom` is a single slot. The official experimental-inspector
+    // registers there at the default priority 0. A higher priority lets both
+    // coexist: the lowest-priority live entry renders (Inspector when its
+    // Client is connected), otherwise this strip renders; equal priority throws.
+    const SHELL_BOTTOM_PRIORITY = 100
     // Durable-ish session events drive refresh; the revision probe is only a
     // low-frequency safety net for sessions whose completion event is missed.
     const REFRESH_DEBOUNCE_MS = 120
@@ -2410,6 +2415,7 @@ const tokenUsage = ((require) => {
 
         ctx.slots.inject('shell.bottom', () => ctx.slots.register({
           name: 'shell.bottom',
+          priority: SHELL_BOTTOM_PRIORITY,
         }, Strip))
 
         ctx.slots.inject('main', () => ctx.slots.register({
@@ -4949,7 +4955,7 @@ const ckControl = ((require) => {
       'turn-chime': 'turnChime', 'prompt-quickfill': 'promptQuickfill',
       'token-usage': 'tokenUsage',
       'skills-manager': 'skillsManager',
-      'skill-pack': 'skillPack', 'mcp-pack': 'mcpPack',
+      'skill-pack': 'skillPack',
       'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
       'session-summary': 'sessionSummary',
       'agent-memory': 'agentMemory',

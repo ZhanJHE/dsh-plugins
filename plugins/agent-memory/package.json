@@ -1,6 +1,6 @@
 {
   "name": "@local/agent-memory",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "type": "module",
   "description": "智能体记忆：在 DSH 用户目录的 AGENTS.md 受管块中维护长期记忆，并提供 memory 工具与面板管理。",

@@ -52,8 +52,8 @@ for (const name of CONTEXT_VALUES) {
 }
 
 // Root assembly must not treat a service that is merely late as missing.
-// Cold starts can run the root before mcp-manager provides mcpManager; the
-// child fiber's inject list is what lets Cordis wait for that provider.
+// Cold starts can run the root before optional providers exist; the child
+// fiber's inject list is what lets Cordis wait for those providers.
 const { apply: applyRoot } = await import(pathToFileURL(join(root, 'index.js')).href)
 const rootSpecs = []
 let rootLoadErrors
@@ -73,17 +73,16 @@ const rootCtx = {
   },
 }
 applyRoot(rootCtx, {})
-const mcpPack = rootSpecs.find(item => item.spec.name === 'mcp-pack')
+const lateFeature = rootSpecs.find(item => item.spec.inject.length > 0)
 check(rootSpecs.length === FEATURES.length, 'root registers every enabled feature')
-check(mcpPack?.spec.inject.includes('mcpManager') === true,
-  'mcp-pack is registered even when mcpManager is not active yet')
-check(mcpPack !== undefined && rootLoadErrors?.has('mcp-pack') !== true,
-  'late mcpManager is not recorded as a missing-service failure')
-if (mcpPack !== undefined) {
-  mcpPack.reject(new Error('mcp-pack apply failed'))
+check(lateFeature !== undefined, 'a feature with service dependencies is registered before its provider exists')
+check(rootLoadErrors?.size === 0, 'unavailable services are not recorded as missing-service failures')
+if (lateFeature !== undefined) {
+  const failure = `${lateFeature.spec.name} apply failed`
+  lateFeature.reject(new Error(failure))
   await new Promise(done => setImmediate(done))
-  check(rootLoadErrors?.get('mcp-pack')?.reason === 'apply-failed'
-    && rootLoadErrors.get('mcp-pack')?.detail === 'mcp-pack apply failed',
+  check(rootLoadErrors?.get(lateFeature.spec.name)?.reason === 'apply-failed'
+    && rootLoadErrors.get(lateFeature.spec.name)?.detail === failure,
   'a real child apply failure is still reported through ckSuiteLoadErrors')
 }
 

@@ -14,7 +14,6 @@ out/
 .env.*
 !.env.example
 *.local
-mcp/servers.local.json
 .credentials.yaml
 *.pem
 *.key

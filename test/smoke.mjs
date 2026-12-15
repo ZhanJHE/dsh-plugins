@@ -103,6 +103,13 @@ check(rootIndex.includes('ctx.plugin(') && rootIndex.includes('ckSuiteLoadErrors
 const quickfillClient = readText('plugins/prompt-quickfill/client.js')
 check(quickfillClient.includes("'conversation.composer.dock'"), 'quickfill registers the composer dock slot')
 check(quickfillClient.includes("'shell.overlay'"), 'quickfill registers the overlay slot')
+const tokenClient = readText('plugins/token-usage/client.js')
+check(/const SHELL_BOTTOM_PRIORITY = [1-9]\d*/u.test(tokenClient)
+  && /ctx\.slots\.inject\('shell\.bottom'[\s\S]*?ctx\.slots\.register\(\{[\s\S]*?priority: SHELL_BOTTOM_PRIORITY/u.test(tokenClient),
+'token-usage shell.bottom registration uses a non-zero priority to avoid a single-slot clash')
+check(mergedClient.includes('const SHELL_BOTTOM_PRIORITY = 100')
+  && mergedClient.includes('priority: SHELL_BOTTOM_PRIORITY,'),
+'merged root client carries the token-usage shell.bottom priority')
 
 // 5. Control panel wiring.
 check(existsSync(join(root, 'shared', 'modules.js')), 'shared/modules.js exists')
@@ -151,6 +158,24 @@ for (const [label, source] of [
 ]) {
   check(!removedMcpConsole.test(source), `${label} has no mcp-console residue`)
 }
+// 0.5.3 removed the repository MCP pack after moving its servers to official
+// Connectors profile rows; keep the removal covered as well.
+check(!existsSync(join(root, 'plugins', 'mcp-pack')), 'repository mcp-pack feature removed')
+check(!/^\s+mcpPack:\s*/mu.test(only?.block ?? ''), 'mcpPack flag removed')
+check(!existsSync(join(root, 'mcp', 'servers.json')), 'repository MCP server catalog removed')
+check(!JSON.stringify(manifest.files).includes('"mcp"'), 'package files no longer include the MCP catalog')
+const removedMcpPack = /mcp[-_]?pack|mcpPack/iu
+for (const [label, source] of [
+  ['root entry', rootIndex],
+  ['shared catalog', readText('shared/catalog.js')],
+  ['shared modules', readText('shared/modules.js')],
+  ['merged root client', mergedClient],
+  ['package scripts', JSON.stringify(manifest.scripts)],
+  ['ck-control Host', control],
+  ['ck-control Client', controlClient],
+]) {
+  check(!removedMcpPack.test(source), `${label} has no mcp-pack residue`)
+}
 
 // 6b. Every control-panel module maps to a root config flag.
 const { MODULES } = await import(pathToFileURL(join(root, 'shared', 'modules.js')).href)
@@ -175,6 +200,7 @@ for (const [label, file] of [['Host', 'plugins/ck-control/index.js'], ['Client',
     check(pairs.get(module.id) === featureIdToFlag[module.id],
       `ck-control ${label} maps ${module.id} to ${featureIdToFlag[module.id]} (got ${pairs.get(module.id) ?? 'none'})`)
   }
+  check(pairs.size === MODULES.length, `ck-control ${label} has no extra CONFIG_KEY_OF mapping`)
 }
 
 // Strip // and /* */ comments without touching string literals, so a mention in a

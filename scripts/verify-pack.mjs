@@ -31,7 +31,7 @@ const required = [
 ]
 for (const file of required) check(files.includes(file), `packed files include ${file}`)
 
-const prefixes = ['locale/', 'docs/', 'plugins/', 'presets/', 'skills/', 'mcp/', 'shared/', 'architecture/', 'audit/', 'test/', '开发文档/', 'scripts/']
+const prefixes = ['locale/', 'docs/', 'plugins/', 'presets/', 'skills/', 'shared/', 'architecture/', 'audit/', 'test/', '开发文档/', 'scripts/']
 for (const prefix of prefixes) {
   check(files.some(file => file.startsWith(prefix)), `packed files include ${prefix}`)
 }

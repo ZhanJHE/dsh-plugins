@@ -65,7 +65,7 @@ function createMockContext() {
     logger: { info() {}, warn() {}, error() {}, debug() {} },
   }
   for (const name of [
-    'webServer', 'connection', 'settings', 'pluginManager', 'mcpManager',
+    'webServer', 'connection', 'settings', 'pluginManager',
     'skills', 'sessions', 'sessionQuery', 'sessionPersistence', 'sessionProjections',
     'configEditor', 'timer', 'llm', 'tools', 'systemPrompt', 'workingDirectory',
     'agentDefaultModel', 'agents', 'userQuestions', 'userContacts',
