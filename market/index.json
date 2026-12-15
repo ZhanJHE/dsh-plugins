@@ -32,7 +32,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/ZhanJHE/dsh-plugins.git",
-            "commit": "b9c7620eba15d464a66e20d5f1c1e99f524d513a"
+            "commit": "420e6c545c38162c6f3f32ea7c3ce8615b47b3e9"
           },
           "engines": {
             "dsh": "0.3.0-rc.2"
