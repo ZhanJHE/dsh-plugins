@@ -1,9 +1,9 @@
 {
-  "name": "@local/ck-plugin-suite",
-  "version": "0.5.1",
+  "name": "@zhanjhe/dsh-plugins",
+  "version": "0.5.2",
   "private": true,
   "type": "module",
-  "description": "ZhanJH的插件包 — 11 个本地 DSH 插件、研究员预设与长期记忆合并成的单个 bundle。",
+  "description": "ZhanJH 的 DSH 插件合集：11 项可独立开关的功能与研究员预设。",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ZhanJHE/dsh-plugins.git"

@@ -15,7 +15,7 @@ export const CONTRACT_VERSION = 20
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
 
 export const ROOT = Object.freeze({
-  name: '@local/ck-plugin-suite',
+  name: '@zhanjhe/dsh-plugins',
   patch: './cordis.patch.yml',
   localeTitle: { en: 'ZhanJH plugin suite', zh: 'ZhanJH的插件包' },
 })
@@ -24,7 +24,7 @@ export const ROOT = Object.freeze({
 export const BUNDLE_ROW = Object.freeze({
   id: 'ck-plugin-suite',
   name: './index.js',
-  client: '@local/ck-plugin-suite',
+  client: '@zhanjhe/dsh-plugins',
 })
 
 /**

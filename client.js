@@ -6,7 +6,7 @@
  * exactly as they did when each file was a standalone factory.
  */
 window.__ModuleLoader__.load({
-  id: '@local/ck-plugin-suite',
+  id: '@zhanjhe/dsh-plugins',
   factory(require) {
     const modules = new Map()
 const turnChime = ((require) => {
@@ -4999,6 +4999,7 @@ const ckControl = ((require) => {
         updateApplied: 'Updated to {version}.',
         updateFailed: 'The update did not apply. Please retry.',
         updateErrTimeout: 'Update check timed out.',
+        updateErrNetwork: 'Could not connect to GitHub. Check the network, DNS or proxy and try again.',
         updateErrHttp: 'Update check failed (HTTP {status}).',
         updateErrIndex: 'The remote version index is invalid.',
         updateErrGeneric: 'Update check failed.',
@@ -5099,6 +5100,7 @@ const ckControl = ((require) => {
         updateApplied: '已更新到 {version}。',
         updateFailed: '更新未生效，请重试。',
         updateErrTimeout: '检查更新超时。',
+        updateErrNetwork: '无法连接 GitHub。请检查网络、DNS 或代理后重试。',
         updateErrHttp: '检查更新失败（HTTP {status}）。',
         updateErrIndex: '远端版本索引无效。',
         updateErrGeneric: '检查更新失败。',
@@ -5165,6 +5167,7 @@ const ckControl = ((require) => {
 
     const UPDATE_ERRORS = {
       timeout: 'updateErrTimeout',
+      network: 'updateErrNetwork',
       invalid_index: 'updateErrIndex',
     }
 
@@ -5466,7 +5469,9 @@ const ckControl = ((require) => {
                     version: update.blockedVersion,
                     required: update.blockedRequiredDsh ?? '—',
                   }))
-                  : h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateUpToDate')),
+                  : update?.error
+                    ? null
+                    : h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateUpToDate')),
               update?.sourceKind === 'link'
                 ? h('span', { key: 'mode', className: 'ckctl-row-warn' }, t('updateLinkMode'))
                 : null,

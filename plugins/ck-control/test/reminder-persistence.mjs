@@ -73,7 +73,7 @@ function fixture({ config = {}, version = '1.9.1', installed = '1.9.0', update =
       listPlugins: async () => [],
       setPluginEnabled: async () => ({ application: 'applied' }),
       listBundles: async () => [{
-        name: '@local/ck-plugin-suite', version: installed,
+        name: '@zhanjhe/dsh-plugins', version: installed,
         source: 'git+https://github.com/ZhanJHE/dsh-plugins.git#a14bc0e17189089677d1550d6d310955c259fa3a',
         update,
       }],
@@ -85,7 +85,7 @@ function fixture({ config = {}, version = '1.9.1', installed = '1.9.0', update =
     text: async () => JSON.stringify({
       format: 1,
       plugins: [{
-        name: '@local/ck-plugin-suite',
+        name: '@zhanjhe/dsh-plugins',
         versions: [{
           version,
           engines: { dsh: '0.3.0-rc.2' },

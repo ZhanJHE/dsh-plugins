@@ -28,7 +28,7 @@ globalThis.window = {
 try {
   // eslint-disable-next-line no-eval
   eval(src)
-  check(captured.id === '@local/ck-plugin-suite', `factory id is ${captured.id}`)
+  check(captured.id === '@zhanjhe/dsh-plugins', `factory id is ${captured.id}`)
   check(typeof captured.factory === 'function', 'factory registered')
   // Module-set membership is audited by CLIENT-01 against the contract.
   if (typeof captured.factory === 'function') {

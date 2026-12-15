@@ -13,7 +13,7 @@ const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 const readText = file => readFileSync(join(root, file), 'utf8')
 
-const { ROOT_REQUIRED_SERVICES, CONTEXT_VALUES } = await import(
+const { ROOT_REQUIRED_SERVICES, CONTEXT_VALUES, FEATURES } = await import(
   pathToFileURL(join(root, 'architecture', 'contract.mjs')).href
 )
 
@@ -49,6 +49,42 @@ for (const name of CONTEXT_VALUES) {
 const controlSource = readText('plugins/ck-control/index.js')
 for (const name of CONTEXT_VALUES) {
   check(controlSource.includes(`ctx.get('${name}', false)`), `ck-control reads ${name} without throwing`)
+}
+
+// Root assembly must not treat a service that is merely late as missing.
+// Cold starts can run the root before mcp-manager provides mcpManager; the
+// child fiber's inject list is what lets Cordis wait for that provider.
+const { apply: applyRoot } = await import(pathToFileURL(join(root, 'index.js')).href)
+const rootSpecs = []
+let rootLoadErrors
+const rootCtx = {
+  get(name) {
+    if (name === 'ckSuiteLoadErrors') return rootLoadErrors
+    return undefined
+  },
+  provide(name, value) {
+    if (name === 'ckSuiteLoadErrors') rootLoadErrors = value
+  },
+  plugin(spec) {
+    let reject
+    const pending = new Promise((resolve, rejectPromise) => { reject = rejectPromise })
+    rootSpecs.push({ spec, reject })
+    return pending
+  },
+}
+applyRoot(rootCtx, {})
+const mcpPack = rootSpecs.find(item => item.spec.name === 'mcp-pack')
+check(rootSpecs.length === FEATURES.length, 'root registers every enabled feature')
+check(mcpPack?.spec.inject.includes('mcpManager') === true,
+  'mcp-pack is registered even when mcpManager is not active yet')
+check(mcpPack !== undefined && rootLoadErrors?.has('mcp-pack') !== true,
+  'late mcpManager is not recorded as a missing-service failure')
+if (mcpPack !== undefined) {
+  mcpPack.reject(new Error('mcp-pack apply failed'))
+  await new Promise(done => setImmediate(done))
+  check(rootLoadErrors?.get('mcp-pack')?.reason === 'apply-failed'
+    && rootLoadErrors.get('mcp-pack')?.detail === 'mcp-pack apply failed',
+  'a real child apply failure is still reported through ckSuiteLoadErrors')
 }
 
 if (failures.length > 0) {

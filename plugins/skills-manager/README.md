@@ -1,6 +1,6 @@
 # @local/skills-manager
 
-`@local/ck-plugin-suite`（ZhanJH的插件包）的一个子包。在 Harness Web UI 中管理技能：以卡片方式浏览、启用或停用、打开技能文件，并查看自定义 Skill 根目录。
+`@zhanjhe/dsh-plugins`（ZhanJH的插件包）的一个子包。在 Harness Web UI 中管理技能：以卡片方式浏览、启用或停用、打开技能文件，并查看自定义 Skill 根目录。
 
 ## 功能
 

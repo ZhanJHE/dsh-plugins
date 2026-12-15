@@ -25,7 +25,7 @@ check(manifest.exports?.['./package.json'] === './package.json', 'package export
 const patch = read('cordis.patch.yml')
 check(patch.includes(`rowName: ${preset.rowName}`) === false, 'patch does not carry contract metadata')
 check(patch.includes(`id: ${preset.rowId}`), 'patch has the preset row')
-check(patch.includes("resolve('@local/ck-plugin-suite/package.json')"), 'skill directory resolves through the package self-reference')
+check(patch.includes("resolve('@zhanjhe/dsh-plugins/package.json')"), 'skill directory resolves through the package self-reference')
 check(patch.includes("'presets', 'researcher', 'skills'"), 'skill directory points at presets/researcher/skills')
 const skillMounts = [...patch.matchAll(/'presets', 'researcher', 'skills'/gu)]
 check(skillMounts.length === 1, 'researcher skill directory is mounted once')

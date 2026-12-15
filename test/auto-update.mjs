@@ -4,6 +4,7 @@
  * Run: node test/auto-update.mjs
  */
 import { dirname, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -18,7 +19,7 @@ function indexDoc(versions, engines = {}) {
   return {
     format: 1,
     plugins: [{
-      name: '@local/ck-plugin-suite',
+      name: '@zhanjhe/dsh-plugins',
       versions: versions.map(version => ({
         version,
         engines: { dsh: engines[version] ?? DSH_VERSION_AT_CREATION },
@@ -47,14 +48,19 @@ class MockReq {
   resume() {}
 }
 
-async function fixture({ versions = ['1.8.4'], engines = {}, bundle, reminders = [], updateResult = { from: '1.8.4', to: '1.8.5', step: 'install', result: { application: 'applied' } }, failFetch = false, deferFirst = false }) {
+async function fixture({ versions = ['1.8.4'], engines = {}, bundle, reminders = [], updateResult = { from: '1.8.4', to: '1.8.5', step: 'install', result: { application: 'applied' } }, failFetch = false, failNetwork = false, failRaw = false, invalidIndex = false, deferFirst = false }) {
   let fetches = 0
+  const urls = []
   let releaseFirst = () => {}
   const firstGate = deferFirst ? new Promise(resolve => { releaseFirst = resolve }) : null
-  globalThis.fetch = async () => {
+  globalThis.fetch = async givenUrl => {
     fetches += 1
+    urls.push(String(givenUrl))
     if (fetches === 1 && firstGate !== null) await firstGate
     if (failFetch) throw Object.assign(new Error('offline'), { name: 'AbortError' })
+    if (failNetwork) throw new TypeError('fetch failed')
+    if (failRaw && String(givenUrl).startsWith('https://raw.githubusercontent.com/')) throw new TypeError('fetch failed')
+    if (invalidIndex) return { ok: true, text: async () => '{}' }
     return { ok: true, text: async () => JSON.stringify(indexDoc(versions, engines)) }
   }
   const routes = []
@@ -121,12 +127,13 @@ async function fixture({ versions = ['1.8.4'], engines = {}, bundle, reminders =
     settingsWrites,
     releaseFirst,
     get fetches() { return fetches },
+    get urls() { return urls },
     get reminders() { return reminders },
   }
 }
 
-const gitBundle = { name: '@local/ck-plugin-suite', version: '1.8.4', source: 'git+https://github.com/ZhanJHE/dsh-plugins.git#a14bc0e17189089677d1550d6d310955c259fa3a', update: 'git' }
-const linkBundle = { name: '@local/ck-plugin-suite', version: '1.8.4', source: 'link:C:/test', update: undefined }
+const gitBundle = { name: '@zhanjhe/dsh-plugins', version: '1.8.4', source: 'git+https://github.com/ZhanJHE/dsh-plugins.git#a14bc0e17189089677d1550d6d310955c259fa3a', update: 'git' }
+const linkBundle = { name: '@zhanjhe/dsh-plugins', version: '1.8.4', source: 'link:C:/test', update: undefined }
 
 // One startup fetch advertises a newer version and records it once.
 const newer = await fixture({ versions: ['1.8.4', '1.8.5'], bundle: gitBundle })
@@ -147,6 +154,26 @@ check((await same.status()).data.update?.latest === null, 'same version is not a
 
 const offline = await fixture({ bundle: gitBundle, failFetch: true })
 check((await offline.status()).data.update?.error === 'timeout', 'offline check reports a stable code')
+
+// Transport failures are reported as network errors, not an invalid index.
+const network = await fixture({ bundle: gitBundle, failNetwork: true })
+check((await network.status()).data.update?.error === 'network', 'network failure is reported as network')
+check(network.fetches === 2, 'network failures try both trusted index URLs')
+const invalid = await fixture({ bundle: gitBundle, invalidIndex: true })
+check((await invalid.status()).data.update?.error === 'invalid_index', 'invalid index content is reported as invalid_index')
+
+// A blocked raw host falls back to the official GitHub Pages copy.
+const fallback = await fixture({ versions: ['1.8.5'], bundle: gitBundle, failRaw: true })
+const fallbackStatus = await fallback.status()
+check(fallback.fetches === 2
+  && fallback.urls[0].startsWith('https://raw.githubusercontent.com/ZhanJHE/dsh-plugins/main/market/index.json')
+  && fallback.urls[1].startsWith('https://zhanjhe.github.io/dsh-plugins/market/index.json'),
+'raw failure falls back to the official GitHub Pages index')
+check(fallbackStatus.data.update?.latest === '1.8.5' && fallbackStatus.data.update?.error === null,
+  'fallback index result is used')
+const clientSource = readFileSync(resolve(root, 'plugins/ck-control/client.js'), 'utf8')
+check((clientSource.match(/updateErrNetwork:/gu) ?? []).length === 2,
+  'network error message is localized in both languages')
 
 // A manual check bypasses the startup cache and re-reads GitHub.
 const manual = await fixture({ versions: ['1.8.5'], bundle: gitBundle })
@@ -182,7 +209,7 @@ check(blockedStatus.data.update?.blockedVersion === '1.8.5' && blockedStatus.dat
 const applied = await fixture({ versions: ['1.8.5'], bundle: gitBundle })
 const applyResult = await applied.post('apply')
 check(applied.updates.length === 1, 'apply calls updateBundle once')
-check(applied.updates[0][0] === '@local/ck-plugin-suite' && applied.updates[0][1] === '1.8.5', 'apply uses the remote version')
+check(applied.updates[0][0] === '@zhanjhe/dsh-plugins' && applied.updates[0][1] === '1.8.5', 'apply uses the remote version')
 check(applied.updates[0][2]?.spec === `git+https://github.com/ZhanJHE/dsh-plugins.git#${SHA}`, 'apply pins the exact commit')
 check(applyResult.data.application === 'applied' && applyResult.data.needsRestart === false, 'apply result is reported')
 
@@ -195,7 +222,7 @@ const failedUpdate = await fixture({
   updateResult: {
     from: '1.8.4', to: '1.8.5', step: 'install',
     result: {
-      changed: false, application: 'failed', stage: 'install', target: '@local/ck-plugin-suite',
+      changed: false, application: 'failed', stage: 'install', target: '@zhanjhe/dsh-plugins',
       error: { code: 'operation-error' },
     },
   },

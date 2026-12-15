@@ -73,29 +73,23 @@ function enabled(config, key) {
   return typeof value === 'boolean' ? value : DEFAULTS[key]
 }
 
-/** Services absent from this profile, read without throwing. */
-function missingServices(ctx, names) {
-  return (Array.isArray(names) ? names : []).filter(name => ctx.get(name, false) === undefined)
-}
-
 export function apply(ctx, config = {}) {
   // The package supports exactly one DSH version. DSH already enforces this
   // through engines.dsh; this second guard also covers an explicit exemption
   // when the runtime version can be read from the install directory.
   const dsh = dshVersionStatus(DSH_VERSION_AT_CREATION, ctx)
   if (dsh.compatible === false) {
-    throw new Error(`@local/ck-plugin-suite supports only DSH ${dsh.required}; running DSH is ${dsh.current}`)
+    throw new Error(`@zhanjhe/dsh-plugins supports only DSH ${dsh.required}; running DSH is ${dsh.current}`)
   }
   // Shared with ck-control through a context value, never through `inject`:
   // a diagnostic must not change activation.
   const loadErrors = new Map()
   for (const feature of FEATURE_MODULES) {
     if (!enabled(config, feature.flag)) continue
-    const missing = missingServices(ctx, feature.inject)
-    if (missing.length > 0) {
-      loadErrors.set(feature.id, { id: feature.id, reason: 'missing-service', detail: missing.join(', ') })
-      continue
-    }
+    // Never probe optional services synchronously here: providers such as
+    // mcpManager may activate later in the same cold start. Each child plugin
+    // declares its own inject list, so Cordis waits for those services and
+    // applies the feature when they become available.
     const fiber = ctx.plugin({
       name: feature.id,
       inject: feature.inject,

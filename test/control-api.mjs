@@ -41,7 +41,7 @@ globalThis.fetch = async () => ({
   text: async () => JSON.stringify({
     format: 1,
     plugins: [{
-      name: '@local/ck-plugin-suite',
+      name: '@zhanjhe/dsh-plugins',
       versions: [{
         version: '1.8.4',
         engines: { dsh: '0.3.0-rc.2' },
@@ -97,7 +97,7 @@ const ctx = {
       return { application: restartResult ? 'restart-required' : 'applied' }
     },
     async listBundles() {
-      return [{ name: '@local/ck-plugin-suite', version: '1.8.4', source: 'link:C:/test', update: undefined }]
+      return [{ name: '@zhanjhe/dsh-plugins', version: '1.8.4', source: 'link:C:/test', update: undefined }]
     },
     async updateBundle() {
       return { from: '1.8.4', to: '1.8.5', step: 'install', result: { application: 'applied' } }

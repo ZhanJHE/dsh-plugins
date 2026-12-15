@@ -62,9 +62,9 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 
 ## DSH 版本检查与包内更新
 
-选项面板的「DSH 版本」行显示当前 DSH 版本、唯一支持的版本和匹配结果。每个插件发布只绑定一个精确 DSH 版本，例如 0.5.1 只允许 DSH 0.3.0-rc.2。
+选项面板的「DSH 版本」行显示当前 DSH 版本、唯一支持的版本和匹配结果。每个插件发布只绑定一个精确 DSH 版本，例如 0.5.2 只允许 DSH 0.3.0-rc.2。
 
-「插件包更新」行在 DSH 启动、插件激活时自动读取一次本仓库 raw 上的 `market/index.json`；面板上的「检查 GitHub 更新」按钮可随时重新读取。只接受 `engines.dsh` 与本包唯一 DSH 版本相同的包版本，其它版本只提示不兼容。自动检查每个新版本只提醒一次，提醒记录保存在 `ck-plugin-suite` 行 config 的 `remindedVersions`（保留最近 20 条）；手动检查会重新显示已提醒的可用版本。
+「插件包更新」行在 DSH 启动、插件激活时自动读取一次 `market/index.json`。更新检查只信任两个固定地址：本仓库的 raw 索引和 GitHub Pages 镜像索引；raw 不可达时回退到 Pages，整体 8 秒超时。面板上的「检查 GitHub 更新」按钮可随时重新读取。网络失败与索引内容无效分别提示。只接受 `engines.dsh` 与本包唯一 DSH 版本相同的包版本，其它版本只提示不兼容。自动检查每个新版本只提醒一次，提醒记录保存在 `ck-plugin-suite` 行 config 的 `remindedVersions`（保留最近 20 条）；手动检查会重新显示已提醒的可用版本。
 
 - 本地目录链接安装：可以检查版本，但更新按钮不可用。要用一键更新，需先从 GitHub 固定 commit 安装本 bundle。
 - GitHub 固定 commit 安装：检查到匹配的新版本后，点「一键更新」调用 DSH 的更新服务并固定到该版本的 commit。更新结果可能需要重启 DSH 才生效。
@@ -91,7 +91,7 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 - `开发文档/`：模块结构、升级检查表、架构审计、测试基线、变更记录。[功能总览.md](开发文档/功能总览.md) 是全部功能的基线文档，功能协商与改动以它为准：先改文档，再改代码。
 - `test/`：结构检查、控制 API mock 与目录漂移检查。`npm test` 跑 smoke + researcher-preset + control-api + catalog + cache + audit + versions + inject + dsh-version + lifecycle + auto-update + 各子包分支测试（含 `skill-pack`、`mcp-pack`、`session-summary`、`agent-memory`）+ 技能包校验 + 合并 Client + 架构审计；可选入口 `npm run test:smoke`、`npm run test:api`、`npm run test:catalog`、`npm run test:parity`（parity 需要 DSH 提供 persistence 桥接，拿不到就报 UNVERIFIED）、`npm run skills:check`，审计入口为 `npm run audit` 与 `npm run audit:strict`。
 
-根包持有功能 Loader 行和研究员预设 Loader 行，也是唯一的 Client 入口（`id` 等于包名 `@local/ck-plugin-suite`）。11 个功能模块在 `plugins/*` 是源码组织单元，不是独立的 package 或 client；它们的 `package.json` 只保留审计与文档需要的字段，`dsh.client` 与 `exports["./client"]` 已移除。预设行同样不是子包，不在 `index.js` 装配或 `ck-control` 开关列表里。
+根包持有功能 Loader 行和研究员预设 Loader 行，也是唯一的 Client 入口（`id` 等于包名 `@zhanjhe/dsh-plugins`）。根包名是 npm 包名，`@zhanjhe` 对应 GitHub 账号 ZhanJHE 的小写作用域；`github:ZhanJHE/dsh-plugins#<commit>` 之类的字符串是安装来源。11 个功能模块在 `plugins/*` 是源码组织单元，不是独立的 package 或 client；它们的 `package.json` 只保留审计与文档需要的字段，`dsh.client` 与 `exports["./client"]` 已移除。预设行同样不是子包，不在 `index.js` 装配或 `ck-control` 开关列表里。
 
 ## 升级
 
@@ -99,6 +99,7 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
    从 0.4.x 升级到 0.5.0 时，丢弃的自定义 `subagent-model` 功能可能按其 sidecar 中的备份恢复官方允许模型列表；升级后请在 DSH 官方「插件 → 子智能体」页确认当前设置。旧文件 `$DSH_HOME/ck-plugin-suite/subagent-model.json` 可手工清理，升级不会自动删除它。
    从 0.5.0 升级到 0.5.1 时，`mcp-console` 的侧栏入口、`mcpConsole` 开关、`/mcp-console/api` 路由和凭据迁移逻辑已移除。插件不会删除已保存的 MCP 服务器配置、凭据库条目或 `$DSH_HOME/dsh-mcp-console-credentials-migrated.json`；旧 `mcp-manager.servers` 配置仍由 DSH MCP 管理器加载，但不会自动迁移或显示为官方 Connectors 页的 profile 服务器行，要改用该页管理需手工重建对应的 `@deepseek-ai/dsh-mcp-manager/server` 行。官方 Connectors 页来自实验性插件 `@deepseek-ai/dsh-client-ui-connectors`，默认未启用；打开「插件 → 实验性插件」启用「连接器」，或将该包加入 profile 的 `dsh.profile.bundles`。
    升级前请确认旧凭据迁移已成功（`$DSH_HOME/dsh-mcp-console-credentials-migrated.json` 存在且旧 env/headers 已替换为 `${credential:REF}`）。若此前迁移失败或从未执行（例如当时关闭了 `mcpConsole`），旧配置中的明文会原样保留且 0.5.1 不再自动重试；请先手工迁移到 DSH 凭据库或轮换相关密钥，再移除明文。
+   从 0.5.1 升级到 0.5.2：根包名由 `@local/ck-plugin-suite` 改为 `@zhanjhe/dsh-plugins`。旧版内置更新按旧包名查找市场索引，无法直接一键升级；请先在 DSH 插件页移除旧 bundle，再安装 0.5.2 的 GitHub 固定提交。功能配置存在 profile 的 `ck-plugin-suite` 行，`$DSH_HOME` 下的数据不受影响。
 2. 跑 `npm test` 与 `npm run audit`；`npm run test:parity` 只在宿主提供 persistence 桥接时执行，拿不到桥接时报 UNVERIFIED 不算回归。
 3. `npm run audit:strict` 是发布前的人工门禁：逐条确认欠账已整改，或写入带 `message`、`reason`、`expires` 的豁免并在 CHANGELOG 记账。
 4. 在 DSH 里确认 `ck-plugin-suite` 行已激活、`preset-researcher` 在模式列表中选择「研究员」并正常激活；10 个可切换开关可用。`ck-control` 是常驻控制面板，不可停用。

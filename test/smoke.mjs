@@ -22,7 +22,7 @@ const featureIdToFlag = Object.fromEntries(FEATURES.map(feature => [feature.id, 
 
 // 1. Root manifest is the single bundle: feature + preset rows, one Host entry, one client.
 const manifest = readJson('package.json')
-check(manifest.name === '@local/ck-plugin-suite', 'root package name')
+check(manifest.name === '@zhanjhe/dsh-plugins', 'root package name')
 check(manifest.dsh?.bundle?.patch === './cordis.patch.yml', 'root bundle patch')
 check(manifest.dsh?.client?.platform === 'web', 'root declares the merged web client')
 check(manifest.exports?.['./client'] === './client.js', 'root exports the merged client')
@@ -88,7 +88,7 @@ const pluginDirs = readdirSync(join(root, 'plugins'), { withFileTypes: true })
   .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
 check(pluginDirs.length === FEATURES.length, `feature module count: got ${pluginDirs.length}, contract ${FEATURES.length}`)
 const mergedClient = readText('client.js')
-check(mergedClient.includes("id: '@local/ck-plugin-suite'"), 'merged client factory id')
+check(mergedClient.includes("id: '@zhanjhe/dsh-plugins'"), 'merged client factory id')
 for (const dir of pluginDirs) {
   check(existsSync(join(root, 'plugins', dir, 'index.js')), `${dir}/index.js exists`)
 }

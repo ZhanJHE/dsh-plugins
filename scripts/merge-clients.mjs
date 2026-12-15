@@ -79,7 +79,7 @@ const header = `/**
  * exactly as they did when each file was a standalone factory.
  */
 window.__ModuleLoader__.load({
-  id: '@local/ck-plugin-suite',
+  id: '@zhanjhe/dsh-plugins',
   factory(require) {
     const modules = new Map()
 `

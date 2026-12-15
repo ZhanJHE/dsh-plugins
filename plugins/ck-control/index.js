@@ -20,11 +20,15 @@ const UPDATE_PATH = '/ck-suite/update'
 const BODY_LIMIT = 4096
 const BY_ID = new Map(MODULES.map(module => [module.id, module]))
 
-// The only remote source this bundle trusts for version discovery. It is a
-// fixed raw URL; no user-supplied URL and no registry fallback are accepted.
-const INDEX_URL = 'https://raw.githubusercontent.com/ZhanJHE/dsh-plugins/main/market/index.json'
+// Version discovery trusts only these official copies of the repository index.
+// A raw fetch can be blocked by a local resolver; GitHub Pages serves the same
+// main-branch file. No user-supplied URL or registry fallback is accepted.
+const INDEX_URLS = Object.freeze([
+  'https://raw.githubusercontent.com/ZhanJHE/dsh-plugins/main/market/index.json',
+  'https://zhanjhe.github.io/dsh-plugins/market/index.json',
+])
 const REPO_URL = 'https://github.com/ZhanJHE/dsh-plugins.git'
-const BUNDLE_NAME = '@local/ck-plugin-suite'
+const BUNDLE_NAME = '@zhanjhe/dsh-plugins'
 const BUNDLE_ID = 'ck-plugin-suite'
 const SETTINGS_NS = 'ck-control'
 const REMINDED_KEY = 'remindedVersions'
@@ -142,7 +146,44 @@ function readLatest(text) {
 function errorCode(error) {
   if (error?.name === 'AbortError') return 'timeout'
   if (Number.isInteger(error?.status)) return `http_${error.status}`
+  if (error instanceof TypeError) return 'network'
   return 'invalid_index'
+}
+
+/**
+ * Read and validate the remote index from the trusted official copies within
+ * one overall timeout. A transport, HTTP or format failure on one copy is
+ * retried on the next; the last failure is reported if all fail.
+ */
+async function fetchLatestIndex() {
+  let lastError
+  const deadline = Date.now() + CHECK_TIMEOUT_MS
+  for (const url of INDEX_URLS) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      lastError = Object.assign(new Error('index fetch timed out'), { name: 'AbortError' })
+      break
+    }
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), remaining)
+    try {
+      const response = await fetch(`${url}?t=${Date.now()}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      if (!response.ok) {
+        const error = new Error('index fetch failed')
+        error.status = response.status
+        throw error
+      }
+      return readLatest(await response.text())
+    } catch (error) {
+      lastError = error
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+  throw lastError ?? new Error('no index URL configured')
 }
 
 function reminderList(values) {
@@ -363,40 +404,25 @@ export function apply(ctx) {
       try {
         state.reminded = readReminders(ctx)
         await refreshInstalled()
-        const controller = new AbortController()
-        const timeout = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
-        try {
-          const response = await fetch(`${INDEX_URL}?t=${Date.now()}`, {
-            cache: 'no-store',
-            signal: controller.signal,
-          })
-          if (!response.ok) {
-            const error = new Error('index fetch failed')
-            error.status = response.status
-            throw error
-          }
-          const found = readLatest(await response.text())
-          const candidate = found.best !== null && isNewer(found.best.version, state.current) ? found.best : null
-          const blocked = found.blocked !== null && isNewer(found.blocked.version, state.current) ? found.blocked : null
-          state.blocked = blocked
-          if (candidate !== null && (manual || !state.reminded.has(candidate.version))) {
-            state.latest = candidate
-            if (!state.reminded.has(candidate.version)) {
-              try {
-                const persisted = await persistReminder(ctx, candidate.version)
-                state.reminded.add(candidate.version)
-                if (!persisted) console.warn('[ck-control] update reminder stays in memory for this activation')
-              } catch (error) {
-                console.warn('[ck-control] could not persist the update reminder:', error?.code ?? 'internal')
-              }
+        const found = await fetchLatestIndex()
+        const candidate = found.best !== null && isNewer(found.best.version, state.current) ? found.best : null
+        const blocked = found.blocked !== null && isNewer(found.blocked.version, state.current) ? found.blocked : null
+        state.blocked = blocked
+        if (candidate !== null && (manual || !state.reminded.has(candidate.version))) {
+          state.latest = candidate
+          if (!state.reminded.has(candidate.version)) {
+            try {
+              const persisted = await persistReminder(ctx, candidate.version)
+              state.reminded.add(candidate.version)
+              if (!persisted) console.warn('[ck-control] update reminder stays in memory for this activation')
+            } catch (error) {
+              console.warn('[ck-control] could not persist the update reminder:', error?.code ?? 'internal')
             }
-          } else {
-            state.latest = null
           }
-          state.error = null
-        } finally {
-          clearTimeout(timeout)
+        } else {
+          state.latest = null
         }
+        state.error = null
       } catch (error) {
         state.error = errorCode(error)
         console.warn('[ck-control] update check failed:', state.error)

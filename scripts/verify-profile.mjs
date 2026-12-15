@@ -52,9 +52,9 @@ check(add.status === 0, `plugin add exited ${add.status}: ${add.err.trim() || ad
 const dump = run(['--profile', 'web', '--dump-config'])
 check(dump.status === 0, `--dump-config exited ${dump.status}: ${dump.err.trim()}`)
 
-const layer = dump.out.includes('# == @local/ck-plugin-suite')
+const layer = dump.out.includes('# == @zhanjhe/dsh-plugins')
 check(dump.out.includes('@deepseek-ai/dsh-web-app'), 'composed config contains the Web application bundle')
-check(layer, 'composed config contains the @local/ck-plugin-suite layer')
+check(layer, 'composed config contains the @zhanjhe/dsh-plugins layer')
 check(dump.out.includes('id: ck-plugin-suite'), 'composed config contains the ck-plugin-suite row')
 check(dump.out.includes('id: preset-researcher'), 'composed config contains the preset-researcher row')
 check(dump.out.includes('@deepseek-ai/dsh-agent-preset'), 'composed config contains the preset declaration package')
@@ -62,7 +62,7 @@ check(dump.out.includes('id: researcher'), 'composed config contains the researc
 check(dump.out.includes('agentMemory: true'), 'composed config carries the agentMemory flag')
 
 check(
-  dump.out.includes('@local/ck-plugin-suite/index.js') || dump.out.includes('ck-plugin-suite/index.js'),
+  dump.out.includes('@zhanjhe/dsh-plugins/index.js') || dump.out.includes('ck-plugin-suite/index.js'),
   'the row name resolves to the installed package, not a repo-relative path',
 )
 
