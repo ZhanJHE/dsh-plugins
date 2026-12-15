@@ -28,11 +28,11 @@
       "versions": [
         {
           "version": "0.5.3",
-          "publishTimestamp": 1797330431,
+          "publishTimestamp": 1797330484,
           "source": {
             "type": "git",
             "url": "https://github.com/ZhanJHE/dsh-plugins.git",
-            "commit": "176fe1b9f0fd4dfdc9a77f638f7bb74c0675b441"
+            "commit": "be542e41ce95c90966295d3518848d911547fb67"
           },
           "engines": {
             "dsh": "0.3.0-rc.2"

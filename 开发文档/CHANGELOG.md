@@ -7,7 +7,7 @@
 - 修复 `shell.bottom` 单槽冲突：`plugins/token-usage/client.js` 对 single 槽位 `shell.bottom` 的注册从默认 priority 0 改为显式 priority 100，向官方 `experimental-inspector`（默认 priority 0）让位。两者同时启用时不再抛出 `single slot "shell.bottom" already has a registration at priority 0`，整个 Client bundle 也不会因此装配失败；未启用 Inspector 时 Token 底部状态条仍渲染，启用 Inspector 后其 Client 连接成功即占用底部槽位（面板未展开时底部为空），期间 Token 底部状态条不显示，Token 侧栏入口与主面板继续可用。`test/smoke.mjs` 增加非零 priority 与根 `client.js` 生成物回归断言。该问题来自本包对 single 槽位的假设与 Inspector 占用同优先级，不是 DSH 版本不兼容。
 - 架构契约升到 v21：功能 11→10、子包 11→10、可切换 10→9、Client 模块保持 7；根入口与各子包版本统一到 0.5.3，`engines.dsh` 仍为精确 `0.3.0-rc.2`。`test/inject.mjs` 去除对已删除 `mcp-pack` 的依赖，改为验证通用可选服务晚到和子插件 `apply` 失败上报；README、DETAIL、功能总览、升级检查表、模块结构与测试基线同步。
 - 本次验证：`npm test` 通过（smoke：`2 rows, 10 subpackages, 76 JS files checked`；`ARCH — 0 errors, 0 warnings, 3 waived (contract v21)`）；`npm run build:client` 输出 `merged 7 client modules into client.js (6128 lines)`；`npm run verify:pack` 为 499 个文件；`npm run verify:profile` 的临时 Web profile 安装与两行组合检查通过；`npm run version:sync` 把 10 个子包对齐到 0.5.3；`git diff --check` 通过。`npm run audit:strict` 保留 3 条既有 DATA-01 warning、0 errors（退出码 1），按基线接受。
-- 市场索引版本 0.5.3，T 与 M 发布流程同 0.5.2。
+- 根包与 10 个子包升到 0.5.3；正式发布提交 T 为 `be542e41ce95c90966295d3518848d911547fb67`，tag `v0.5.3` 指向 T；T 之后的发布元数据提交 M 把市场索引 `source.commit` 写为 T 的完整 40 位 SHA，`publishTimestamp` 为 2026-12-15 18:28:04（+08:00）。
 
 ## 0.5.2 — 修复启动与更新检查，统一包名与插件介绍（2026-12-15，架构契约保持 v20）
 
