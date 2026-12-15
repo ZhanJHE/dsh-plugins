@@ -13,7 +13,7 @@ const check = (ok, message) => { if (!ok) failures.push(message) }
 // Feature flags now live in the root row config, written through configEditor.
 const flags = {
   turnChime: true, promptQuickfill: true, tokenUsage: true,
-  skillsManager: true, mcpConsole: true, psInventory: true, openingInjections: true,
+  skillsManager: true, psInventory: true, openingInjections: true,
   ckControl: true,
 }
 const calls = []
@@ -33,7 +33,7 @@ let restartResult = false
 const capturedRoutes = []
 const ID_TO_KEY = {
   'turn-chime': 'turnChime', 'prompt-quickfill': 'promptQuickfill',
-  'token-usage': 'tokenUsage', 'skills-manager': 'skillsManager', 'mcp-console': 'mcpConsole',
+  'token-usage': 'tokenUsage', 'skills-manager': 'skillsManager',
   'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
 }
 globalThis.fetch = async () => ({

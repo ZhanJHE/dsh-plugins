@@ -28,11 +28,21 @@ for (const plugin of index.plugins ?? []) {
     const commit = item.source?.commit
     check(/^[0-9a-f]{40}$/u.test(commit ?? ''), `market index commit is a full SHA: ${commit}`)
     if (/^[0-9a-f]{40}$/u.test(commit ?? '')) {
+      let exists = false
       try {
-        const resolved = execFileSync('git', ['rev-parse', commit], { cwd: root, encoding: 'utf8' }).trim()
-        check(resolved === commit, `market index commit resolves locally: ${commit}`)
+        // `git rev-parse <40 hex>` echoes any syntactically valid SHA even when
+        // the object does not exist. Ask Git for the object itself instead.
+        execFileSync('git', ['cat-file', '-e', `${commit}^{commit}`], { cwd: root, encoding: 'utf8' })
+        exists = true
       } catch {
-        check(false, `market index commit resolves locally: ${commit}`)
+        check(false, `market index commit exists as a Git commit: ${commit}`)
+      }
+      if (exists) {
+        try {
+          execFileSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: root, encoding: 'utf8' })
+        } catch {
+          check(false, `market index commit is reachable from HEAD: ${commit}`)
+        }
       }
     }
   }

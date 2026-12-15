@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 19
+export const CONTRACT_VERSION = 20
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -102,7 +102,6 @@ export const FEATURES = Object.freeze([
   { id: 'prompt-quickfill', dir: 'prompt-quickfill', flag: 'promptQuickfill', default: true },
   { id: 'token-usage', dir: 'token-usage', flag: 'tokenUsage', default: true },
   { id: 'skills-manager', dir: 'skills-manager', flag: 'skillsManager', default: true },
-  { id: 'mcp-console', dir: 'mcp-console', flag: 'mcpConsole', default: true },
   { id: 'skill-pack', dir: 'skill-pack', flag: 'skillPack', default: true },
   { id: 'mcp-pack', dir: 'mcp-pack', flag: 'mcpPack', default: true },
   { id: 'ps-inventory', dir: 'ps-inventory', flag: 'psInventory', default: true },
@@ -137,10 +136,6 @@ export const SUBPACKAGES = Object.freeze([
   {
     id: 'skills-manager', dir: 'skills-manager', client: true, disabled: false, togglable: true,
     surfaces: ['skills service', 'settings namespace', 'webServer route', 'setEnabled frontmatter', 'desktopFiles/open Remote'],
-  },
-  {
-    id: 'mcp-console', dir: 'mcp-console', client: true, disabled: false, togglable: true,
-    surfaces: ['mcpManager service', 'settings namespace', 'credentials', 'webServer route', 'credential ref namespacing'],
   },
   {
     id: 'skill-pack', dir: 'skill-pack', client: false, disabled: false, togglable: true,

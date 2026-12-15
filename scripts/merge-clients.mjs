@@ -15,7 +15,6 @@ const MODULES = [
   ['promptQuickfill', 'plugins/prompt-quickfill/client.js'],
   ['tokenUsage', 'plugins/token-usage/client.js'],
   ['skillsManager', 'plugins/skills-manager/client.js'],
-  ['mcpConsole', 'plugins/mcp-console/client.js'],
   ['psInventory', 'plugins/ps-inventory/client.js'],
   ['openingInjections', 'plugins/opening-injections/client.js'],
   ['ckControl', 'plugins/ck-control/client.js'],
@@ -74,7 +73,7 @@ const rootInjectList = [
 
 const header = `/**
  * ZhanJH的插件包 — merged Client entry.
- * Generated from 8 functional client.js files by scripts/merge-clients.mjs.
+ * Generated from 7 functional client.js files by scripts/merge-clients.mjs.
  * Each module lives in its own IIFE so its const/let names never collide; the
  * root factory's require is passed through, so React and builtin modules resolve
  * exactly as they did when each file was a standalone factory.
@@ -91,7 +90,7 @@ const flagsBlock = `
     // (triggered by configEditor) makes both halves agree.
     const DEFAULT_FLAGS = {
       turnChime: true, promptQuickfill: true, tokenUsage: true, skillsManager: true,
-      mcpConsole: true, psInventory: true, openingInjections: true,
+      psInventory: true, openingInjections: true,
       ckControl: true,
     }
     function readFlags() {

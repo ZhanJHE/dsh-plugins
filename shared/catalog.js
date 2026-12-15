@@ -86,7 +86,7 @@ export const SERVICE_METHODS = Object.freeze({
   sessionPersistence: ['list', 'stat', 'open'],
   sessionQuery: ['listEvents', 'listSessions', 'readSession', 'readTitle'],
   skills: ['registerProvider'],
-  mcpManager: ['list', 'register', 'restart', 'probe'],
+  mcpManager: ['list', 'register'],
   tools: ['register'],
 })
 
@@ -108,7 +108,6 @@ export const TOUCHPOINTS = Object.freeze([
   { plugin: 'prompt-quickfill', surfaces: ['webServer route /dsh-prompt-quickfill', 'DSH_HOME preset JSON store', 'composer dock slot', 'shell.overlay slot', 'InputActions.setDraft'] },
   { plugin: 'turn-chime', surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'] },
   { plugin: 'skills-manager', surfaces: ['skills.list()', 'customSkillDirs settings', 'webServer route', 'desktopFiles/open Remote'] },
-  { plugin: 'mcp-console', surfaces: ['mcpManager Remote', 'settings revision', 'credential templates', 'webServer route', 'credentialRef'] },
   { plugin: 'skill-pack', surfaces: ['skills.registerProvider', 'BUNDLED_SKILL_RANK 600', 'skills/ pack root', 'frontmatter contract'] },
   { plugin: 'mcp-pack', surfaces: ['mcpManager.register', 'mcp/servers.json', 'credential templates'] },
   { plugin: 'ps-inventory', surfaces: ['PowerShell execFile / PATH', 'webServer route'] },

@@ -33,12 +33,6 @@ export const MODULES = Object.freeze([
     options: [],
   },
   {
-    id: 'mcp-console',
-    name: 'MCP 管理',
-    description: '查看 MCP 服务器状态，增删改配置，重启与探测连接。',
-    options: [],
-  },
-  {
     id: 'skill-pack',
     name: '仓库技能包',
     description: '把本仓库 skills/ 目录注册成技能：分组技能与 329 个叶子技能随包走，git pull 即更新。',

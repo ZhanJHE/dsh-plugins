@@ -40,7 +40,7 @@ try {
       check(false, `factory executes without throwing — ${error.message}`)
     }
     if (mod !== undefined) {
-      check((mod.inject ?? []).length >= 6, `factory inject has ${(mod.inject ?? []).length} services`)
+      check((mod.inject ?? []).length >= 5, `factory inject has ${(mod.inject ?? []).length} services`)
       check((mod.inject ?? []).includes('remote.desktopFiles'), 'factory injects remote.desktopFiles')
       check(!(mod.inject ?? []).includes('remote.session'), 'factory no longer injects remote.session')
       check(typeof mod.apply === 'function', 'factory exports apply')

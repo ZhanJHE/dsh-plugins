@@ -132,6 +132,25 @@ check(!existsSync(join(root, 'plugins', 'plugin-exporter')), 'plugin-exporter re
 // The custom subagent model override was removed in favor of the official DSH settings page.
 check(!existsSync(join(root, 'plugins', 'subagent-model')), 'custom subagent-model feature removed')
 check(!/^\s+subagentModel:\s*/mu.test(only?.block ?? ''), 'custom subagent-model flag removed')
+// The custom MCP management panel was removed in 0.5.1 in favor of DSH's connector UI.
+check(!existsSync(join(root, 'plugins', 'mcp-console')), 'custom mcp-console feature removed')
+check(!/^\s+mcpConsole:\s*/mu.test(only?.block ?? ''), 'custom mcpConsole flag removed')
+check(!rootIndex.includes('mcpConsole') && !rootIndex.includes('mcp-console'),
+  'root feature table has no mcp-console wiring')
+check(!control.includes('mcpConsole') && !control.includes("'mcp-console'"),
+  'control Host has no mcp-console mapping')
+check(!controlClient.includes('mcpConsole') && !controlClient.includes("'mcp-console'"),
+  'control Client has no mcp-console mapping')
+const removedMcpConsole = /mcp[-_]?console/iu
+for (const [label, source] of [
+  ['shared catalog', readText('shared/catalog.js')],
+  ['shared modules', readText('shared/modules.js')],
+  ['client merge script', readText('scripts/merge-clients.mjs')],
+  ['merged root client', mergedClient],
+  ['package scripts', JSON.stringify(manifest.scripts)],
+]) {
+  check(!removedMcpConsole.test(source), `${label} has no mcp-console residue`)
+}
 
 // 6b. Every control-panel module maps to a root config flag.
 const { MODULES } = await import(pathToFileURL(join(root, 'shared', 'modules.js')).href)
@@ -312,7 +331,7 @@ for (const file of pluginJs.filter(item => item.endsWith('client.js'))) {
   check(!/color\s*:\s*['"]#fff(?:f)?['"]/iu.test(code),
     `${file.replace(root, '.')} has no white text on the brand button`)
 }
-for (const dir of ['mcp-console', 'skills-manager']) {
+for (const dir of ['skills-manager']) {
   const code = stripComments(readText(`plugins/${dir}/client.js`))
   check(code.includes("minHeight: '18px'"),
     `${dir} keeps the status line height stable`)

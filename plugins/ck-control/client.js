@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
     const CONFIG_KEY_OF = {
       'turn-chime': 'turnChime', 'prompt-quickfill': 'promptQuickfill',
       'token-usage': 'tokenUsage',
-      'skills-manager': 'skillsManager', 'mcp-console': 'mcpConsole',
+      'skills-manager': 'skillsManager',
       'skill-pack': 'skillPack', 'mcp-pack': 'mcpPack',
       'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
       'session-summary': 'sessionSummary',
