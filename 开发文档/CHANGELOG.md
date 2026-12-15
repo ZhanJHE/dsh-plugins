@@ -6,7 +6,7 @@
 - 修复更新检查：`plugins/ck-control/index.js` 区分网络错误 `network` 与索引内容错误 `invalid_index`；依次尝试固定 raw 索引和 GitHub Pages 镜像索引，共用 8 秒总超时。客户端新增中英文网络错误提示，检查失败时不再同时显示「已是最新版本」。`test/auto-update.mjs` 覆盖网络错误、无效索引、raw 失败后回退 Pages 以及双语提示。
 - 根包 npm 名由 `@local/ck-plugin-suite` 改为 `@zhanjhe/dsh-plugins`，同步根入口错误文案、`architecture/contract.mjs` 的 `ROOT`、根 Client 模块 id、`cordis.patch.yml` 预设自引用、`plugins/ck-control` 更新目标、`market/index.json`、测试与文档。`@zhanjhe` 是符合 npm 命名规则的小写作用域，对应 GitHub 账号 ZhanJHE；GitHub 安装来源仍为 `github:ZhanJHE/dsh-plugins#<commit>`。旧版内置更新按旧包名查找索引，0.5.2 起需先从插件页移除旧 bundle 再安装新包；功能配置行 id `ck-plugin-suite` 和 `$DSH_HOME` 数据保留。
 - 精简插件介绍：`locale/zh.json`、`locale/en.json`、根清单与市场索引的描述改为一句功能概述；`docs/DETAIL.md` 改为 11 项功能表与研究模式简介，删除实现细节、迁移说明和架构叙述。README、功能总览、升级检查表、模块结构与测试基线同步新行为。
-- 根包与 11 个子包升到 0.5.2；`engines.dsh` 保持精确值 `0.3.0-rc.2`。市场索引版本 0.5.2，发布提交与回填流程同 0.5.1。
+- 根包与 11 个子包升到 0.5.2；`engines.dsh` 保持精确值 `0.3.0-rc.2`。正式发布提交 T 为 `147a7a8c3a54d7297ebb37bd19cf3b61ebd87a60`，tag `v0.5.2` 指向 T；T 之后的发布元数据提交 M 把市场索引 `source.commit` 写为 T 的完整 40 位 SHA，`publishTimestamp` 为 2026-12-15 17:38:50（+08:00）。
 - 本次验证：`npm test` 通过（smoke：`2 rows, 11 subpackages, 80 JS files checked`；`ARCH — 0 errors, 0 warnings, 3 waived (contract v20)`）；`npm run build:client` 输出 `merged 7 client modules into client.js (6122 lines)` 且重建前后一致；`npm run verify:pack` 为 505 个文件；`npm run verify:profile` 用全新临时目录完成 Web profile 安装与两行组合断言；`npm run version:sync` 把 11 个子包对齐到 0.5.2；`git diff --check` 通过。`npm run audit:strict` 保持 3 条既有 DATA-01 warning、0 errors，按基线接受。
 
 ## 0.5.1 — 移除 MCP 管理面板，改用官方 MCP 连接器（2026-12-15，架构契约 v20）
