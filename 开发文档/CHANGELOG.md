@@ -9,6 +9,7 @@
 - 新增 `bridge.js`/`events.js`/`cli-lib.js`/`cli.mjs` 与 `test/relay.mjs`，覆盖 queued/running/completed/failed 事件分析、回环端点校验、无 token/错误 token/浏览器 Origin 拒绝、响应不泄露 token 与非法输入。`remote-relay` 默认开启；启用时创建/复用中转会话、写端点描述和 `$DSH_HOME/ck-plugin-suite/bin/dsh-remote*` 启动器；停用清理端点。不修改 UU 端口映射，不依赖第三方桥接插件，不加邮件/Graph MCP。
 - 按用户追加要求把 `remoteRelay` 默认值从 false 改为 true（契约、根默认值、patch、ck-control `DEFAULTS`、合并 Client `DEFAULT_FLAGS` 与 scratch 校验同步）。桥的每次认证调用都刷新 `lastCliSeenAt`，CLI 停止轮询 5 秒后转为未连接；新增 `plugins/remote-relay/client.js`：侧栏常驻「远程中转」入口在有连接时显示绿色圆点，主面板提供启动器路径、连接状态与终端交流的只读镜像。Host 注册 DSH 鉴权路由 `GET /ck-suite/remote-relay`（`?status=1` 只回状态；`?after=` 增量返回最近 200 条 feed，含终端输入、助理回复、完成通知，游标失效时 `reset:true`），CLI token 不下发浏览器。
 - 同步架构契约 v23（Client 模块 7→8）、`cordis.patch.yml`、根入口与 ck-control Host/Client 映射、`scripts/merge-clients.mjs`、`shared/modules.js`、`shared/catalog.js`、README、功能总览（新增 §2.11，研究员预设改为 §2.12）、升级检查表与测试脚本；`host.mjs` 增加安全路由、连接心跳、事件流与不泄露 token 的接线断言。根包与 11 个子包版本升到 0.6.0，市场索引更新到 0.6.0 并标注 `engines.dsh: 0.3.0-rc.3`。
+- 根包与 11 个子包版本统一为 0.6.0；正式发布提交 T 为 `587d64a779be947086ff1369b77b65ace56de5b2`，tag `v0.6.0` 指向 T；T 之后的发布元数据提交 M 把市场索引 `source.commit` 写为 T 的完整 40 位 SHA，`publishTimestamp` 为 2026-12-17 00:04:55（+08:00）。本次验证：`npm test` 通过（`ARCH — 0 errors, 0 warnings, 3 waived (contract v23)`）；`npm run build:client` 输出 `merged 8 client modules into client.js (6464 lines)` 且无生成物差异；`npm run verify:pack` 为 509 个文件；`npm run verify:profile` 通过；`npm run audit:strict` 保持既有 3 项 DATA-01 waiver；`git diff --check` 通过。
 
 ## 0.5.3 — 移除仓库 MCP 包，修复 shell.bottom 单槽冲突（2026-12-15，架构契约 v21）
 
