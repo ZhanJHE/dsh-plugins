@@ -3,7 +3,7 @@
   "version": "0.5.3",
   "private": true,
   "type": "module",
-  "description": "ZhanJH 的 DSH 插件合集：10 项功能，其中 9 项可独立开关，另含研究员预设。",
+  "description": "ZhanJH 的 DSH 插件合集：11 项功能，其中 10 项可独立开关，另含研究员预设。",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ZhanJHE/dsh-plugins.git"
@@ -13,7 +13,7 @@
     "dsh": "0.3.0-rc.2"
   },
   "scripts": {
-    "test": "node test/smoke.mjs && node test/researcher-preset.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/cache.mjs && node test/audit.mjs && node test/versions.mjs && node test/inject.mjs && node test/dsh-version.mjs && node test/lifecycle.mjs && node test/auto-update.mjs && node plugins/prompt-quickfill/test/store.mjs && node plugins/token-usage/test/scan.mjs && node plugins/turn-chime/test/client-branches.mjs && node plugins/turn-chime/test/host-branches.mjs && node plugins/skills-manager/test/rewrite.mjs && node plugins/skill-pack/test/source.mjs && node plugins/skill-pack/test/wiring.mjs && node plugins/session-summary/test/summary.mjs && node plugins/session-summary/test/store.mjs && node plugins/session-summary/test/route.mjs && node plugins/agent-memory/test/store.mjs && node plugins/agent-memory/test/tool.mjs && node plugins/agent-memory/test/route.mjs && node plugins/agent-memory/test/wiring.mjs && node scripts/check-skills.mjs && node plugins/opening-injections/test/context.mjs && node plugins/opening-injections/test/system-prompt.mjs && node plugins/opening-injections/test/route.mjs && node plugins/ck-control/test/reminder-persistence.mjs && node test/merged-client.mjs && node audit/run.mjs",
+    "test": "node test/smoke.mjs && node test/researcher-preset.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/cache.mjs && node test/audit.mjs && node test/versions.mjs && node test/inject.mjs && node test/dsh-version.mjs && node test/lifecycle.mjs && node test/auto-update.mjs && node plugins/prompt-quickfill/test/store.mjs && node plugins/token-usage/test/scan.mjs && node plugins/turn-chime/test/client-branches.mjs && node plugins/turn-chime/test/host-branches.mjs && node plugins/skills-manager/test/rewrite.mjs && node plugins/skill-pack/test/source.mjs && node plugins/skill-pack/test/wiring.mjs && node plugins/session-summary/test/summary.mjs && node plugins/session-summary/test/store.mjs && node plugins/session-summary/test/route.mjs && node plugins/agent-memory/test/store.mjs && node plugins/agent-memory/test/tool.mjs && node plugins/agent-memory/test/route.mjs && node plugins/agent-memory/test/wiring.mjs && node plugins/remote-relay/test/relay.mjs && node plugins/remote-relay/test/host.mjs && node scripts/check-skills.mjs && node plugins/opening-injections/test/context.mjs && node plugins/opening-injections/test/system-prompt.mjs && node plugins/opening-injections/test/route.mjs && node plugins/ck-control/test/reminder-persistence.mjs && node test/merged-client.mjs && node audit/run.mjs",
     "version:sync": "node scripts/sync-versions.mjs",
     "audit": "node audit/run.mjs",
     "audit:strict": "node audit/run.mjs --strict",

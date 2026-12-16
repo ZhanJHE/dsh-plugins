@@ -72,7 +72,9 @@ const rootCtx = {
     return pending
   },
 }
-applyRoot(rootCtx, {})
+// This check exercises assembly, so enable every feature explicitly; the
+// remote-relay default is false and is covered by the smoke/patch checks.
+applyRoot(rootCtx, Object.fromEntries(FEATURES.map(feature => [feature.flag, true])))
 const lateFeature = rootSpecs.find(item => item.spec.inject.length > 0)
 check(rootSpecs.length === FEATURES.length, 'root registers every enabled feature')
 check(lateFeature !== undefined, 'a feature with service dependencies is registered before its provider exists')

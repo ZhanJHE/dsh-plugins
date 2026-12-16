@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 21
+export const CONTRACT_VERSION = 23
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -107,6 +107,7 @@ export const FEATURES = Object.freeze([
   { id: 'opening-injections', dir: 'opening-injections', flag: 'openingInjections', default: true },
   { id: 'session-summary', dir: 'session-summary', flag: 'sessionSummary', default: true },
   { id: 'agent-memory', dir: 'agent-memory', flag: 'agentMemory', default: true },
+  { id: 'remote-relay', dir: 'remote-relay', flag: 'remoteRelay', default: true },
   { id: 'ck-control', dir: 'ck-control', flag: 'ckControl', default: true },
 ])
 
@@ -161,6 +162,15 @@ export const SUBPACKAGES = Object.freeze([
     id: 'agent-memory', dir: 'agent-memory', client: false, disabled: false, togglable: true,
     surfaces: ['AGENTS.md managed block', 'DSH_HOME AGENTS.md path', 'shared ~/.agents/AGENTS.md budget',
       'memory tool registration', 'secure route /ck-suite/memory', 'tool result render contract'],
+  },
+  {
+    id: 'remote-relay', dir: 'remote-relay', client: true, disabled: false, togglable: true,
+    surfaces: ['sessionController list/create/rename/prompt', 'sessionQuery readSession/readTitle',
+      'workspaceRegistry.archivedSessionIds', 'agent/created and session/event listeners',
+      'per-agent tools.restrict/register and systemPrompt.section',
+      'loopback token bridge and DSH_HOME runtime files', 'UU remote terminal dsh-remote CLI',
+      'rpcId prompt request correlation', 'secure route /ck-suite/remote-relay',
+      'sidebar.panellist and main slots', 'CLI polling heartbeat (5s window)'],
   },
   {
     id: 'ck-control', dir: 'ck-control', client: true, disabled: false, togglable: false,

@@ -19,6 +19,7 @@ import { apply as applyPsInventory, inject as injectPsInventory } from './plugin
 import { apply as applyOpeningInjections, inject as injectOpeningInjections } from './plugins/opening-injections/index.js'
 import { apply as applySessionSummary, inject as injectSessionSummary } from './plugins/session-summary/index.js'
 import { apply as applyAgentMemory, inject as injectAgentMemory } from './plugins/agent-memory/index.js'
+import { apply as applyRemoteRelay, inject as injectRemoteRelay } from './plugins/remote-relay/index.js'
 import { apply as applyPanel, inject as injectPanel } from './plugins/ck-control/index.js'
 import { dshVersionStatus } from './shared/compat.js'
 import { DSH_VERSION_AT_CREATION } from './shared/catalog.js'
@@ -44,6 +45,7 @@ const DEFAULTS = Object.freeze({
   openingInjections: true,
   sessionSummary: true,
   agentMemory: true,
+  remoteRelay: true,
   ckControl: true,
 })
 
@@ -62,6 +64,7 @@ const FEATURE_MODULES = Object.freeze([
   { id: 'opening-injections', flag: 'openingInjections', inject: injectOpeningInjections, apply: applyOpeningInjections },
   { id: 'session-summary', flag: 'sessionSummary', inject: injectSessionSummary, apply: applySessionSummary },
   { id: 'agent-memory', flag: 'agentMemory', inject: injectAgentMemory, apply: applyAgentMemory },
+  { id: 'remote-relay', flag: 'remoteRelay', inject: injectRemoteRelay, apply: applyRemoteRelay },
   { id: 'ck-control', flag: 'ckControl', inject: injectPanel, apply: applyPanel },
 ])
 

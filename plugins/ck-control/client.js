@@ -31,6 +31,7 @@ window.__ModuleLoader__.load({
       'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
       'session-summary': 'sessionSummary',
       'agent-memory': 'agentMemory',
+      'remote-relay': 'remoteRelay',
     }
 
     const DICT = {

@@ -60,6 +60,7 @@ check(dump.out.includes('id: preset-researcher'), 'composed config contains the 
 check(dump.out.includes('@deepseek-ai/dsh-agent-preset'), 'composed config contains the preset declaration package')
 check(dump.out.includes('id: researcher'), 'composed config contains the researcher preset id')
 check(dump.out.includes('agentMemory: true'), 'composed config carries the agentMemory flag')
+check(dump.out.includes('remoteRelay: true'), 'composed config carries the default-on remoteRelay flag')
 
 check(
   dump.out.includes('@zhanjhe/dsh-plugins/index.js') || dump.out.includes('ck-plugin-suite/index.js'),

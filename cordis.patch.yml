@@ -19,6 +19,7 @@
         openingInjections: true
         sessionSummary: true
         agentMemory: true
+        remoteRelay: true
         ckControl: true
     - id: preset-researcher
       name: '@deepseek-ai/dsh-agent-preset'

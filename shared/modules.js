@@ -63,6 +63,12 @@ export const MODULES = Object.freeze([
     editor: 'agent-memory',
     options: [],
   },
+  {
+    id: 'remote-relay',
+    name: '远程中转',
+    description: '通过 UU远程终端里的 dsh-remote CLI 与本机 DSH 对话；侧栏有常驻入口与连接状态点，可只读查看终端交流；远程中转助理可调度所有非归档工作会话并接收完成通知。',
+    options: [],
+  },
 ])
 
 export function entryIdOf(id) {

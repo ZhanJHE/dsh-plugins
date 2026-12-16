@@ -47,6 +47,7 @@ const CONFIG_KEY_OF = Object.freeze({
   'opening-injections': 'openingInjections',
   'session-summary': 'sessionSummary',
   'agent-memory': 'agentMemory',
+  'remote-relay': 'remoteRelay',
 })
 
 const DEFAULTS = Object.freeze({
@@ -55,6 +56,7 @@ const DEFAULTS = Object.freeze({
   skillPack: true,
   sessionSummary: true,
   agentMemory: true,
+  remoteRelay: true,
 })
 
 function isFeatureEnabled(config, key) {

@@ -1,0 +1,7 @@
+{
+  "name": "@local/remote-relay",
+  "version": "0.5.3",
+  "private": true,
+  "type": "module",
+  "description": "Remote relay CLI bridge and cross-session relay Agent for DSH."
+}

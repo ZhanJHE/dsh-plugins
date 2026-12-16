@@ -17,6 +17,7 @@ const MODULES = [
   ['skillsManager', 'plugins/skills-manager/client.js'],
   ['psInventory', 'plugins/ps-inventory/client.js'],
   ['openingInjections', 'plugins/opening-injections/client.js'],
+  ['remoteRelay', 'plugins/remote-relay/client.js'],
   ['ckControl', 'plugins/ck-control/client.js'],
 ]
 
@@ -38,7 +39,7 @@ function extract(file) {
   if (injectIdx < 0) throw new Error(`no inject in ${file}`)
   const returnIdx = src.lastIndexOf('return {', injectIdx)
   if (returnIdx < bodyStart) throw new Error(`no export return in ${file}`)
-  const body = src.slice(bodyStart, returnIdx)
+  const body = src.slice(bodyStart, returnIdx).trimEnd()
   // Match the export object's closing brace by counting from the `{` after return.
   const openBrace = src.indexOf('{', returnIdx)
   let depth = 0, close = -1
@@ -73,7 +74,7 @@ const rootInjectList = [
 
 const header = `/**
  * ZhanJH的插件包 — merged Client entry.
- * Generated from 7 functional client.js files by scripts/merge-clients.mjs.
+ * Generated from ${MODULES.length} functional client.js files by scripts/merge-clients.mjs.
  * Each module lives in its own IIFE so its const/let names never collide; the
  * root factory's require is passed through, so React and builtin modules resolve
  * exactly as they did when each file was a standalone factory.
@@ -90,7 +91,7 @@ const flagsBlock = `
     // (triggered by configEditor) makes both halves agree.
     const DEFAULT_FLAGS = {
       turnChime: true, promptQuickfill: true, tokenUsage: true, skillsManager: true,
-      psInventory: true, openingInjections: true,
+      psInventory: true, openingInjections: true, remoteRelay: true,
       ckControl: true,
     }
     function readFlags() {
