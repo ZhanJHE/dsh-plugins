@@ -1,12 +1,14 @@
 # 变更记录
 
-## 0.6.0 开发中 — 远程中转 Agent 与 UI 入口（未发布，架构契约 v23）
+## 0.6.0 — 远程中转 Agent 与 UI 入口（2026-12-17，架构契约 v23）
 
+- 对接目标升级到 DSH `0.3.0-rc.3`：根 `package.json` 的 `engines.dsh`、`shared/catalog.js` 的 `DSH_VERSION_AT_CREATION` 与更新检查/版本测试夹具切到 rc3；根包与 11 个子包版本、市场索引统一到 0.6.0，市场条目标 rc3。
+- 按 DSH 0.3.0-rc.3 的升级指南复核：rc3 默认启用 `ui-cua`，Agent 自己的工具层会出现 `cua`/`cua_run_code`。`remote-relay` 现在为专用 Agent 安装只声明三个 `relay_*` 工具的独立工具根，并保留 `restrict({ allow: [] })` 与永久拒绝非 `relay_*` 调用的 `guard`；注入 `agents` 并在 `sessionController.create` 返回后补装工具、对已存在的 live Agent 补装，覆盖 `agent/created` 早于会话 ID 返回的时序。`test/smoke.mjs`、`test/control-api.mjs`、`plugins/ck-control/test/reminder-persistence.mjs` 的版本夹具同步；`plugins/remote-relay/test/host.mjs` 增加独立根与守卫断言。
 - 新增默认开启的功能 `remoteRelay` / `plugins/remote-relay`（功能与子包 10→11，可切换 9→10，Client 模块 7→8）：通过 UU远程终端运行逐行聊天 CLI，接入只监听 `127.0.0.1`、每次激活随机 bearer token 的本机桥，并调度专用「远程中转助理」会话。中转助理被限制为只能使用 `relay_list_sessions`、`relay_send_to_session`、`relay_wait_session` 三个工具；目标为所有非归档普通会话，排除子代理与助理自身（用户确认不需要白名单）。
 - 请求按 `sessionController.prompt` 的 `requestId` 持久化到 `user/message.source.rpcId`，等待匹配该请求进入的具体回合的 `turn/end`，超时不取消、不自动重发。回合完成后 Host 直接向 CLI 事件流发送完成通知；助理尚未亲自取回结果时还会收到明确标记的系统通知并由其转述（两种回传都允许，可能同时出现）。通知不成为新的用户指令，目标输出不作为指令。
 - 新增 `bridge.js`/`events.js`/`cli-lib.js`/`cli.mjs` 与 `test/relay.mjs`，覆盖 queued/running/completed/failed 事件分析、回环端点校验、无 token/错误 token/浏览器 Origin 拒绝、响应不泄露 token 与非法输入。`remote-relay` 默认开启；启用时创建/复用中转会话、写端点描述和 `$DSH_HOME/ck-plugin-suite/bin/dsh-remote*` 启动器；停用清理端点。不修改 UU 端口映射，不依赖第三方桥接插件，不加邮件/Graph MCP。
 - 按用户追加要求把 `remoteRelay` 默认值从 false 改为 true（契约、根默认值、patch、ck-control `DEFAULTS`、合并 Client `DEFAULT_FLAGS` 与 scratch 校验同步）。桥的每次认证调用都刷新 `lastCliSeenAt`，CLI 停止轮询 5 秒后转为未连接；新增 `plugins/remote-relay/client.js`：侧栏常驻「远程中转」入口在有连接时显示绿色圆点，主面板提供启动器路径、连接状态与终端交流的只读镜像。Host 注册 DSH 鉴权路由 `GET /ck-suite/remote-relay`（`?status=1` 只回状态；`?after=` 增量返回最近 200 条 feed，含终端输入、助理回复、完成通知，游标失效时 `reset:true`），CLI token 不下发浏览器。
-- 同步架构契约 v23（Client 模块 7→8）、`cordis.patch.yml`、根入口与 ck-control Host/Client 映射、`scripts/merge-clients.mjs`、`shared/modules.js`、`shared/catalog.js`、README、功能总览（新增 §2.11，研究员预设改为 §2.12）、升级检查表与测试脚本；`host.mjs` 增加安全路由、连接心跳、事件流与不泄露 token 的接线断言。包版本/市场索引仍为 0.5.3，待发布时统一切到 0.6.0 并生成新的发布元数据。
+- 同步架构契约 v23（Client 模块 7→8）、`cordis.patch.yml`、根入口与 ck-control Host/Client 映射、`scripts/merge-clients.mjs`、`shared/modules.js`、`shared/catalog.js`、README、功能总览（新增 §2.11，研究员预设改为 §2.12）、升级检查表与测试脚本；`host.mjs` 增加安全路由、连接心跳、事件流与不泄露 token 的接线断言。根包与 11 个子包版本升到 0.6.0，市场索引更新到 0.6.0 并标注 `engines.dsh: 0.3.0-rc.3`。
 
 ## 0.5.3 — 移除仓库 MCP 包，修复 shell.bottom 单槽冲突（2026-12-15，架构契约 v21）
 

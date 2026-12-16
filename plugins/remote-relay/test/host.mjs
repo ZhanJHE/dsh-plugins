@@ -119,6 +119,8 @@ try {
   // Trigger agent/created exactly as DSH does and inspect its agent-scoped world.
   const registered = new Map()
   const restrictions = []
+  const guards = []
+  let root = null
   const sections = []
   const scopedDisposers = []
   const agentCtx = {
@@ -130,6 +132,12 @@ try {
     tools: {
       restrict(filter) { restrictions.push(filter); return () => {} },
       register(definition) { registered.set(definition.name, definition); return () => {} },
+      guard(guard) { guards.push(guard); return () => {} },
+      setRoot(registry) {
+        root = registry
+        for (const tool of registry.getAll()) registered.set(tool.name, tool)
+        return () => { root = null; registered.clear() }
+      },
     },
     systemPrompt: { section(section) { sections.push(section); return () => {} } },
   }
@@ -138,6 +146,10 @@ try {
   }
   assert.deepEqual([...registered.keys()].sort(), ['relay_list_sessions', 'relay_send_to_session', 'relay_wait_session'])
   assert.deepEqual(restrictions, [{ allow: [] }])
+  assert.ok(root)
+  assert.equal(root.get('cua_run_code'), undefined)
+  assert.match(guards[0]({ name: 'cua_run_code' }), /拒绝/u)
+  assert.equal(guards[0]({ name: 'relay_send_to_session' }), undefined)
   assert.equal(sections[0].name, 'remote-relay:role')
 
   const exec = { signal: new AbortController().signal }

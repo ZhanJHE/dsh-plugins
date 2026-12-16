@@ -10,7 +10,7 @@
  * 本模块无 import、无副作用，引用不会改变运行时行为。
  */
 
-export const DSH_VERSION_AT_CREATION = '0.3.0-rc.2'
+export const DSH_VERSION_AT_CREATION = '0.3.0-rc.3'
 
 /** Client slot ids contributed to or consumed by this suite. */
 export const SLOTS = Object.freeze({

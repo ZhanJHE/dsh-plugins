@@ -4,7 +4,7 @@
 
 ## 启用
 
-功能默认开启（`remoteRelay: true`），无需额外配置；可在 DSH「插件包选项」中把它关掉。子插件依赖 `webServer`、`sessionController`、`sessionQuery`、`workspaceRegistry`、`tools` 和 `systemPrompt`。每次启用时：
+功能默认开启（`remoteRelay: true`），无需额外配置；可在 DSH「插件包选项」中把它关掉。子插件依赖 `webServer`、`sessionController`、`sessionQuery`、`workspaceRegistry`、`tools`、`systemPrompt` 和 `agents`。每次启用时：
 
 1. 在 `$DSH_HOME/ck-plugin-suite/bin/` 生成 `dsh-remote.cmd`（Windows）和 `dsh-remote`（POSIX）启动器；
 2. 在 `127.0.0.1` 的随机端口启动一个仅本机、需随机 bearer token 的桥；
@@ -34,7 +34,7 @@
 
 ## 助理能做什么
 
-远程中转助理只有三个工具，不能直接读文件、执行命令或运行其它 DSH 工具：
+远程中转助理只有三个工具，不能直接读文件、执行命令或运行其它 DSH 工具。DSH 0.3.0-rc.3 默认启用自动电脑操作后，Agent 自己的工具层会出现 `cua_run_code`；插件为该 Agent 使用独立的按 Agent 工具根，只声明下面三个 `relay_*` 工具，并对所有非 `relay_*` 调用保留永久拒绝守卫，因此 `cua_run_code` 不会暴露给远程模型：
 
 - `relay_list_sessions`：列出所有非归档的普通会话（排除子代理会话和助理自身），返回精确 `sessionId`、标题、运行状态、最近更新时间；
 - `relay_send_to_session`：把用户指令以普通 `user/message` 追加到目标会话的队列，返回 `requestId`；不会把旧回合或其它输入当成结果；
@@ -60,10 +60,10 @@
 
 - 桥只监听 `127.0.0.1`，每次启用随机生成 256 位 token；无 token、非回环来源或带浏览器 `Origin` 的请求被拒绝。`remote-relay-endpoint.json` 只给当前用户读取，日志不打印 token。浏览器侧栏走 DSH WebServer 的 `auth: 'required'` 路由，响应中的交流内容不包含 token。
 - 不通过 UU 端口映射、隧道或 `0.0.0.0` 暴露；不需要安装第三方桥接插件。
-- 远程消息以普通用户消息进入目标会话，仍受该会话原有的权限、工具和沙箱约束。中转助理被限制为只能使用三个 `relay_*` 工具。
+- 远程消息以普通用户消息进入目标会话，仍受该会话原有的权限、工具和沙箱约束。中转助理使用只声明三个 `relay_*` 工具（`relay_list_sessions`、`relay_send_to_session`、`relay_wait_session`）的独立工具根，并保留永久拒绝其它工具调用的 `guard`；`restrict({ allow: [] })` 与其共同作为边界。
 - 目标范围是所有非归档普通会话（`origin !== 'subagent'`），排除助理自身。会话归档后立即从工具列表中消失并被拒绝投递。
 - 不支持附件；CLI 只请求本机回环地址。所有完成/结果摘要只保存在本次运行内存中；杀进程或 DSH 重启后，未完成的 requestId 不保证能继续被等待，但中转会话本身和 DSH 会话日志仍是持久化的。
 
 ## 开发与测试
 
-运行 `node plugins/remote-relay/test/relay.mjs` 与 `node plugins/remote-relay/test/host.mjs`。事件分析覆盖 queued / running / completed / failed；桥测试覆盖无 token、错误 token、跨站 Origin、非法输入和响应不泄露 token；Host 测试还覆盖认证 UI 路由、连接心跳、只读事件流、三个 agent 专属工具和完成通知分流。
+运行 `node plugins/remote-relay/test/relay.mjs` 与 `node plugins/remote-relay/test/host.mjs`。事件分析覆盖 queued / running / completed / failed；桥测试覆盖无 token、错误 token、跨站 Origin、非法输入和响应不泄露 token；Host 测试还覆盖认证 UI 路由、连接心跳、只读事件流、独立工具根下三个 agent 专属工具（`cua_run_code` 不可见且被守卫拒绝）和完成通知分流。

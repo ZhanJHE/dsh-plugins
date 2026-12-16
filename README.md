@@ -25,7 +25,7 @@
 | `plugins/remote-relay` | `remote-relay` | 新增 | 远程中转：UU远程终端里的逐行 CLI、本机 token 桥和调度非归档工作会话的专用助理 Agent；侧栏有常驻入口、连接状态点与只读交流面板 |
 | `plugins/ck-control` | `ck-control` | 新增 | 侧栏入口与逐个子包开关 |
 
-当前 11 个功能默认全开。`ck-control` 常驻、不可停用；其余 10 项都可切换：在侧栏面板关闭，或把 `config` 里对应的 flag 改成 `false`。`remote-relay` 在左侧栏提供常驻「远程中转」入口：远程终端有连接时显示绿色状态点，点击可只读查看终端交流；用法、端点文件与安全边界见 [plugins/remote-relay/README.md](plugins/remote-relay/README.md)。表格里的「迁移前状态」列记录的是合并前的独立 bundle 状态，不是当前默认值。模型浏览器（model-selector-bigger）与模型快捷项（model-quickpick）已在 0.3.0 移除。本包自定义的子代理模型指定功能已在 0.5.0 移除；子智能体的递归深度、并发数量、默认模型和允许模型设置请使用 DSH 0.3 官方「插件 → 子智能体」页。MCP 管理（`mcp-console`）已在 0.5.1 移除，仓库 MCP 包（`mcp-pack`）已在 0.5.3 移除；MCP 服务器统一由 DSH 0.3.0-rc.2 官方 Connectors 页的 profile 服务器行管理。该页来自实验性插件 `@deepseek-ai/dsh-client-ui-connectors`，默认未启用，可在「插件 → 实验性插件」启用，或把包加入 profile 的 `dsh.profile.bundles`；它管理 profile 中的 `@deepseek-ai/dsh-mcp-manager/server` 行，不列出旧 `mcp-manager.servers` 设置条目。
+当前 11 个功能默认全开。`ck-control` 常驻、不可停用；其余 10 项都可切换：在侧栏面板关闭，或把 `config` 里对应的 flag 改成 `false`。`remote-relay` 在左侧栏提供常驻「远程中转」入口：远程终端有连接时显示绿色状态点，点击可只读查看终端交流；用法、端点文件与安全边界见 [plugins/remote-relay/README.md](plugins/remote-relay/README.md)。表格里的「迁移前状态」列记录的是合并前的独立 bundle 状态，不是当前默认值。模型浏览器（model-selector-bigger）与模型快捷项（model-quickpick）已在 0.3.0 移除。本包自定义的子代理模型指定功能已在 0.5.0 移除；子智能体的递归深度、并发数量、默认模型和允许模型设置请使用 DSH 0.3 官方「插件 → 子智能体」页。MCP 管理（`mcp-console`）已在 0.5.1 移除，仓库 MCP 包（`mcp-pack`）已在 0.5.3 移除；MCP 服务器统一由 DSH 0.3.0-rc.3 官方 Connectors 页的 profile 服务器行管理。该页来自实验性插件 `@deepseek-ai/dsh-client-ui-connectors`，默认未启用，可在「插件 → 实验性插件」启用，或把包加入 profile 的 `dsh.profile.bundles`；它管理 profile 中的 `@deepseek-ai/dsh-mcp-manager/server` 行，不列出旧 `mcp-manager.servers` 设置条目。
 
 另有随同一个 bundle 安装的**研究员 Agent 预设**（Loader 行 `preset-researcher`，`id: researcher`）。它不是子包，不计入 11 个功能，不进入功能开关表；安装后在 DSH 模式列表中选择「研究员」即可使用。预设要求每个实质研究阶段先给计划并等待确认，强调论文全文证据、研究资源只读和外部内容不可信，并把入口技能 `presets/researcher/skills/researcher-guide/SKILL.md` 只挂在研究员模式内。详见 [开发文档/功能总览.md](开发文档/功能总览.md) §2.12。
 
@@ -42,7 +42,7 @@
 
 在 DSH 的 **Plugins** 页选择 **Add plugin**，指向本仓库根目录（相对路径 `.`，即 `cordis.patch.yml` 所在目录）。
 
-本版只对接 DSH `0.3.0-rc.2`，`engines.dsh` 使用精确版本而不是范围。DSH 在安装或激活时会检查这个版本并拒绝其它版本；根插件在能读取运行时版本时还会再次核对。安装后功能行和研究员预设行一起加载；预设行激活失败时，功能行不受影响，诊断会留在 DSH 的模式/插件列表中。
+本版 0.6.0 只对接 DSH `0.3.0-rc.3`，`engines.dsh` 使用精确版本而不是范围。历史 0.5.3 只对接 `0.3.0-rc.2`。DSH 在安装或激活时会检查这个版本并拒绝其它版本；根插件在能读取运行时版本时还会再次核对。安装后功能行和研究员预设行一起加载；预设行激活失败时，功能行不受影响，诊断会留在 DSH 的模式/插件列表中。
 
 安装前先停用并卸载迁移前的 `@local/*` bundle（含已移除功能对应的旧包）。两个来源同时启用会让 Client 模块图因重复包名失败。卸载命令在 DSH profile 目录执行：
 
@@ -62,7 +62,7 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 
 ## DSH 版本检查与包内更新
 
-选项面板的「DSH 版本」行显示当前 DSH 版本、唯一支持的版本和匹配结果。每个插件发布只绑定一个精确 DSH 版本，例如 0.5.3 只允许 DSH 0.3.0-rc.2。
+选项面板的「DSH 版本」行显示当前 DSH 版本、唯一支持的版本和匹配结果。每个插件发布只绑定一个精确 DSH 版本：0.5.3 只允许 DSH 0.3.0-rc.2，本版 0.6.0 只允许 DSH 0.3.0-rc.3。
 
 「插件包更新」行在 DSH 启动、插件激活时自动读取一次 `market/index.json`。更新检查只信任两个固定地址：本仓库的 raw 索引和 GitHub Pages 镜像索引；raw 不可达时回退到 Pages，整体 8 秒超时。面板上的「检查 GitHub 更新」按钮可随时重新读取。网络失败与索引内容无效分别提示。只接受 `engines.dsh` 与本包唯一 DSH 版本相同的包版本，其它版本只提示不兼容。自动检查每个新版本只提醒一次，提醒记录保存在 `ck-plugin-suite` 行 config 的 `remindedVersions`（保留最近 20 条）；手动检查会重新显示已提醒的可用版本。
 
@@ -101,6 +101,7 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
    升级前请确认旧凭据迁移已成功（`$DSH_HOME/dsh-mcp-console-credentials-migrated.json` 存在且旧 env/headers 已替换为 `${credential:REF}`）。若此前迁移失败或从未执行（例如当时关闭了 `mcpConsole`），旧配置中的明文会原样保留且 0.5.1 不再自动重试；请先手工迁移到 DSH 凭据库或轮换相关密钥，再移除明文。
    从 0.5.1 升级到 0.5.2：根包名由 `@local/ck-plugin-suite` 改为 `@zhanjhe/dsh-plugins`。旧版内置更新按旧包名查找市场索引，无法直接一键升级；请先在 DSH 插件页移除旧 bundle，再安装 0.5.2 的 GitHub 固定提交。功能配置存在 profile 的 `ck-plugin-suite` 行，`$DSH_HOME` 下的数据不受影响。
    从 0.5.2 升级到 0.5.3：移除仓库 MCP 包（`mcp-pack`）、`mcpPack` 开关与 `mcp/servers.json` 目录；本包不再调用 `mcpManager.register()`。若旧版仍在运行，先在「插件包选项」关闭「仓库 MCP 包」（或在 `ck-plugin-suite` 行把 `mcpPack` 设为 `false`）以卸载旧插件注册，再在官方 Connectors 页按原配置建立同名 profile 服务器行并确认可用；否则旧注册占用同名会让新行激活失败。升级完成后再删除 `mcpPack` 配置键、旧目录文件和 `mcp/servers.local.json`。
+   从 0.5.3 升级到 0.6.0：先把 DSH 升级到 `0.3.0-rc.3`；0.6.0 只对接 rc3。新增默认开启的 `remoteRelay`（远程中转）功能，侧栏出现「远程中转」入口；首次连接会创建专用中转会话，按 [plugins/remote-relay/README.md](plugins/remote-relay/README.md) 在 UU远程终端运行 `$DSH_HOME/ck-plugin-suite/bin/dsh-remote.cmd`。rc3 默认启用的自动电脑操作工具不会暴露给该中转助理：它通过独立工具根只声明三个 `relay_*` 工具并保留永久拒绝守卫。其它功能与数据保留。
 2. 跑 `npm test` 与 `npm run audit`；`npm run test:parity` 只在宿主提供 persistence 桥接时执行，拿不到桥接时报 UNVERIFIED 不算回归。
 3. `npm run audit:strict` 是发布前的人工门禁：逐条确认欠账已整改，或写入带 `message`、`reason`、`expires` 的豁免并在 CHANGELOG 记账。
 4. 在 DSH 里确认 `ck-plugin-suite` 行已激活、`preset-researcher` 在模式列表中选择「研究员」并正常激活；10 个可切换开关可用。`remote-relay` 默认开启，可从侧栏「远程中转」查看连接提示与终端交流，按其 README 从 UU远程终端启动 CLI。`ck-control` 是常驻控制面板，不可停用。

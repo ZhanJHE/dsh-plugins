@@ -16,7 +16,7 @@ import { registerSecureRoute, sendFailure, sendJson, STATUS_BY_CODE } from '../.
 import { startBridge } from './bridge.js'
 import { analyzeRequest, contentText } from './events.js'
 
-export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceRegistry', 'tools', 'systemPrompt']
+export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceRegistry', 'tools', 'systemPrompt', 'agents']
 
 const RELAY_TITLE = '远程中转助理'
 export const REMOTE_UI_PATH = '/ck-suite/remote-relay'
@@ -29,7 +29,7 @@ const MAX_PENDING = 200
 const FEED_TEXT_CHARS = 8000
 const RELAY_PROMPT = [
   '你是 DSH 的「远程中转助理」，是远程用户与普通 DSH 工作会话之间的自然语言中转。',
-  '用户的消息来自一个本机命令行聊天窗口。你只拥有远程中转工具，不直接执行工作会话的文件、命令或其它工具。',
+  '用户的消息来自一个本机命令行聊天窗口。你只能使用 relay_list_sessions、relay_send_to_session、relay_wait_session 三个远程中转工具；任何其它工具调用都会被永久拒绝，不要调用，也不直接执行工作会话的文件、命令或其它工具。',
   '用户要了解或安排工作时：先用 relay_list_sessions 查看所有可用的非归档普通会话，按标题、运行状态和最近活动选择目标。',
   '目标不明确或可能发错会话时，先向用户确认；确认后用 relay_send_to_session 把用户的指令原样、清楚地交给目标会话。',
   '不要凭空声称目标会话已经完成；用 relay_wait_session 等待并读取结果，或根据系统完成通知向用户汇报。可以等待较短时间后先告知仍在运行，再在完成通知到达时汇报。',
@@ -229,6 +229,8 @@ export function apply(ctx) {
           ? listed.items.find(item => item?.sessionId === relaySessionId)
           : undefined
         if (existing && existing.origin !== 'subagent' && !archiveIds().has(relaySessionId)) {
+          const live = ctx.agents?.get?.(relaySessionId)
+          if (live) installRelayAgent(live)
           return relaySessionId
         }
       }
@@ -239,6 +241,10 @@ export function apply(ctx) {
       relaySessionId = created.sessionId
       mkdirSync(paths.dir, { recursive: true })
       writeRelayState(paths.state, relaySessionId)
+      // DSH emits agent/created before sessionController.create returns the
+      // new id. Install on the now-live Agent as well as through future events.
+      const live = ctx.agents?.get?.(relaySessionId)
+      if (live) installRelayAgent(live)
       try {
         await ctx.sessionController.rename({ sessionId: relaySessionId, title: RELAY_TITLE })
       } catch (error) {
@@ -473,6 +479,20 @@ export function apply(ctx) {
   }
   const relayTools = [listTool, sendTool, waitTool]
 
+  const createRelayToolRoot = tools => {
+    const entries = new Map(tools.map(tool => [tool.name, tool]))
+    return {
+      register(tool) {
+        if (entries.has(tool.name)) throw new Error(`duplicate relay tool "${tool.name}"`)
+        entries.set(tool.name, tool)
+        return () => { entries.delete(tool.name) }
+      },
+      include() { return () => {} },
+      get(name) { return entries.get(name) },
+      getAll() { return [...entries.values()] },
+    }
+  }
+
   const installRelayAgent = agent => {
     if (!agent || installedAgents.has(agent)) return
     const scoped = agent.ctx
@@ -484,7 +504,30 @@ export function apply(ctx) {
         } catch (error) {
           console.error('[remote-relay] restrict failed:', error?.message ?? error)
         }
-        for (const tool of relayTools) disposers.push(scoped.tools.register(tool))
+        // CUA registers cua_run_code in the Agent's own tool layer. Restriction
+        // alone cannot hide that own contribution, so declare only relay_* in
+        // this Agent's dedicated root and keep a permanent guard as fallback.
+        const allowedTools = new Set(relayTools.map(tool => tool.name))
+        try {
+          disposers.push(scoped.tools.guard(execution =>
+            allowedTools.has(execution?.name)
+              ? undefined
+              : `远程助理只允许使用 relay_* 工具，已拒绝工具：${String(execution?.name ?? 'unknown')}`))
+        } catch (error) {
+          console.error('[remote-relay] guard failed:', error?.message ?? error)
+        }
+        let dedicatedRoot = false
+        try {
+          if (typeof scoped.tools.setRoot === 'function') {
+            disposers.push(scoped.tools.setRoot(createRelayToolRoot(relayTools)))
+            dedicatedRoot = true
+          }
+        } catch (error) {
+          console.error('[remote-relay] dedicated tool root failed, using scoped registration:', error?.message ?? error)
+        }
+        if (!dedicatedRoot) {
+          for (const tool of relayTools) disposers.push(scoped.tools.register(tool))
+        }
         disposers.push(scoped.systemPrompt.section({
           name: 'remote-relay:role',
           order: 140,
@@ -507,6 +550,13 @@ export function apply(ctx) {
     const agent = payload?.agent
     if (agent && relaySessionId && agent.id === relaySessionId) installRelayAgent(agent)
   }), 'remote-relay: agent/created')
+
+  // A hot-reloaded plugin finds its already-live relay Agent here; no new
+  // agent/created event fires for it.
+  if (relaySessionId) {
+    const live = ctx.agents?.get?.(relaySessionId)
+    if (live) installRelayAgent(live)
+  }
 
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     if (!session || !event) return
