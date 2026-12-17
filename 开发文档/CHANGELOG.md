@@ -8,6 +8,7 @@
 - 测试同步：`smoke` 断言根清单没有 `engines.dsh`/DSH peer 门禁、两份详情文档均为单行示例图且图片随包，市场条目带 `recommendedDsh`；`dsh-version` 断言推荐不一致时根入口仍装配；`auto-update` 断言推荐版本不同不阻止提供与执行更新，旧 `engines` 字段仍可被新更新器读取；`control-api` 改查 `recommendedDshVersion`。
 - 研究员模式复核：用本地包在 DSH 0.3.0-rc.3 的 `sdk-preset` 临时 profile 中选择 `researcher` 预设，系统消息包含完整研究员 persona，`request/header` 组装出 23 个工具，包括 `skill`、文件、终端、Web、子代理与提问工具，未启用研究员禁止的工具（计划、目标、工作流、插件管理、result-pruner、memory）；研究员入口技能挂载和原有结构测试通过。临时环境无模型凭据，真实模型回合在 AUTH 401 停止，本轮未验证在线回答内容。
 - 根包与 11 个子包版本统一到 0.6.1；`package.json`、`market/index.json`、文档和测试夹具同步；架构契约保持 v23。研究员预设、功能模块与依赖列表不变。
+- 根包与 11 个子包版本统一为 0.6.1；正式发布提交 T 为 `b7e79a01cd82dfe804ddfcd58c0b27707512d6e5`，tag `v0.6.1` 指向 T；T 之后的发布元数据提交 M 把市场索引 `source.commit` 写为 T 的完整 40 位 SHA，`publishTimestamp` 为 2026-12-17 18:49:43（+08:00）。本次验证：`npm test` 通过（`ARCH — 0 errors, 0 warnings, 3 waived (contract v23)`）；`npm run build:client` 输出 `merged 8 client modules into client.js (6465 lines)`；`npm run verify:pack` 为 510 个文件；`npm run verify:profile` 通过；`npm run audit:strict` 保持既有 3 条 DATA-01 警告；`git diff --check` 通过。
 
 ## 0.6.0 — 远程中转 Agent 与 UI 入口（2026-12-17，架构契约 v23）
 
