@@ -16,8 +16,8 @@
         "zh": "ZhanJH的插件包"
       },
       "description": {
-        "en": "Eleven DSH features, ten independently switchable, plus the Researcher preset.",
-        "zh": "11 项 DSH 功能，其中 10 项可独立开关，另含研究员预设。"
+        "en": "Plugin suite for DeepSeek Harness: 11 DSH features (10 independently switchable) plus the Researcher preset. The sidebar Plugin Suite Options panel manages feature switches, settings, advisory DSH version guidance, and GitHub update checks; it bundles chimes, quick prompts, token usage, skill management, a repository skill pack, PowerShell inventory, context insights, session summaries, agent memory, and remote relay. The Researcher preset emphasizes plan-first work, full-text evidence, and traceable citations.",
+        "zh": "面向 DeepSeek Harness 的插件合集：11 项 DSH 功能（10 项可独立开关），另含研究员预设。侧栏「插件包选项」集中管理功能开关、设置、DSH 版本建议和 GitHub 更新检查；包含提示音、快捷提示词、Token 用量、技能管理、技能包、PowerShell 环境清单、上下文洞察、会话摘要、智能体记忆与远程中转。研究员预设强调先计划后执行、全文证据与可追溯引用。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJDSyBwbHVnaW4gc3VpdGUiPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJiZyIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiMxYjJhNGEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMGQxNDI2Ii8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHJ4PSIxNCIgZmlsbD0idXJsKCNiZykiIHN0cm9rZT0iIzRmN2NmZiIgc3Ryb2tlLXdpZHRoPSIyIi8+CiAgPHBhdGggZD0iTTQzIDIwYTE1IDE1IDAgMSAwIDAgMjQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI2IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzQgMjV2MTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzdlZTBjMCIgc3Ryb2tlLXdpZHRoPSI2IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSI0NyIgY3k9IjQ0IiByPSI0IiBmaWxsPSIjZmZjZTZiIi8+Cjwvc3ZnPgo=",
       "author": "ZhanJH",
@@ -27,16 +27,17 @@
       },
       "versions": [
         {
-          "version": "0.6.0",
-          "publishTimestamp": 1797437095,
+          "version": "0.6.1",
+          "publishTimestamp": 1797505400,
           "source": {
             "type": "git",
             "url": "https://github.com/ZhanJHE/dsh-plugins.git",
-            "commit": "587d64a779be947086ff1369b77b65ace56de5b2"
+            "commit": "33b34eb7760258d869f30f2f13e4863e3290ae25"
           },
           "engines": {
             "dsh": "0.3.0-rc.3"
-          }
+          },
+          "recommendedDsh": "0.3.0-rc.3"
         }
       ]
     }

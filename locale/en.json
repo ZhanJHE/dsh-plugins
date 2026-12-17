@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "ZhanJH plugin suite",
-    "description": "Eleven DSH features, ten independently switchable, plus the Researcher preset.",
+    "description": "Plugin suite for DeepSeek Harness: 11 DSH features (10 independently switchable) plus the Researcher preset. The sidebar Plugin Suite Options panel manages feature switches, settings, advisory DSH version guidance, and GitHub update checks; it bundles chimes, quick prompts, token usage, skill management, a repository skill pack, PowerShell inventory, context insights, session summaries, agent memory, and remote relay. The Researcher preset emphasizes plan-first work, full-text evidence, and traceable citations.",
     "detail": "docs/DETAIL.md"
   }
 }

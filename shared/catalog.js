@@ -10,7 +10,11 @@
  * 本模块无 import、无副作用，引用不会改变运行时行为。
  */
 
-export const DSH_VERSION_AT_CREATION = '0.3.0-rc.3'
+/** DSH version this build is tested against; used for recommendations only. */
+export const RECOMMENDED_DSH_VERSION = '0.3.0-rc.3'
+
+/** Backward-compatible alias for older tests/imports; not an install gate. */
+export const DSH_VERSION_AT_CREATION = RECOMMENDED_DSH_VERSION
 
 /** Client slot ids contributed to or consumed by this suite. */
 export const SLOTS = Object.freeze({

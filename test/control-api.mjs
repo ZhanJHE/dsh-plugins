@@ -160,7 +160,7 @@ check(list.data.modules?.find(m => m.id === 'turn-chime')?.enabled === true, 'GE
 check(list.data.update?.current === '1.8.4', 'GET reports the installed version')
 check(list.data.update?.sourceKind === 'link', 'GET reports the local-link install')
 check(list.data.update?.latest === null, 'no newer version is advertised by the mocked index')
-check(list.data.update?.requiredDshVersion === '0.3.0-rc.3', 'GET reports the single supported DSH version')
+check(list.data.update?.recommendedDshVersion === '0.3.0-rc.3', 'GET reports the recommended DSH version')
 
 const set = new MockReq(JSON.stringify({ id: 'turn-chime', enabled: false }), {}, 'POST')
 const pending = call(set)

@@ -38,6 +38,8 @@ for (const prefix of prefixes) {
 
 check(files.some(file => /^locale\/[^/]+\.json$/u.test(file)), 'packed files include a locale JSON')
 check(files.some(file => entryPath(file, 'docs/DETAIL.md')), 'packed files include docs/DETAIL.md')
+check(files.some(file => entryPath(file, 'docs/DETAIL.zh.md')), 'packed files include docs/DETAIL.zh.md')
+check(files.some(file => entryPath(file, 'docs/preview.svg')), 'packed files include docs/preview.svg')
 
 function entryPath(file, target) {
   return file === target

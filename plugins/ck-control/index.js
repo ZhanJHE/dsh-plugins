@@ -11,7 +11,7 @@
 import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 import { entryIdOf, MODULES } from '../../shared/modules.js'
 import { dshVersionStatus } from '../../shared/compat.js'
-import { DSH_VERSION_AT_CREATION } from '../../shared/catalog.js'
+import { RECOMMENDED_DSH_VERSION } from '../../shared/catalog.js'
 
 export const inject = ['webServer', 'pluginManager', 'settings', 'configEditor', 'profileContext']
 
@@ -33,7 +33,6 @@ const BUNDLE_ID = 'ck-plugin-suite'
 const SETTINGS_NS = 'ck-control'
 const REMINDED_KEY = 'remindedVersions'
 const CHECK_TIMEOUT_MS = 8000
-const REQUIRED_DSH_VERSION = DSH_VERSION_AT_CREATION
 
 // After the single-package merge, feature switches live in this row's config,
 // not in per-row plugin enablement. Map the panel's module id to its config key.
@@ -111,10 +110,8 @@ function isNewer(latest, current) {
 }
 
 /**
- * Validate the remote index. Only versions whose engines.dsh equals this
- * bundle's single supported DSH version are update candidates. A newer entry
- * for another DSH version is returned separately so the panel can explain it
- * without offering an update that DSH would reject.
+ * Validate the remote index. DSH version metadata is a recommendation shown
+ * in the panel, never a filter: every valid newer release is offered.
  */
 function readLatest(text) {
   const index = JSON.parse(text)
@@ -122,7 +119,6 @@ function readLatest(text) {
   const plugin = index.plugins.find(item => item?.name === BUNDLE_NAME)
   if (plugin === undefined || !Array.isArray(plugin.versions)) throw new Error('bundle entry missing')
   let best
-  let blocked
   for (const item of plugin.versions) {
     if (semverParts(item?.version) === null) continue
     const source = item.source
@@ -131,17 +127,15 @@ function readLatest(text) {
       version: item.version,
       commit: source.commit,
       spec: `git+${REPO_URL}#${source.commit}`,
-      requiredDsh: typeof item.engines?.dsh === 'string' ? item.engines.dsh : null,
-    }
-    if (entry.requiredDsh !== REQUIRED_DSH_VERSION) {
-      if (blocked === undefined || isNewer(entry.version, blocked.version)) blocked = entry
-      continue
+      recommendedDsh: typeof item.recommendedDsh === 'string'
+        ? item.recommendedDsh
+        : typeof item.engines?.dsh === 'string' ? item.engines.dsh : null,
     }
     if (best === undefined || isNewer(item.version, best.version)) {
       best = entry
     }
   }
-  return { best: best ?? null, blocked: blocked ?? null }
+  return { best: best ?? null }
 }
 
 function errorCode(error) {
@@ -351,7 +345,6 @@ export function apply(ctx) {
   const state = {
     current: null,
     latest: null,
-    blocked: null,
     lastCheckAt: null,
     error: null,
     sourceKind: 'unknown',
@@ -362,20 +355,19 @@ export function apply(ctx) {
   }
 
   function updateStatus() {
-    const dsh = dshVersionStatus(REQUIRED_DSH_VERSION, ctx)
+    const dsh = dshVersionStatus(RECOMMENDED_DSH_VERSION, ctx)
     return {
       current: state.current,
       latest: state.latest?.version ?? null,
       latestCommit: state.latest?.commit ?? null,
+      latestRecommendedDsh: state.latest?.recommendedDsh ?? null,
       sourceKind: state.sourceKind,
       updatable: state.updatable,
       lastCheckAt: state.lastCheckAt,
       error: state.error,
       dshVersion: dsh.current,
-      requiredDshVersion: dsh.required,
-      dshCompatible: dsh.compatible,
-      blockedVersion: state.blocked?.version ?? null,
-      blockedRequiredDsh: state.blocked?.requiredDsh ?? null,
+      recommendedDshVersion: dsh.recommended,
+      dshMatchesRecommendation: dsh.matchesRecommended,
     }
   }
 
@@ -407,8 +399,6 @@ export function apply(ctx) {
         await refreshInstalled()
         const found = await fetchLatestIndex()
         const candidate = found.best !== null && isNewer(found.best.version, state.current) ? found.best : null
-        const blocked = found.blocked !== null && isNewer(found.blocked.version, state.current) ? found.blocked : null
-        state.blocked = blocked
         if (candidate !== null && (manual || !state.reminded.has(candidate.version))) {
           state.latest = candidate
           if (!state.reminded.has(candidate.version)) {
@@ -445,9 +435,6 @@ export function apply(ctx) {
       throw publicError(state.sourceKind === 'link'
         ? '当前是本地链接安装，不支持一键更新。请先用 GitHub 固定版本重新安装。'
         : '当前安装来源不支持一键更新。请先用 GitHub 固定版本重新安装。')
-    }
-    if (dshVersionStatus(REQUIRED_DSH_VERSION, ctx).compatible === false) {
-      throw publicError(`当前 DSH 版本与本包唯一支持的 ${REQUIRED_DSH_VERSION} 不一致，已阻止更新。`)
     }
     if (state.latest === null) throw publicError('没有可用的已提醒更新。')
     const result = await ctx.pluginManager.updateBundle(BUNDLE_NAME, state.latest.version, {

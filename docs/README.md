@@ -4,7 +4,7 @@
 
 ## 当前文档
 
-- [DETAIL.md](DETAIL.md) 汇总包结构、运行约定和维护注意事项。
+- [DETAIL.md](DETAIL.md) / [DETAIL.zh.md](DETAIL.zh.md) 是插件详情页的单张功能示例图（分别用于英文与中文 locale），与 [preview.svg](preview.svg) 放在一起；功能与使用说明在 `locale/*.json` 的 `meta.description` 和根 README 中。
 - DSH 安装目录中的 `docs/upgrade-guide/` 属于宿主 DSH 文档，不属于本仓库。升级时按 [开发文档/升级检查表.md](../开发文档/升级检查表.md) 指定的版本段核对。
 
 新增技术说明时，优先放在本目录，并在这里登记入口。功能行为仍需同步到 [开发文档/功能总览.md](../开发文档/功能总览.md)。

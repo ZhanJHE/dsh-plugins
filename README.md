@@ -42,7 +42,7 @@
 
 在 DSH 的 **Plugins** 页选择 **Add plugin**，指向本仓库根目录（相对路径 `.`，即 `cordis.patch.yml` 所在目录）。
 
-本版 0.6.0 只对接 DSH `0.3.0-rc.3`，`engines.dsh` 使用精确版本而不是范围。历史 0.5.3 只对接 `0.3.0-rc.2`。DSH 在安装或激活时会检查这个版本并拒绝其它版本；根插件在能读取运行时版本时还会再次核对。安装后功能行和研究员预设行一起加载；预设行激活失败时，功能行不受影响，诊断会留在 DSH 的模式/插件列表中。
+本版 0.6.1 以 DSH `0.3.0-rc.3` 为推荐与测试基线，但根 `package.json` 不再声明 `engines.dsh` 或 DSH peer dependency。DSH 不会因版本不一致拒绝安装或启用，根入口也不会抛错；插件可以在其它 DSH 版本上加载，是否全部功能可用取决于 DSH API 兼容性。历史 0.5.3 硬声明 `0.3.0-rc.2`、0.6.0 硬声明 `0.3.0-rc.3`；旧 0.5.3 在 rc3 上仍会被 DSH 拒绝，需先卸载再重新安装 0.6.1。安装后功能行和研究员预设行一起加载；预设行激活失败时，功能行不受影响，诊断会留在 DSH 的模式/插件列表中。
 
 安装前先停用并卸载迁移前的 `@local/*` bundle（含已移除功能对应的旧包）。两个来源同时启用会让 Client 模块图因重复包名失败。卸载命令在 DSH profile 目录执行：
 
@@ -62,12 +62,12 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 
 ## DSH 版本检查与包内更新
 
-选项面板的「DSH 版本」行显示当前 DSH 版本、唯一支持的版本和匹配结果。每个插件发布只绑定一个精确 DSH 版本：0.5.3 只允许 DSH 0.3.0-rc.2，本版 0.6.0 只允许 DSH 0.3.0-rc.3。
+选项面板的「DSH 版本」行显示当前 DSH 版本、推荐（测试基线）版本和匹配结果。推荐版本是建议值，不用于禁止加载、启用或更新；0.6.1 的推荐基线是 DSH `0.3.0-rc.3`。
 
-「插件包更新」行在 DSH 启动、插件激活时自动读取一次 `market/index.json`。更新检查只信任两个固定地址：本仓库的 raw 索引和 GitHub Pages 镜像索引；raw 不可达时回退到 Pages，整体 8 秒超时。面板上的「检查 GitHub 更新」按钮可随时重新读取。网络失败与索引内容无效分别提示。只接受 `engines.dsh` 与本包唯一 DSH 版本相同的包版本，其它版本只提示不兼容。自动检查每个新版本只提醒一次，提醒记录保存在 `ck-plugin-suite` 行 config 的 `remindedVersions`（保留最近 20 条）；手动检查会重新显示已提醒的可用版本。
+「插件包更新」行在 DSH 启动、插件激活时自动读取一次 `market/index.json`。更新检查只信任两个固定地址：本仓库的 raw 索引和 GitHub Pages 镜像索引；raw 不可达时回退到 Pages，整体 8 秒超时。面板上的「检查 GitHub 更新」按钮可随时重新读取。网络失败与索引内容无效分别提示。更新检查接受所有来源和格式合法的更新版本；候选版本推荐的 DSH 版本与当前不同时在面板中提示，仍提供更新。索引使用 `recommendedDsh` 表示推荐版本，并保留 `engines.dsh` 兼容旧版更新器；两者都不阻止新版本加载或更新。自动检查每个新版本只提醒一次，提醒记录保存在 `ck-plugin-suite` 行 config 的 `remindedVersions`（保留最近 20 条）；手动检查会重新显示已提醒的可用版本。
 
 - 本地目录链接安装：可以检查版本，但更新按钮不可用。要用一键更新，需先从 GitHub 固定 commit 安装本 bundle。
-- GitHub 固定 commit 安装：检查到匹配的新版本后，点「一键更新」调用 DSH 的更新服务并固定到该版本的 commit。更新结果可能需要重启 DSH 才生效。
+- GitHub 固定 commit 安装：检查到新版本后，点「一键更新」调用 DSH 的更新服务并固定到该版本的 commit。更新结果可能需要重启 DSH 才生效。
 
 发布新版本时，先在包含版本号与全部改动的发布提交 T 上打 tag；再用只更新发布元数据的后续提交把 `market/index.json` 的版本、时间戳与 `source.commit`（T 的完整 40 位 SHA）写为正式值，然后推送 main 与 tag。市场索引以 main 上的版本为准，`source.commit` 与 tag 指向同一个 T。
 
@@ -101,7 +101,8 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
    升级前请确认旧凭据迁移已成功（`$DSH_HOME/dsh-mcp-console-credentials-migrated.json` 存在且旧 env/headers 已替换为 `${credential:REF}`）。若此前迁移失败或从未执行（例如当时关闭了 `mcpConsole`），旧配置中的明文会原样保留且 0.5.1 不再自动重试；请先手工迁移到 DSH 凭据库或轮换相关密钥，再移除明文。
    从 0.5.1 升级到 0.5.2：根包名由 `@local/ck-plugin-suite` 改为 `@zhanjhe/dsh-plugins`。旧版内置更新按旧包名查找市场索引，无法直接一键升级；请先在 DSH 插件页移除旧 bundle，再安装 0.5.2 的 GitHub 固定提交。功能配置存在 profile 的 `ck-plugin-suite` 行，`$DSH_HOME` 下的数据不受影响。
    从 0.5.2 升级到 0.5.3：移除仓库 MCP 包（`mcp-pack`）、`mcpPack` 开关与 `mcp/servers.json` 目录；本包不再调用 `mcpManager.register()`。若旧版仍在运行，先在「插件包选项」关闭「仓库 MCP 包」（或在 `ck-plugin-suite` 行把 `mcpPack` 设为 `false`）以卸载旧插件注册，再在官方 Connectors 页按原配置建立同名 profile 服务器行并确认可用；否则旧注册占用同名会让新行激活失败。升级完成后再删除 `mcpPack` 配置键、旧目录文件和 `mcp/servers.local.json`。
-   从 0.5.3 升级到 0.6.0：先把 DSH 升级到 `0.3.0-rc.3`；0.6.0 只对接 rc3。新增默认开启的 `remoteRelay`（远程中转）功能，侧栏出现「远程中转」入口；首次连接会创建专用中转会话，按 [plugins/remote-relay/README.md](plugins/remote-relay/README.md) 在 UU远程终端运行 `$DSH_HOME/ck-plugin-suite/bin/dsh-remote.cmd`。rc3 默认启用的自动电脑操作工具不会暴露给该中转助理：它通过独立工具根只声明三个 `relay_*` 工具并保留永久拒绝守卫。其它功能与数据保留。
+   从 0.5.3 升级到 0.6.1：可直接安装 0.6.1，无需先经过 0.6.0。旧 0.5.3 在 DSH rc3 上会因自身的 `engines.dsh` 被禁用，无法在旧版内检查更新；请在 Plugins 页卸载旧 bundle 后从 GitHub 固定 commit 重新安装 0.6.1。0.6.0 新增的 `remoteRelay`（远程中转）与其余功能和数据保留，详见 [plugins/remote-relay/README.md](plugins/remote-relay/README.md)。
+   从 0.6.0 升级到 0.6.1：移除 `engines.dsh` 硬声明，版本匹配改为推荐提示；更新检查不再因推荐版本不同屏蔽新版本；插件详情页改为 `meta.description` 长介绍加一张单图示例。原有功能开关、配置与数据保留。
 2. 跑 `npm test` 与 `npm run audit`；`npm run test:parity` 只在宿主提供 persistence 桥接时执行，拿不到桥接时报 UNVERIFIED 不算回归。
 3. `npm run audit:strict` 是发布前的人工门禁：逐条确认欠账已整改，或写入带 `message`、`reason`、`expires` 的豁免并在 CHANGELOG 记账。
 4. 在 DSH 里确认 `ck-plugin-suite` 行已激活、`preset-researcher` 在模式列表中选择「研究员」并正常激活；10 个可切换开关可用。`remote-relay` 默认开启，可从侧栏「远程中转」查看连接提示与终端交流，按其 README 从 UU远程终端启动 CLI。`ck-control` 是常驻控制面板，不可停用。

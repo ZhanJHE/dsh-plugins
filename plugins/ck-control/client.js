@@ -59,9 +59,9 @@ window.__ModuleLoader__.load({
         save: 'Save',
         dshTitle: 'DSH version',
         dshCurrent: 'Running: {version}',
-        dshRequired: 'Supported: {version} only',
-        dshMatch: 'Compatible',
-        dshMismatch: 'Incompatible',
+        dshRequired: 'Recommended: {version}',
+        dshMatch: 'Matches recommendation',
+        dshMismatch: 'Differs from recommendation — still usable',
         dshUnknown: 'Unavailable',
         updateTitle: 'Plugin suite update',
         updateCurrent: 'Installed: {version}',
@@ -71,7 +71,7 @@ window.__ModuleLoader__.load({
         updateCheck: 'Check GitHub for updates',
         updateChecking: 'Checking GitHub…',
         updateChecked: 'Checked GitHub.',
-        updateBlocked: 'Latest version {version} requires DSH {required}, which differs from this package\'s single supported DSH version. No update is offered.',
+        updateRecommendedDiff: 'This release recommends DSH {required}; the running version is {current}. You can still update.',
         updateApply: 'Update now to {version}',
         updateApplying: 'Updating',
         updateRestart: 'Update saved. Restart DSH to load it.',
@@ -160,9 +160,9 @@ window.__ModuleLoader__.load({
         save: '保存',
         dshTitle: 'DSH 版本',
         dshCurrent: '当前：{version}',
-        dshRequired: '唯一支持：{version}',
-        dshMatch: '匹配',
-        dshMismatch: '不匹配',
+        dshRequired: '推荐：{version}',
+        dshMatch: '与推荐一致',
+        dshMismatch: '与推荐不同，仍可使用',
         dshUnknown: '无法读取',
         updateTitle: '插件包更新',
         updateCurrent: '已安装：{version}',
@@ -172,7 +172,7 @@ window.__ModuleLoader__.load({
         updateCheck: '检查 GitHub 更新',
         updateChecking: '正在检查 GitHub…',
         updateChecked: 'GitHub 更新检查完成。',
-        updateBlocked: '最新版本 {version} 需要 DSH {required}，与本包唯一支持的 DSH 版本不一致，未提供更新。',
+        updateRecommendedDiff: '该版本推荐 DSH {required}，当前为 {current}；仍可更新使用。',
         updateApply: '一键更新到 {version}',
         updateApplying: '更新中',
         updateRestart: '更新已保存，重启 DSH 后生效。',
@@ -526,13 +526,13 @@ window.__ModuleLoader__.load({
               h('span', { key: 'current', className: 'ckctl-row-meta' },
                 t('dshCurrent', { version: update?.dshVersion ?? t('dshUnknown') })),
               h('span', { key: 'required', className: 'ckctl-row-meta' },
-                t('dshRequired', { version: update?.requiredDshVersion ?? '—' })),
+                t('dshRequired', { version: update?.recommendedDshVersion ?? '—' })),
             ]),
             h('div', { key: 'state', className: 'ckctl-row-actions' }, [
-              update?.dshCompatible === true
+              update?.dshMatchesRecommendation === true
                 ? h('span', { key: 'match', className: 'ckctl-ok', role: 'status' }, t('dshMatch'))
-                : update?.dshCompatible === false
-                  ? h('span', { key: 'mismatch', className: 'ckctl-row-warn', role: 'alert' }, t('dshMismatch'))
+                : update?.dshMatchesRecommendation === false
+                  ? h('span', { key: 'mismatch', className: 'ckctl-row-meta', role: 'status' }, t('dshMismatch'))
                   : null,
             ]),
           ]),
@@ -543,14 +543,15 @@ window.__ModuleLoader__.load({
                 t('updateCurrent', { version: update?.current ?? '—' })),
               update?.latest
                 ? h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateLatest', { version: update.latest }))
-                : update?.blockedVersion
-                  ? h('span', { key: 'blocked', className: 'ckctl-row-warn' }, t('updateBlocked', {
-                    version: update.blockedVersion,
-                    required: update.blockedRequiredDsh ?? '—',
-                  }))
-                  : update?.error
-                    ? null
-                    : h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateUpToDate')),
+                : update?.error
+                  ? null
+                  : h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateUpToDate')),
+              update?.latest && update.latestRecommendedDsh && update?.dshVersion !== update.latestRecommendedDsh
+                ? h('span', { key: 'recommended', className: 'ckctl-row-meta' }, t('updateRecommendedDiff', {
+                  required: update.latestRecommendedDsh,
+                  current: update?.dshVersion ?? t('dshUnknown'),
+                }))
+                : null,
               update?.sourceKind === 'link'
                 ? h('span', { key: 'mode', className: 'ckctl-row-warn' }, t('updateLinkMode'))
                 : null,

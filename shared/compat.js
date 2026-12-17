@@ -36,7 +36,8 @@ function versionFromFile(file) {
  * Read the running DSH package version. The launcher publishes profileContext
  * inside the host process; DSH_INSTALL_DIR is only a per-shell-tool env overlay,
  * so it is a fallback for contexts that do not expose profileContext.
- * DSH's own engines.dsh check remains the authoritative install gate.
+ * The manifest does not declare engines.dsh: the comparison only drives
+ * advisory UI labels, never installation or activation.
  */
 export function installedDshVersion(ctx) {
   try {
@@ -55,13 +56,17 @@ export function installedDshVersion(ctx) {
   return null
 }
 
-/** Exact single-version comparison used by the root guard and the panel. */
-export function dshVersionStatus(required, ctx) {
+/** Compare the running DSH with the recommended/tested version. Advisory only. */
+export function dshVersionStatus(recommended, ctx) {
   const current = installedDshVersion(ctx)
+  const matchesRecommended = current === null ? null : current === recommended
   return {
     current,
-    required,
-    compatible: current === null ? null : current === required,
+    recommended,
+    matchesRecommended,
+    // Compatibility aliases for callers written against the old gate.
+    required: recommended,
+    compatible: matchesRecommended,
   }
 }
 

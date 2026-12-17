@@ -21,8 +21,6 @@ import { apply as applySessionSummary, inject as injectSessionSummary } from './
 import { apply as applyAgentMemory, inject as injectAgentMemory } from './plugins/agent-memory/index.js'
 import { apply as applyRemoteRelay, inject as injectRemoteRelay } from './plugins/remote-relay/index.js'
 import { apply as applyPanel, inject as injectPanel } from './plugins/ck-control/index.js'
-import { dshVersionStatus } from './shared/compat.js'
-import { DSH_VERSION_AT_CREATION } from './shared/catalog.js'
 
 /**
  * Services this row waits for. Every feature needs the browser carrier; DSH's
@@ -74,13 +72,6 @@ function enabled(config, key) {
 }
 
 export function apply(ctx, config = {}) {
-  // The package supports exactly one DSH version. DSH already enforces this
-  // through engines.dsh; this second guard also covers an explicit exemption
-  // when the runtime version can be read from the install directory.
-  const dsh = dshVersionStatus(DSH_VERSION_AT_CREATION, ctx)
-  if (dsh.compatible === false) {
-    throw new Error(`@zhanjhe/dsh-plugins supports only DSH ${dsh.required}; running DSH is ${dsh.current}`)
-  }
   // Shared with ck-control through a context value, never through `inject`:
   // a diagnostic must not change activation.
   const loadErrors = new Map()

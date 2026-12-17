@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.6.1 — 版本建议化、插件详情示例图与更新检查放宽（2026-12-17，架构契约保持 v23）
+
+- 把 DSH 与插件的版本对应关系从强制门禁改为推荐：根 `package.json` 删除 `engines.dsh`，不声明 DSH peer dependency；根 `index.js` 不再因运行时版本不同而抛错，DSH 也不会因版本不一致拒绝安装或启用。`shared/catalog.js` 新增 `RECOMMENDED_DSH_VERSION = '0.3.0-rc.3'`（保留 `DSH_VERSION_AT_CREATION` 别名），`shared/compat.js` 的 `dshVersionStatus` 返回 `recommended` / `matchesRecommended`，旧 `required` / `compatible` 字段保留作兼容。
+- `ck-control` 面板的「DSH 版本」行改显示推荐版本与“与推荐一致/与推荐不同，仍可使用”，不再使用“唯一支持/不兼容”文案。GitHub 更新检查不再按 `engines.dsh` 过滤候选：所有来源和格式合法的更高版本都提供；候选条目优先读取 `recommendedDsh`，缺失时兼容读取旧的 `engines.dsh`。推荐版本不同只在面板提示，仍可一键更新；移除 `applyUpdate` 的版本阻止逻辑。市场条目同时写入 `recommendedDsh` 并保留 `engines.dsh`，供旧版 0.6.0 的更新器识别。
+- 插件详情页改用 DSH 约定的单图结构：`locale/en.json` 指向 `docs/DETAIL.md`，`locale/zh.json` 指向新增的 `docs/DETAIL.zh.md`，两份文档各只有一行 `![...](preview.svg)`；完整功能、用法与研究员预设介绍移到两份 `locale` 的 `meta.description`（根 README 继续保留完整说明）。`docs/README.md` 同步说明；`verify-pack` 增加中文详情文档与 `preview.svg` 的打包检查。
+- 测试同步：`smoke` 断言根清单没有 `engines.dsh`/DSH peer 门禁、两份详情文档均为单行示例图且图片随包，市场条目带 `recommendedDsh`；`dsh-version` 断言推荐不一致时根入口仍装配；`auto-update` 断言推荐版本不同不阻止提供与执行更新，旧 `engines` 字段仍可被新更新器读取；`control-api` 改查 `recommendedDshVersion`。
+- 研究员模式复核：用本地包在 DSH 0.3.0-rc.3 的 `sdk-preset` 临时 profile 中选择 `researcher` 预设，系统消息包含完整研究员 persona，`request/header` 组装出 23 个工具，包括 `skill`、文件、终端、Web、子代理与提问工具，未启用研究员禁止的工具（计划、目标、工作流、插件管理、result-pruner、memory）；研究员入口技能挂载和原有结构测试通过。临时环境无模型凭据，真实模型回合在 AUTH 401 停止，本轮未验证在线回答内容。
+- 根包与 11 个子包版本统一到 0.6.1；`package.json`、`market/index.json`、文档和测试夹具同步；架构契约保持 v23。研究员预设、功能模块与依赖列表不变。
+
 ## 0.6.0 — 远程中转 Agent 与 UI 入口（2026-12-17，架构契约 v23）
 
 - 对接目标升级到 DSH `0.3.0-rc.3`：根 `package.json` 的 `engines.dsh`、`shared/catalog.js` 的 `DSH_VERSION_AT_CREATION` 与更新检查/版本测试夹具切到 rc3；根包与 11 个子包版本、市场索引统一到 0.6.0，市场条目标 rc3。

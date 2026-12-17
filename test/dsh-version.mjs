@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
-const { DSH_VERSION_AT_CREATION } = await import(pathToFileURL(join(root, 'shared', 'catalog.js')).href)
+const { RECOMMENDED_DSH_VERSION } = await import(pathToFileURL(join(root, 'shared', 'catalog.js')).href)
 const { installedDshVersion, dshVersionStatus } = await import(pathToFileURL(join(root, 'shared', 'compat.js')).href)
 
 const original = process.env.DSH_INSTALL_DIR
@@ -21,18 +21,18 @@ try {
   const other = join(temp, 'other')
   const broken = join(temp, 'broken')
   for (const dir of [matching, other, broken]) mkdirSync(dir)
-  writeFileSync(join(matching, 'package.json'), JSON.stringify({ version: DSH_VERSION_AT_CREATION }))
+  writeFileSync(join(matching, 'package.json'), JSON.stringify({ version: RECOMMENDED_DSH_VERSION }))
   writeFileSync(join(other, 'package.json'), JSON.stringify({ version: '0.3.1' }))
   writeFileSync(join(broken, 'package.json'), '{ not json')
 
   process.env.DSH_INSTALL_DIR = matching
-  check(installedDshVersion() === DSH_VERSION_AT_CREATION, 'reads the version from the DSH install manifest')
-  const match = dshVersionStatus(DSH_VERSION_AT_CREATION)
-  check(match.current === DSH_VERSION_AT_CREATION && match.compatible === true, 'exact version is compatible')
+  check(installedDshVersion() === RECOMMENDED_DSH_VERSION, 'reads the version from the DSH install manifest')
+  const match = dshVersionStatus(RECOMMENDED_DSH_VERSION)
+  check(match.current === RECOMMENDED_DSH_VERSION && match.matchesRecommended === true, 'exact recommended version matches')
 
   process.env.DSH_INSTALL_DIR = other
-  const mismatch = dshVersionStatus(DSH_VERSION_AT_CREATION)
-  check(mismatch.compatible === false && mismatch.current === '0.3.1', 'a different DSH version is rejected')
+  const mismatch = dshVersionStatus(RECOMMENDED_DSH_VERSION)
+  check(mismatch.matchesRecommended === false && mismatch.current === '0.3.1', 'a different DSH version differs from the recommendation')
 
   // The host-integrated path is profileContext.installAnchor, not the shell-tool
   // DSH_INSTALL_DIR env overlay. It must win when both are present.
@@ -42,29 +42,31 @@ try {
     },
   }
   process.env.DSH_INSTALL_DIR = other
-  check(installedDshVersion(anchorCtx) === DSH_VERSION_AT_CREATION,
+  check(installedDshVersion(anchorCtx) === RECOMMENDED_DSH_VERSION,
     'profileContext.installAnchor is preferred over the shell environment')
-  check(dshVersionStatus(DSH_VERSION_AT_CREATION, anchorCtx).compatible === true,
-    'profileContext anchor gives a compatible result')
+  check(dshVersionStatus(RECOMMENDED_DSH_VERSION, anchorCtx).matchesRecommended === true,
+    'profileContext anchor gives a matching recommendation result')
 
-  // The root guard must fail before touching the rest of the ctx when the
-  // profileContext anchor reports a different DSH version.
+  // A different DSH version is only a recommendation mismatch. The root entry
+  // must still mount its feature rows instead of refusing activation.
   delete process.env.DSH_INSTALL_DIR
   const mismatchCtx = {
     get(name) {
       return name === 'profileContext' ? { installAnchor: join(other, 'package.json') } : undefined
     },
+    plugin() { return Promise.resolve() },
+    provide() {},
   }
   const { apply } = await import(`${pathToFileURL(join(root, 'index.js')).href}?dsh-version-test=${Date.now()}-${Math.random()}`)
   let guard
   try { apply(mismatchCtx) } catch (error) { guard = error }
-  check(guard instanceof Error && guard.message.includes('supports only DSH'), 'root apply rejects a mismatched DSH version')
+  check(guard === undefined, 'root apply still mounts on a DSH version outside the recommendation')
 
   process.env.DSH_INSTALL_DIR = broken
   check(installedDshVersion() === null, 'malformed install manifest is reported as unknown')
   delete process.env.DSH_INSTALL_DIR
   check(installedDshVersion() === null, 'missing install directory is reported as unknown')
-  check(dshVersionStatus(DSH_VERSION_AT_CREATION).compatible === null, 'unknown runtime is not claimed compatible')
+  check(dshVersionStatus(RECOMMENDED_DSH_VERSION).matchesRecommended === null, 'unknown runtime is not claimed recommended')
 } finally {
   if (original === undefined) delete process.env.DSH_INSTALL_DIR
   else process.env.DSH_INSTALL_DIR = original
@@ -76,4 +78,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`  - ${failure}`)
   process.exit(1)
 }
-console.log(`OK — exact DSH version gate checks passed (${DSH_VERSION_AT_CREATION})`)
+console.log(`OK — advisory DSH version recommendation checks passed (${RECOMMENDED_DSH_VERSION})`)

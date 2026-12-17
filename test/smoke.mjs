@@ -16,7 +16,7 @@ const readText = file => readFileSync(join(root, file), 'utf8')
 
 // Every count and default comes from the contract, never from a copied list.
 const { BUNDLE_ROW, FEATURES, PRESETS, SUBPACKAGES } = await import(pathToFileURL(join(root, 'architecture', 'contract.mjs')).href)
-const { DSH_VERSION_AT_CREATION } = await import(pathToFileURL(join(root, 'shared', 'catalog.js')).href)
+const { RECOMMENDED_DSH_VERSION } = await import(pathToFileURL(join(root, 'shared', 'catalog.js')).href)
 const flagDefaults = Object.fromEntries(FEATURES.map(feature => [feature.flag, feature.default]))
 const featureIdToFlag = Object.fromEntries(FEATURES.map(feature => [feature.id, feature.flag]))
 
@@ -33,20 +33,30 @@ for (const [locale, title] of [['en', 'ZhanJH plugin suite'], ['zh', 'ZhanJHçš„æ
   check(meta?.title === title, `locale/${locale}.json meta.title`)
   check(typeof meta?.description === 'string' && meta.description.length > 0, `locale/${locale}.json meta.description`)
 }
-for (const locale of ['en', 'zh']) {
+for (const [locale, expected] of [['en', 'docs/DETAIL.md'], ['zh', 'docs/DETAIL.zh.md']]) {
   const meta = readJson(`locale/${locale}.json`).meta
-  check(meta?.detail === 'docs/DETAIL.md', `locale/${locale}.json meta.detail`)
+  check(meta?.detail === expected, `locale/${locale}.json meta.detail`)
 }
 check(existsSync(join(root, 'docs/DETAIL.md')), 'bundle detail document exists')
+check(existsSync(join(root, 'docs/DETAIL.zh.md')), 'Chinese bundle detail document exists')
+for (const file of ['docs/DETAIL.md', 'docs/DETAIL.zh.md']) {
+  const lines = readText(file).trim().split(/\r?\n/u)
+  check(lines.length === 1 && /^!\[[^\]]+\]\(preview\.svg\)$/u.test(lines[0]),
+    `${file} is exactly one feature-image line beside preview.svg`)
+}
+check(existsSync(join(root, 'docs/preview.svg')), 'detail preview image exists beside the detail documents')
 check(existsSync(join(root, 'icon.svg')), 'icon.svg exists')
-check(manifest.engines?.dsh === DSH_VERSION_AT_CREATION,
-  `engines.dsh is the exact single DSH_VERSION_AT_CREATION (${DSH_VERSION_AT_CREATION})`)
+check(manifest.engines?.dsh === undefined, 'manifest has no hard engines.dsh activation gate')
+check(!Object.keys(manifest.peerDependencies ?? {}).some(name => name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')),
+  'manifest has no DSH peer dependency gate')
 const market = readJson('market/index.json')
 const marketVersions = (market.plugins ?? [])
   .filter(plugin => plugin?.name === manifest.name)
   .flatMap(plugin => Array.isArray(plugin.versions) ? plugin.versions : [])
-check(marketVersions.length > 0 && marketVersions.every(entry => entry.engines?.dsh === DSH_VERSION_AT_CREATION),
-  'every market entry pins the same exact DSH version')
+check(marketVersions.length > 0 && marketVersions.every(entry =>
+  entry.recommendedDsh === RECOMMENDED_DSH_VERSION &&
+  (entry.engines?.dsh === undefined || entry.engines.dsh === RECOMMENDED_DSH_VERSION)),
+  'every market entry carries the recommended DSH version as advisory metadata')
 check((manifest.files ?? []).includes('docs'), 'files[] includes the detail document')
 
 // 3. Patch rows: ids, relative names and feature flags.

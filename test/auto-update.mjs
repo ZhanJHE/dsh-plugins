@@ -23,6 +23,7 @@ function indexDoc(versions, engines = {}) {
       versions: versions.map(version => ({
         version,
         engines: { dsh: engines[version] ?? DSH_VERSION_AT_CREATION },
+        recommendedDsh: engines[version] ?? DSH_VERSION_AT_CREATION,
         source: {
           type: 'git',
           url: 'https://github.com/ZhanJHE/dsh-plugins.git',
@@ -199,12 +200,15 @@ check(racedResult.status === 200 && racedResult.data.update?.latest === '1.8.5',
   'manual check during the startup fetch re-checks and shows an already-reminded candidate')
 check(raced.fetches === 2, 'manual check runs a fresh fetch after the in-flight startup request')
 
-// A newer release for another DSH version is explained, never offered.
-const blocked = await fixture({ versions: ['1.8.4', '1.8.5'], engines: { '1.8.5': '0.3.1' }, bundle: gitBundle })
-const blockedStatus = await blocked.status()
-check(blockedStatus.data.update?.latest === null, 'incompatible DSH release is not offered')
-check(blockedStatus.data.update?.blockedVersion === '1.8.5' && blockedStatus.data.update?.blockedRequiredDsh === '0.3.1',
-  'incompatible DSH release is described without an update action')
+// A newer release with a different DSH recommendation is still offered and
+// the recommendation is shown as advice, never as a blocking gate.
+const recommendedElsewhere = await fixture({ versions: ['1.8.4', '1.8.5'], engines: { '1.8.5': '0.3.1' }, bundle: gitBundle })
+const recommendedElsewhereStatus = await recommendedElsewhere.status()
+check(recommendedElsewhereStatus.data.update?.latest === '1.8.5', 'newer release is offered when its DSH recommendation differs')
+check(recommendedElsewhereStatus.data.update?.latestRecommendedDsh === '0.3.1', 'panel reports the candidate recommended DSH version')
+const recommendedElsewhereApply = await recommendedElsewhere.post('apply')
+check(recommendedElsewhereApply.status === 200 && recommendedElsewhere.updates.length === 1,
+  'DSH recommendation mismatch does not block an update')
 
 const applied = await fixture({ versions: ['1.8.5'], bundle: gitBundle })
 const applyResult = await applied.post('apply')
