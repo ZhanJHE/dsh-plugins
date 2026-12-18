@@ -1,6 +1,6 @@
 {
   "name": "@zhanjhe/dsh-plugins",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "description": "ZhanJH 的 DSH 插件合集：15 项功能（14 项可独立开关），另含 3 项 Agent 预设：研究员、文档写作与许愿者；含 /btw 旁支对话、本机 Agent 总线、dsh-tui 命令行模式与会话导出。",

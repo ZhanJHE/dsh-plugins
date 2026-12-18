@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.7.1 — 修复提醒配置重载后一键更新失效（2026-12-18，架构契约保持 v32）
+
+- `ck-control` 自动/手动更新检查始终把最新可用 `latest` 候选写入当前实例状态；`remindedVersions` 只抑制重复的配置写入，不再让已提醒版本在重载后变成“没有可用的已提醒更新”。修复 `0.6.1` 与 `0.7.0` 共有的更新路径缺陷：写提醒记录触发 `ck-plugin-suite` 重载，新实例因版本已在提醒集合中清空 `state.latest`，旧页面的一键更新随后在调用 `pluginManager.updateBundle` 前被拒绝。保留 `PERSISTED_HERE` 作为同一进程内跨重载幂等保护；JSON 索引错误、来源/可更新校验、固定 commit spec、失败恢复和更新成功后清空候选的既有行为不变。
+- 回归：`test/auto-update.mjs` 验证已提醒候选在新激活中仍显示、无需手动检查即可 `apply`，且不重复写提醒；`plugins/ck-control/test/reminder-persistence.mjs` 验证持久 `remindedVersions` 场景下新实例显示候选并成功更新。根包与 15 个子包同步为 `0.7.1`；`market/index.json` 在发布提交 T 内继续保留已发布的 `0.7.0`（`637b754…`），由后续元数据提交 M 写入 `0.7.1` 与新的发布提交 SHA。
+
 ## 0.7.0 — 未发布 0.6.2 开发稿并入、0.3.0-rc.4 基线与审计修复（2026-12-17～18，架构契约升到 v32）
 
 - 版本与推荐基线：根包和 15 个子包统一为 `0.7.0`；`shared/catalog.js` 的 `RECOMMENDED_DSH_VERSION`（兼容别名 `DSH_VERSION_AT_CREATION`）改为 `0.3.0-rc.4`。发布前 `market/index.json` 继续保存已正式发布的 `0.6.1` 条目（`v0.6.1` tag、`b7e79a01…`、rc3），不得把旧提交伪装成 0.7.0；发布提交 T 打 `v0.7.0` 后由后续元数据提交 M 写入 0.7.0 的 `recommendedDsh`/兼容 `engines.dsh`、时间戳和 T 的完整 SHA。版本对应仍是推荐提示，不重新增加硬安装门禁。`dsh-tui --version` 改为读取根包版本，删除 `plugins/terminal-cli/options.js` 的第二份版本常量；`test/cli.mjs` 断言与该版本一致。README、功能总览、升级检查表、测试基线同步当前版本与推荐版本，历史发布记录保持原文。

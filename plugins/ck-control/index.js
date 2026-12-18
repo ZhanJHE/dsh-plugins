@@ -352,9 +352,12 @@ export function apply(ctx) {
   }
 
   /**
-   * Automatic check: once per plugin activation, remembering each advertised
-   * version so it is shown once. Manual check: bypass that cache and also show
-   * already-reminded candidates; both coalesce while a fetch is in flight.
+   * Automatic check: once per plugin activation. The best newer candidate is
+   * always kept in `state.latest`, including after a reminder write reloaded
+   * this plugin or when an earlier activation already recorded it. Remembering
+   * a version only suppresses a duplicate config write; it never hides an
+   * available update or invalidates the apply path. Manual check bypasses the
+   * startup cache and re-reads the index; both coalesce while a fetch is active.
    */
   function checkForUpdates({ manual = false } = {}) {
     if (!manual && state.checked) return Promise.resolve(updateStatus())
@@ -368,19 +371,19 @@ export function apply(ctx) {
         await refreshInstalled()
         const found = await fetchLatestIndex()
         const candidate = found.best !== null && isNewer(found.best.version, state.current) ? found.best : null
-        if (candidate !== null && (manual || !state.reminded.has(candidate.version))) {
-          state.latest = candidate
-          if (!state.reminded.has(candidate.version)) {
-            try {
-              const persisted = await persistReminder(ctx, candidate.version)
-              state.reminded.add(candidate.version)
-              if (!persisted) console.warn('[ck-control] update reminder stays in memory for this activation')
-            } catch (error) {
-              console.warn('[ck-control] could not persist the update reminder:', error?.code ?? 'internal')
-            }
+        // Availability and reminder delivery are separate concerns. Persisting
+        // `remindedVersions` may restart this plugin, and a new activation must
+        // still reconstruct `latest` from the index rather than turn an
+        // already-reminded candidate into "no update available".
+        state.latest = candidate
+        if (candidate !== null && !state.reminded.has(candidate.version)) {
+          try {
+            const persisted = await persistReminder(ctx, candidate.version)
+            state.reminded.add(candidate.version)
+            if (!persisted) console.warn('[ck-control] update reminder stays in memory for this activation')
+          } catch (error) {
+            console.warn('[ck-control] could not persist the update reminder:', error?.code ?? 'internal')
           }
-        } else {
-          state.latest = null
         }
         state.error = null
       } catch (error) {

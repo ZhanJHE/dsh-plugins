@@ -1,6 +1,6 @@
 {
   "name": "@local/terminal-cli",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "description": "Codex-style terminal mode for DeepSeek Harness with shared sessions, shared configuration and exclusive desktop leases.",

@@ -122,17 +122,24 @@ check(first.writes.length === 1, 'reminder is written through configEditor once'
 check(first.entry.options.config.remindedVersions?.includes('1.9.1'), 'reminder key lives in ck-control config')
 check(first.settingsWrites.length === 0, 'settings form is not used for reminders')
 
-// 2. A plugin restart with a stale descriptor must not advertise it again.
+// 2. A fresh plugin activation whose profile already records the reminder must
+// keep the candidate available and allow apply, while not writing it again.
 const { apply: applyRestart } = await loadPlugin('restart')
-const beforeRestart = fixture()
-applyRestart(beforeRestart.ctx)
-await settle()
-const afterRestart = fixture({ config: {} })
+const afterRestart = fixture({
+  version: '1.9.2',
+  installed: '1.9.1',
+  config: { remindedVersions: ['1.9.2'] },
+})
 applyRestart(afterRestart.ctx)
 await settle()
 const status2 = await call(afterRestart, '/ck-suite/modules', undefined, 'GET')
-check(status2.data.update?.latest === null, 'in-process marker survives a restart')
+check(status2.data.update?.latest === '1.9.2', 'persisted reminder keeps a fresh activation actionable')
 check(afterRestart.writes.length === 0, 'no duplicate reminder write after restart')
+const restartedApply = await call(afterRestart, '/ck-suite/update', { action: 'apply' })
+check(restartedApply.status === 200 && restartedApply.data.application === 'applied',
+  'one-click apply works after the reminder-driven reload')
+check(afterRestart.updates.length === 1 && afterRestart.updates[0][1] === '1.9.2',
+  'reloaded instance updates to the advertised candidate')
 
 // 3. Applying an update clears the cached candidate.
 const { apply: applyUpdateCase } = await loadPlugin('apply')

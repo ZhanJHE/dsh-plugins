@@ -145,10 +145,16 @@ check(newer.settingsWrites.some(([, patch]) => patch.remindedVersions?.includes(
 check((await newer.status()).data.update?.latest === '1.8.5', 'panel reads the cached status')
 check(newer.fetches === 1, 'reading status never re-fetches')
 
-// An already-reminded version stays silent on the next activation.
+// A persisted reminder suppresses the duplicate config write, not the update:
+// after a reload/next activation the fresh instance must still advertise the
+// candidate and allow one-click apply without a manual check.
 const reminded = await fixture({ versions: ['1.8.4', '1.8.5'], bundle: gitBundle, reminders: ['1.8.5'] })
-check((await reminded.status()).data.update?.latest === null, 'reminded version is not shown again')
+check((await reminded.status()).data.update?.latest === '1.8.5',
+  'already-reminded version remains available after a fresh activation')
 check(reminded.settingsWrites.length === 0, 'no duplicate reminder write')
+const remindedApply = await reminded.post('apply')
+check(remindedApply.status === 200 && reminded.updates.length === 1,
+  'one-click apply works directly for an already-reminded candidate after reload')
 
 const same = await fixture({ versions: ['1.8.3', '1.8.4'], bundle: gitBundle })
 check((await same.status()).data.update?.latest === null, 'same version is not advertised')
@@ -182,9 +188,10 @@ const manualResult = await manual.post('check')
 check(manualResult.status === 200 && manualResult.data.update?.latest === '1.8.5', 'manual check returns the available update')
 check(manual.fetches === 2, 'manual check re-fetches after the startup check')
 
-// A manually requested check reveals a candidate that was already reminded.
+// A manually requested check still re-reads the index when the candidate was
+// already reminded; it neither drops the offer nor repeats the reminder write.
 const remindedManual = await fixture({ versions: ['1.8.5'], bundle: gitBundle, reminders: ['1.8.5'] })
-check((await remindedManual.status()).data.update?.latest === null, 'startup reminder de-duplicates')
+check((await remindedManual.status()).data.update?.latest === '1.8.5', 'startup check keeps the reminded candidate available')
 const remindedChecked = await remindedManual.post('check')
 check(remindedChecked.status === 200 && remindedChecked.data.update?.latest === '1.8.5',
   'manual check shows an already-reminded candidate')
