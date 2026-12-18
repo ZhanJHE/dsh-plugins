@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { dshHome } from '../../shared/compat.js'
-import { readJsonBody, registerSecureRoute, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
+import { readJsonBody, registerSecureRoute, sendJson, sendRequestBodyFailure, STATUS_BY_CODE } from '../../shared/http.js'
 
 /** Services this Host half needs; registerSecureRoute reads webServer through ctx. */
 export const inject = ['webServer']
@@ -255,13 +255,7 @@ export async function handleRequest(req, res, store) {
     try {
       body = await readJsonBody(req, MAX_BODY)
     } catch (error) {
-      const status = Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest
-      const code = typeof error?.code === 'string' ? error.code : 'bad-request'
-      sendJson(res, status, {
-        ok: false,
-        code,
-        message: typeof error?.publicMessage === 'string' ? error.publicMessage : '请求体无法读取。',
-      })
+      sendRequestBodyFailure(res, error, '请求体无法读取。')
       return
     }
     const presets = await store.mutate(body)

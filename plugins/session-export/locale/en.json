@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Export conversation",
+    "description": "Adds an Export conversation button to the Session header that copies the visible conversation body and summary-level process facts to the clipboard as Markdown or a long image."
+  }
+}

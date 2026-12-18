@@ -151,7 +151,10 @@ export async function startBridge(handlers) {
     port,
     url: `http://127.0.0.1:${port}`,
     async close() {
-      await new Promise(resolve => server.close(resolve))
+      await new Promise(resolve => {
+        server.close(resolve)
+        server.closeAllConnections?.()
+      })
     },
   }
 }

@@ -9,11 +9,19 @@
  * Run: node test/lifecycle.mjs
  */
 import { pathToFileURL } from 'node:url'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SUBPACKAGES } from '../architecture/contract.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const busHome = mkdtempSync(join(tmpdir(), 'agent-bus-lifecycle-'))
+const previousBusHome = process.env.AGENT_BUS_HOME
+process.env.AGENT_BUS_HOME = busHome
+const dshHome = mkdtempSync(join(tmpdir(), 'dsh-plugin-lifecycle-'))
+const previousDshHome = process.env.DSH_HOME
+process.env.DSH_HOME = dshHome
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 
@@ -56,6 +64,9 @@ function createMockContext() {
       recorded.listeners.push({ name, listener })
       return () => {}
     },
+    inject(_deps, callback) {
+      callback(ctx)
+    },
     get(name) {
       if (!services.has(name)) services.set(name, fakeService(name))
       return services.get(name)
@@ -69,6 +80,7 @@ function createMockContext() {
     'skills', 'sessions', 'sessionQuery', 'sessionPersistence', 'sessionProjections',
     'configEditor', 'timer', 'llm', 'tools', 'systemPrompt', 'workingDirectory',
     'agentDefaultModel', 'agents', 'userQuestions', 'userContacts',
+    'commands', 'sidechat', 'sessionController',
   ]) {
     Object.defineProperty(ctx, name, { get: () => ctx.get(name), configurable: true })
   }
@@ -95,15 +107,31 @@ for (const dir of FEATURES) {
   check(registrations > 0 || dir === 'skill-pack', `${dir}: apply registered at least one disposable resource`)
   if (applied) {
     let disposed = true
+    const returned = []
     try {
-      for (const disposer of ctx.effects) disposer()
+      for (const disposer of ctx.effects) {
+        const result = disposer()
+        returned.push(result)
+        await result
+      }
     } catch (error) {
       disposed = false
       check(false, `${dir}: disposer threw — ${error?.message ?? error}`)
     }
     check(disposed, `${dir}: every registered effect disposes without throwing`)
+    if (['terminal-cli', 'remote-relay', 'token-usage'].includes(dir)) {
+      check(returned.some(result => typeof result?.then === 'function'),
+        `${dir}: async cleanup returns an awaitable promise`)
+    }
   }
 }
+
+if (previousBusHome === undefined) delete process.env.AGENT_BUS_HOME
+else process.env.AGENT_BUS_HOME = previousBusHome
+if (previousDshHome === undefined) delete process.env.DSH_HOME
+else process.env.DSH_HOME = previousDshHome
+try { rmSync(busHome, { recursive: true, force: true }) } catch {}
+try { rmSync(dshHome, { recursive: true, force: true }) } catch {}
 
 if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL ${failure}`)

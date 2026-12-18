@@ -27,6 +27,7 @@ const MAX_RESULT_CHARS = 5000
 const MAX_FEED_ITEMS = 200
 const MAX_PENDING = 200
 const FEED_TEXT_CHARS = 8000
+const ordinaryOrigin = origin => origin === undefined || origin === null || origin === 'rewind'
 const RELAY_PROMPT = [
   '你是 DSH 的「远程中转助理」，是远程用户与普通 DSH 工作会话之间的自然语言中转。',
   '用户的消息来自一个本机命令行聊天窗口。你只能使用 relay_list_sessions、relay_send_to_session、relay_wait_session 三个远程中转工具；任何其它工具调用都会被永久拒绝，不要调用，也不直接执行工作会话的文件、命令或其它工具。',
@@ -163,6 +164,7 @@ export function apply(ctx) {
     ? saved.relaySessionId
     : null
   const pending = new Map()
+  const completionWaiters = new Map()
   const feed = []
   const installedAgents = new Map()
   let feedSeq = 0
@@ -216,6 +218,7 @@ export function apply(ctx) {
     return items
       .filter(item => item && typeof item.sessionId === 'string' &&
         item.sessionId !== relaySessionId && item.origin !== 'subagent' && !archived.has(item.sessionId))
+      .filter(item => ordinaryOrigin(item.origin))
       .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
   }
 
@@ -228,7 +231,7 @@ export function apply(ctx) {
         const existing = Array.isArray(listed?.items)
           ? listed.items.find(item => item?.sessionId === relaySessionId)
           : undefined
-        if (existing && existing.origin !== 'subagent' && !archiveIds().has(relaySessionId)) {
+        if (existing && ordinaryOrigin(existing.origin) && !archiveIds().has(relaySessionId)) {
           const live = ctx.agents?.get?.(relaySessionId)
           if (live) installRelayAgent(live)
           return relaySessionId
@@ -305,7 +308,47 @@ export function apply(ctx) {
       if (!oldest) break
       pending.delete(oldest.requestId)
     }
+    wakeCompletionWaiter(record.requestId)
     return record
+  }
+
+  /** Wake a relay_wait_session call blocked on one requestId. */
+  function wakeCompletionWaiter(requestId) {
+    const set = completionWaiters.get(requestId)
+    if (set === undefined) return
+    // The callbacks remove themselves from this set when they settle.
+    for (const wake of [...set]) wake()
+  }
+
+  function waitForCompletion(record, timeoutMs, signal) {
+    return new Promise(resolve => {
+      if (record.completed || timeoutMs <= 0 || signal?.aborted) {
+        resolve()
+        return
+      }
+      let set = completionWaiters.get(record.requestId)
+      if (set === undefined) {
+        set = new Set()
+        completionWaiters.set(record.requestId, set)
+      }
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        signal?.removeEventListener?.('abort', done)
+        const current = completionWaiters.get(record.requestId)
+        if (current !== undefined) {
+          current.delete(done)
+          if (current.size === 0) completionWaiters.delete(record.requestId)
+        }
+        resolve()
+      }
+      set.add(done)
+      const timer = setTimeout(done, Math.max(1, timeoutMs))
+      timer.unref?.()
+      signal?.addEventListener?.('abort', done, { once: true })
+    })
   }
 
   const checkPendingForSession = async sessionId => {
@@ -390,6 +433,11 @@ export function apply(ctx) {
       if (!target) throw safeError('目标会话不存在、已归档、是子代理，或当前不可用。', 'target-unavailable')
       const title = await titleOf(sessionId) || '（无标题）'
       const requestId = `relay-request-${randomUUID()}`
+      if (pending.size >= MAX_PENDING) {
+        const oldestCompleted = [...pending.values()].find(item => item.completed)
+        if (oldestCompleted !== undefined) pending.delete(oldestCompleted.requestId)
+        else throw safeError(`等待中的远程请求已达 ${MAX_PENDING} 条，请稍后再试。`, 'pending-limit')
+      }
       const record = {
         requestId, targetSessionId: sessionId, title, createdAt: Date.now(),
         status: 'queued', completed: false, admitted: false,
@@ -409,15 +457,6 @@ export function apply(ctx) {
       return { ok: true, sessionId, title, requestId, message: '已投递到目标会话，等待其下一次工作回合。' }
     },
   }
-
-  const delay = (ms, signal) => new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(new Error('等待已取消。')); return }
-    const timer = setTimeout(resolve, ms)
-    signal?.addEventListener('abort', () => {
-      clearTimeout(timer)
-      reject(new Error('等待已取消。'))
-    }, { once: true })
-  })
 
   const waitTool = {
     name: 'relay_wait_session',
@@ -459,9 +498,8 @@ export function apply(ctx) {
           const log = await ctx.sessionQuery.readSession(record.targetSessionId)
           events = Array.isArray(log?.events) ? log.events : []
         } catch (error) {
-          if (Date.now() >= deadline) break
-          await delay(400, exec.signal)
-          continue
+          // A transient read failure waits for the next durable-event wakeup or the deadline.
+          events = []
         }
         const analysis = analyzeRequest(events, requestId)
         if (analysis.admitted) record.status = analysis.completed ? analysis.status : 'running'
@@ -472,7 +510,8 @@ export function apply(ctx) {
           return { ok: record.status === 'completed', requestId, sessionId: record.targetSessionId, title: record.title, status: record.status, reason: record.reason, text: record.resultText }
         }
         if (Date.now() >= deadline) break
-        await delay(400, exec.signal)
+        await waitForCompletion(record, deadline - Date.now(), exec.signal)
+        if (exec.signal?.aborted) throw new Error('等待已取消。')
       }
       return { ok: false, requestId, sessionId: record.targetSessionId, title: record.title, status: record.status === 'running' ? 'running' : 'queued', reason: '', text: '' }
     },
@@ -618,9 +657,13 @@ export function apply(ctx) {
     },
   }, { label: 'remote-relay: local UI feed' })
 
-  ctx.effect(() => () => {
+  ctx.effect(() => async () => {
     stopped = true
-    if (bridge) void bridge.close().catch(() => {})
+    const closingBridge = bridge
+      ? bridge.close().catch(error => {
+        console.error('[remote-relay] bridge shutdown failed:', error?.message ?? error)
+      })
+      : Promise.resolve()
     for (const dispose of installedAgents.values()) {
       try { dispose?.() } catch { /* agent may already be gone */ }
     }
@@ -629,6 +672,7 @@ export function apply(ctx) {
       const current = JSON.parse(readFileSync(paths.endpoint, 'utf8'))
       if (current?.token === bridge?.token) unlinkSync(paths.endpoint)
     } catch { /* already absent or replaced */ }
+    await closingBridge
   }, 'remote-relay: teardown')
 
   const boot = async () => {

@@ -293,49 +293,51 @@ const viewSchema = plainSchema((value) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid tokenUsage view')
 })
 
-/** wire.view 的引用缓存：同一 state 引用返回同一 view，抑制重复发布。 */
-const viewCache = new WeakMap()
-
-function viewOf(state) {
-  const cached = viewCache.get(state)
-  if (cached) return cached
-  const totals = emptySums()
-  const endpoints = new Map()
-  for (const [key, sums] of entriesOf(state.days)) {
-    addSums(totals, sums)
-    const endpoint = splitBucket(key).endpoint
-    let row = endpoints.get(endpoint)
-    if (!row) {
-      row = { tokens: 0, requests: 0 }
-      endpoints.set(endpoint, row)
-    }
-    row.tokens += totalOf(sums)
-    row.requests += sums.n
-  }
-  const view = {
-    requests: totals.n,
-    tokens: totalOf(totals),
-    inputMiss: totals.m,
-    inputHit: totals.h,
-    output: totals.o,
-    cacheWrite: totals.cw,
-    inputChars: totals.ic,
-    outputChars: totals.oc,
-    assistantMessages: state.assistantMessages,
-    assistantMessagesWithoutUsage: state.noUsageMessages,
-    endpoints: [...endpoints.entries()]
-      .map(([key, row]) => ({ key, tokens: row.tokens, requests: row.requests }))
-      .sort((left, right) => right.tokens - left.tokens),
-  }
-  viewCache.set(state, view)
-  return view
-}
-
 /**
  * 注册用投影定义：apply 纯同步，无关事件原样返回 state 引用。
  * endpointKeyOf 在注册时注入，因此 apply 内不做任何服务调用或 I/O。
  */
 export function createTokenUsageProjection(endpointKeyOf = provider => provider) {
+  /**
+   * wire.view 的引用缓存：同一 state 引用返回同一 view，抑制重复发布。
+   * 缓存随这次投影实例创建与释放，不跨插件卸载存活。
+   */
+  const viewCache = new WeakMap()
+  function viewOf(state) {
+    const cached = viewCache.get(state)
+    if (cached) return cached
+    const totals = emptySums()
+    const endpoints = new Map()
+    for (const [key, sums] of entriesOf(state.days)) {
+      addSums(totals, sums)
+      const endpoint = splitBucket(key).endpoint
+      let row = endpoints.get(endpoint)
+      if (!row) {
+        row = { tokens: 0, requests: 0 }
+        endpoints.set(endpoint, row)
+      }
+      row.tokens += totalOf(sums)
+      row.requests += sums.n
+    }
+    const view = {
+      requests: totals.n,
+      tokens: totalOf(totals),
+      inputMiss: totals.m,
+      inputHit: totals.h,
+      output: totals.o,
+      cacheWrite: totals.cw,
+      inputChars: totals.ic,
+      outputChars: totals.oc,
+      assistantMessages: state.assistantMessages,
+      assistantMessagesWithoutUsage: state.noUsageMessages,
+      endpoints: [...endpoints.entries()]
+        .map(([key, row]) => ({ key, tokens: row.tokens, requests: row.requests }))
+        .sort((left, right) => right.tokens - left.tokens),
+    }
+    viewCache.set(state, view)
+    return view
+  }
+
   return {
     key: PROJECTION_KEY,
     stateVersion: PROJECTION_VERSION,

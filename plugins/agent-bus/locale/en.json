@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Local agent bus",
+    "description": "Registers the agent-bus command on the current user's PATH while enabled, so agents in any framework can send, wait for, and reply to local broadcasts; removes the command shim on disable or removal. Registers no model tools or skills."
+  }
+}

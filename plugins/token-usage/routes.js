@@ -275,8 +275,14 @@ export function createRoutes(ctx, options = {}) {
     const checks = []
     for (const row of rows.slice(0, 5)) {
       try {
-        const events = await sessionQuery.listEvents(row.id)
-        const folded = foldEvents(events, { usageFromSeq: state.sessions.get(row.id)?.inherited || 0 })
+        // `listEvents` returns lightweight records without `data`. Read the
+        // full snapshot for this independent recomputation instead.
+        const log = await sessionQuery.readSession(row.id)
+        const events = Array.isArray(log?.events) ? log.events : []
+        const inherited = Number.isFinite(Number(log?.inheritedEventCount))
+          ? Math.max(0, Number(log.inheritedEventCount))
+          : state.sessions.get(row.id)?.inherited || 0
+        const folded = foldEvents(events, { usageFromSeq: inherited, endpointKeyOf: endpoints.keyOf })
         let withUsage = 0
         let withoutUsage = 0
         let recomputedTokens = 0
@@ -287,6 +293,7 @@ export function createRoutes(ctx, options = {}) {
         }
         for (const event of events) {
           if (!event || event.type !== 'assistant/message') continue
+          if (Number.isFinite(Number(event.seq)) && Number(event.seq) < inherited) continue
           if (event.data && event.data.usage) withUsage += 1
           else withoutUsage += 1
         }

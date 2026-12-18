@@ -68,5 +68,12 @@
     "message": "client subscribes to api-session/status instead of reading the published view",
     "reason": "status 仅作拉取信号，真正的回合结束判定来自 Host 订阅 turn/end 后 durable 记录并经 secure route 暴露；Client remote 白名单不转发自定义事件，route 是已验证的可行路径。",
     "expires": "2027-02-26"
+  },
+  {
+    "rule": "LIFE-01",
+    "file": "plugins/ck-control/index.js",
+    "message": "module-level mutable state \"PERSISTED_HERE\" survives plugin unload; keep it inside the apply effect",
+    "reason": "更新提醒的每个版本只提醒一次必须跨 configEditor.edit 触发的 Loader 重载保留；移入 apply 闭包会在重载时丢失去重集合并重复提醒。待 DSH 提供可跨重载的持久去重能力或重置时机后再整改。",
+    "expires": "2027-06-30"
   }
 ]

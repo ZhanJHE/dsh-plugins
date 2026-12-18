@@ -11,7 +11,7 @@
  */
 
 /** DSH version this build is tested against; used for recommendations only. */
-export const RECOMMENDED_DSH_VERSION = '0.3.0-rc.3'
+export const RECOMMENDED_DSH_VERSION = '0.3.0-rc.4'
 
 /** Backward-compatible alias for older tests/imports; not an install gate. */
 export const DSH_VERSION_AT_CREATION = RECOMMENDED_DSH_VERSION
@@ -24,6 +24,9 @@ export const SLOTS = Object.freeze({
   shellBottom: 'shell.bottom',
   main: 'main',
   sidebarPanelList: 'sidebar.panellist',
+  composerChain: 'conversation.composer',
+  sessionHeaderActions: 'conversation.session.header.actions',
+  sidebarSessionTrailing: 'sidebar.session.row.trailing',
   pluginsAddActions: 'plugins.add.actions',
 })
 
@@ -48,6 +51,8 @@ export const EVENT_TYPES = Object.freeze({
   modelSelection: 'model/selection',
   sessionEvent: 'session/event',
   sessionDisposed: 'session/disposed',
+  sessionTitle: 'session/title',
+  workspaceChanges: 'workspace/changes',
 })
 
 /** Fields inside session events that several plugins fold. */
@@ -88,7 +93,9 @@ export const THEME_TOKEN_PREFIXES = Object.freeze(['--dsw-alias-', '--dsw-', '--
 export const SERVICE_METHODS = Object.freeze({
   webServer: ['register'],
   sessionPersistence: ['list', 'stat', 'open'],
-  sessionQuery: ['listEvents', 'listSessions', 'readSession', 'readTitle'],
+  sessionQuery: ['listSessions', 'readSession', 'readSurface', 'readTitle'],
+  commands: ['register'],
+  sidechat: ['fork'],
   skills: ['registerProvider'],
   tools: ['register'],
 })
@@ -114,8 +121,14 @@ export const TOUCHPOINTS = Object.freeze([
   { plugin: 'skill-pack', surfaces: ['skills.registerProvider', 'BUNDLED_SKILL_RANK 600', 'skills/ pack root', 'frontmatter contract'] },
   { plugin: 'ps-inventory', surfaces: ['PowerShell execFile / PATH', 'webServer route'] },
   { plugin: 'session-summary', surfaces: ['sessionQuery.readSession', 'sessionQuery.readTitle', 'secure route /ck-suite/session-summary', 'DSH_HOME session-summaries JSON store', 'handoff Markdown files'] },
-  { plugin: 'agent-memory', surfaces: ['AGENTS.md managed block', 'DSH_HOME AGENTS.md path', 'shared ~/.agents/AGENTS.md 64KB instruction budget', 'tools.register memory tool', 'secure route /ck-suite/memory', 'ck-control memory editor'] },
-  { plugin: 'remote-relay', surfaces: ['sessionController list/create/rename/prompt', 'sessionQuery readSession/readTitle', 'workspaceRegistry.archivedSessionIds', 'agent/created and session/event listeners', 'per-agent tools.restrict/register and systemPrompt.section', 'loopback token bridge and DSH_HOME runtime files', 'UU remote terminal dsh-remote CLI', 'rpcId prompt request correlation', 'secure route /ck-suite/remote-relay', 'sidebar.panellist and main slots', 'CLI polling heartbeat (5s window)'] },
+  { plugin: 'session-export', surfaces: ['sessionQuery.readSession', 'sessionQuery.readSurface', 'sessionQuery.readTitle', 'secure route /ck-suite/session-export', 'session events user/message, assistant/message, turn/start, turn/end, workspace/changes, session/title', 'conversation.session.header.utilities slot', 'api/changes.summary route', 'shell.overlay slot', 'ClipboardItem / navigator.clipboard / Canvas 2D'] },
+  { plugin: 'agent-memory', surfaces: ['AGENTS.md managed block', 'DSH_HOME AGENTS.md path', 'shared ~/.agents/AGENTS.md 64KB instruction budget', 'tools.register memory tool', 'tools.guard agent identity policy', 'agent/created wisher tools.restrict', 'secure route /ck-suite/memory', 'ck-control memory editor'] },
+  { plugin: 'remote-relay', surfaces: ['sessionController list/create/rename/prompt', 'sessionQuery readSession/readTitle', 'workspaceRegistry.archivedSessionIds', 'agent/created and session/event listeners', 'per-agent tools.restrict/register and systemPrompt.section', 'exclude side/subagent/archived relay targets', 'loopback token bridge and DSH_HOME runtime files', 'UU remote terminal dsh-remote CLI', 'terminal control-sequence sanitization', 'rpcId prompt request correlation', 'secure route /ck-suite/remote-relay', 'sidebar.panellist and main slots', 'CLI polling heartbeat (5s window)'] },
+  { plugin: 'agent-bus', surfaces: ['user PATH command shim under ~/.agent-bus/bin', 'Cordis ctx.effect unload cleanup', 'DSH process.env.PATH and Electron-as-node launcher', 'standalone CLI local IPC broker and AGENT_BUS_HOME'] },
+  { plugin: 'terminal-cli', surfaces: ['sessionController list/create/prompt/cancel/rename/fork/selectModel/follow', 'approval and user-questions answerer waterfalls', 'commands registry', 'model/permission/sandbox/attachment/connector/worktree services', 'loopback token bridge', 'authenticated /ck-suite/terminal-cli lease routes', 'conversation.composer chain', 'composer dock, header actions and sidebar row badges'] },
+  { plugin: 'btw', surfaces: ['commands.register /btw handler', 'optional sidechat.fork', 'sessionController.fork origin side fallback', 'sessionController.prompt', 'Client command/executed local event', 'sidebarRight.openResource / subagentchat root-Session chat tab', 'sidechat:policy and sideConversations projection'] },
   { plugin: 'ck-control', surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'profileContext.installAnchor', 'raw GitHub index fetch', 'engines.dsh update filtering', 'pluginManager.updateBundle'] },
   { plugin: 'preset-researcher', surfaces: ['@deepseek-ai/dsh-agent-preset declaration', 'standard preset plugin list', 'skill-filesystem customSkillDirs', 'package self-reference for preset skill path', 'AGENTS.md 64KB instruction budget'] },
+  { plugin: 'preset-writer', surfaces: ['@deepseek-ai/dsh-agent-preset declaration', 'standard preset plugin list and config', 'skill-filesystem customSkillDirs with built-in and writer roots', 'package self-reference for preset skill path', 'AGENTS.md 64KB instruction budget'] },
+  { plugin: 'preset-wisher', surfaces: ['@deepseek-ai/dsh-agent-preset declaration', 'read-only tool-fs switches', 'tool-fs-search and tool-ask-user composition', 'basic compaction without result pruning', 'persona tool and confirmation guardrails'] },
 ])

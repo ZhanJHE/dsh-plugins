@@ -21,7 +21,7 @@
 import { constants } from 'node:fs'
 import { access, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
+import { registerSecureRoute, readJsonBody, sendJson, sendRequestBodyFailure, STATUS_BY_CODE } from '../../shared/http.js'
 
 export const inject = ['webServer', 'skills', 'settings']
 
@@ -290,10 +290,7 @@ export function apply(ctx) {
           body = await readJsonBody(req, MAX_BODY)
         } catch (error) {
           console.error('[skills-manager] body read failed', error)
-          sendJson(res, Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest, {
-            ok: false,
-            error: typeof error?.publicMessage === 'string' ? error.publicMessage : 'Invalid JSON body',
-          })
+          sendRequestBodyFailure(res, error, 'Invalid JSON body')
           return
         }
         try {

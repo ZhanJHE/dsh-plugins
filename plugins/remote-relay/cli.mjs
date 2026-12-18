@@ -10,6 +10,7 @@
 import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { endpointPath, readEndpoint, getStatus, getUpdates, sendMessage } from './cli-lib.js'
+import { clipTerminalText, sanitizeTerminal } from '../../shared/terminal-text.js'
 
 const HELP = [
   '直接输入内容并回车，会发给 DSH 的「远程中转助理」。',
@@ -57,7 +58,7 @@ async function main() {
   })
 
   const line = text => {
-    process.stdout.write(`\n${text}\n`)
+    process.stdout.write(`\n${clipTerminalText(text)}\n`)
     if (!closing) rl.prompt(true)
   }
   const markDisconnected = () => {
@@ -70,17 +71,19 @@ async function main() {
     const next = readEndpoint()
     const nextState = await getStatus(next)
     endpoint = next
+    state = nextState
     if (Number.isInteger(nextState.cursor)) cursor = nextState.cursor
   }
   const printUpdate = event => {
     if (!event || typeof event !== 'object') return
     if (typeof event.id === 'number' && event.id > cursor) cursor = event.id
     if (event.kind === 'assistant' && typeof event.text === 'string' && event.text.trim() !== '') {
-      line(`助理> ${event.text.trim()}`)
+      line(`助理> ${sanitizeTerminal(event.text).trim()}`)
     } else if (event.kind === 'completion') {
       const title = typeof event.title === 'string' && event.title !== '' ? event.title : event.sessionId
       const status = event.status === 'completed' ? '完成' : `结束（${event.reason || 'unknown'}）`
-      const text = typeof event.text === 'string' && event.text.trim() !== '' ? `\n${event.text.trim()}` : ''
+      const text = typeof event.text === 'string' && event.text.trim() !== ''
+        ? `\n${sanitizeTerminal(event.text).trim()}` : ''
       line(`【工作${status}】《${title}》${text}`)
     }
   }

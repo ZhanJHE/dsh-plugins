@@ -88,7 +88,7 @@ function fixture({ config = {}, version = '1.9.1', installed = '1.9.0', update =
         name: '@zhanjhe/dsh-plugins',
         versions: [{
           version,
-          engines: { dsh: '0.3.0-rc.3' },
+          engines: { dsh: '0.3.0-rc.4' },
           source: { type: 'git', url: 'https://github.com/ZhanJHE/dsh-plugins.git', commit: SHA },
         }],
       }],

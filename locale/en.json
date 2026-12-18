@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "ZhanJH plugin suite",
-    "description": "Plugin suite for DeepSeek Harness: 11 DSH features (10 independently switchable) plus the Researcher preset. The sidebar Plugin Suite Options panel manages feature switches, settings, advisory DSH version guidance, and GitHub update checks; it bundles chimes, quick prompts, token usage, skill management, a repository skill pack, PowerShell inventory, context insights, session summaries, agent memory, and remote relay. The Researcher preset emphasizes plan-first work, full-text evidence, and traceable citations.",
+    "description": "Plugin suite for DeepSeek Harness: 15 DSH features (14 independently switchable) plus 3 Agent presets: Researcher, Writer, and Wisher. Includes the /btw side-conversation command, dsh-tui command-line mode with shared sessions and live exclusive leases against the desktop UI, chimes, quick prompts, token usage, skill management, a repository skill pack, PowerShell inventory, context insights, session summaries, conversation export, agent memory, remote relay, a local agent bus and the suite control panel. Researcher emphasizes plan-first work and full-text evidence; Writer adapts drafting and revision to the document type; Wisher turns an unclear idea into a reviewable wish card without executing the task.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Side conversation (/btw)",
+    "description": "Type /btw [question] to continue the current conversation as a side branch opened in the right sidebar for quick follow-ups, checks, or explanations without interrupting the main chat."
+  }
+}

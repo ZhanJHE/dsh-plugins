@@ -1,11 +1,12 @@
 {
   "name": "@local/dsh-token-usage",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Counts token consumption by API endpoint and model, across every Session and subagent: a bottom status strip for today plus a panel with a model ranking, a two-level endpoint table and daily history.",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
@@ -21,5 +22,17 @@
     "locale/*.json",
     "icon.svg",
     "README.md"
-  ]
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
 }

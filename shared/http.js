@@ -37,7 +37,8 @@ export function sendFailure(res, status, code, message) {
  */
 export function readJsonBody(req, limit = 65536) {
   return new Promise((resolve, reject) => {
-    let text = ''
+    let chunks = []
+    let bytes = 0
     let closed = false
     const fail = code => {
       if (closed) return
@@ -54,21 +55,30 @@ export function readJsonBody(req, limit = 65536) {
           : 'Unreadable request body.'
       reject(error)
     }
-    req.on('data', chunk => {
+    const onData = chunk => {
       if (closed) {
-        req.destroy?.()
         return
       }
-      text += chunk
-      if (Buffer.byteLength(text, 'utf8') > limit) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      bytes += buffer.length
+      if (bytes > limit) {
         fail('body-too-large')
-        req.destroy?.()
+        // Stop retaining the rest of the body, but leave the socket writable so
+        // the route can still send its 413 response. The caller closes the
+        // connection after that response because the upload was not consumed.
+        req.removeListener('data', onData)
+        req.resume?.()
+        return
       }
-    })
+      chunks.push(buffer)
+    }
+    req.on('data', onData)
     req.on('end', () => {
       if (closed) return
       let value
       try {
+        const text = Buffer.concat(chunks).toString('utf8')
+        chunks = []
         value = JSON.parse(text || '{}')
       } catch {
         fail('bad-request')
@@ -86,9 +96,26 @@ export function readJsonBody(req, limit = 65536) {
   })
 }
 
+/**
+ * Answer a failed request-body read. Oversized uploads were not consumed, so
+ * that response closes the connection after the JSON error instead of trying
+ * to reuse the unread stream. Both `message` and `error` are present because
+ * the existing routes use both field names.
+ */
+export function sendRequestBodyFailure(res, error, fallback = 'Invalid JSON body') {
+  const status = Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest
+  if (status === STATUS_BY_CODE.payloadTooLarge && !res.headersSent) {
+    res.setHeader('connection', 'close')
+  }
+  const code = typeof error?.code === 'string' ? error.code : 'bad-request'
+  const message = typeof error?.publicMessage === 'string' ? error.publicMessage : fallback
+  sendJson(res, status, { ok: false, code, error: message, message })
+}
+
 function acceptsJson(req) {
   const value = req.headers?.['content-type']
-  return typeof value === 'string' && value.toLowerCase().includes('application/json')
+  if (typeof value !== 'string') return false
+  return value.split(';', 1)[0].trim().toLowerCase() === 'application/json'
 }
 
 /**
@@ -121,6 +148,7 @@ export function registerSecureRoute(ctx, route, options = {}) {
         console.error(`[${route.path}]`, error)
         if (!res.writableEnded) {
           const status = Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.internal
+          if (status === STATUS_BY_CODE.payloadTooLarge && !res.headersSent) res.setHeader('connection', 'close')
           const code = typeof error?.code === 'string' ? error.code : 'internal'
           const message = typeof error?.publicMessage === 'string' ? error.publicMessage : 'Internal error.'
           sendFailure(res, status, code, message)
@@ -143,6 +171,7 @@ export function registerTokenRoute(ctx, route) {
         console.error(`[${route.path}]`, error)
         if (!res.writableEnded) {
           const status = Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.internal
+          if (status === STATUS_BY_CODE.payloadTooLarge && !res.headersSent) res.setHeader('connection', 'close')
           const code = typeof error?.code === 'string' ? error.code : 'internal'
           const message = typeof error?.publicMessage === 'string' ? error.publicMessage : 'Internal error.'
           sendFailure(res, status, code, message)

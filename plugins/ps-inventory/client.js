@@ -14,6 +14,13 @@ window.__ModuleLoader__.load({
     const NS = 'ps-inventory'
     const PANEL_KEY = 'ps-inventory'
     const API = '/ps-inventory/api'
+    // The shared route wrapper requires JSON media type on POST. A bodyless
+    // refresh still needs the header so it is not rejected with 415.
+    function refreshRequest(force) {
+      return force
+        ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }
+        : { method: 'GET' }
+    }
 
     const DICT = {
       en: {
@@ -215,7 +222,7 @@ window.__ModuleLoader__.load({
           setError('')
           try {
             const response = await fetch(force ? `${API}?refresh=1` : API, {
-              method: force ? 'POST' : 'GET',
+              ...refreshRequest(force),
               credentials: 'same-origin',
             })
             const payload = await response.json()
@@ -333,6 +340,7 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'locale'],
+      __test: { refreshRequest },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en: DICT.en, zh: DICT.zh }))
         const t = ctx.locale.bind(NS)

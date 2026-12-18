@@ -151,11 +151,17 @@ const before = fetchUrls.length
 await heartbeat('session-a', true)
 check(fetchUrls.length === before, 'running=true does not pull')
 
-// 3. The same durable record is not notified twice.
-fetchQueue = [{ ok: true, turns: [turn('session-a', 1)] }]
+// 3. The same durable record is not notified twice. Retries consume the same
+// stale record up to the bounded count, then stop.
+fetchQueue = [
+  { ok: true, turns: [turn('session-a', 1)] },
+  { ok: true, turns: [turn('session-a', 1)] },
+  { ok: true, turns: [turn('session-a', 1)] },
+]
 notices.length = 0
 await heartbeat('session-a', false)
 check(notices.length === 0, 'a seen turn/end seq is not duplicated')
+for (let turn = 0; turn < 10; turn += 1) await flush() // drain bounded stale-record retries
 
 // 4. A different Session is independent while running.
 fetchQueue = [{ ok: true, turns: [turn('session-b', 2)] }]
@@ -180,7 +186,7 @@ await heartbeat('session-e', false)
 check(notices[0]?.options?.body === 'notify.body.failure', 'failed turn uses the failure copy')
 setAway(false)
 
-for (const [index, reason] of ['aborted', 'blocked', 'interrupted', 'max-tokens'].entries()) {
+for (const [index, reason] of ['aborted', 'blocked', 'interrupted', 'max-tokens', 'forked'].entries()) {
   const sessionId = `session-fail-${index}`
   fetchQueue = [{ ok: true, turns: [turn(sessionId, 20 + index, reason)] }]
   setAway(true)
@@ -233,6 +239,20 @@ await heartbeat('session-i', false)
 await flush()
 check(fetchUrls.length - callsBefore === 2, 'an empty pull is retried once')
 check(notices.length === 1, 'the retried pull emits the notification')
+setAway(false)
+
+// 10b. A previous completed turn in the same session is not a reason to give
+// up retrying: the new turn's durable record can still commit late.
+const previousRecordCalls = fetchUrls.length
+fetchQueue = [{ ok: true, turns: [turn('session-i', 9)] }, { ok: true, turns: [turn('session-i', 10)] }]
+setAway(true)
+notices.length = 0
+await heartbeat('session-i', false)
+await flush()
+check(fetchUrls.length - previousRecordCalls === 2, 'an existing older record still retries for the new turn')
+check(notices.length === 1, 'the delayed new record emits a notification after the old record')
+check(fetchUrls.length - previousRecordCalls === 2
+  && notices[0]?.options?.body === 'notify.body', 'the delayed new turn uses completion copy')
 setAway(false)
 
 // 11. The signal subscription is disposed by its effect cleanup.

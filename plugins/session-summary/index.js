@@ -11,7 +11,7 @@
  * through shared/http.js (session authentication, same-origin and JSON checks);
  * the persisted cache and handoff files stay under $DSH_HOME/ck-plugin-suite.
  */
-import { readJsonBody, registerSecureRoute, sendFailure, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
+import { readJsonBody, registerSecureRoute, sendFailure, sendJson, sendRequestBodyFailure, STATUS_BY_CODE } from '../../shared/http.js'
 import { CACHE_VERSION, createSummaryStore, MAX_SESSION_ID } from './store.js'
 import { summarizeSession, toMarkdown } from './summary.js'
 
@@ -64,9 +64,7 @@ export function createSummaryHandler({ store, sessionQuery }) {
     try {
       body = await readJsonBody(req, BODY_LIMIT)
     } catch (error) {
-      const status = Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest
-      sendFailure(res, status, typeof error?.code === 'string' ? error.code : 'bad-request',
-        typeof error?.publicMessage === 'string' ? error.publicMessage : 'Unreadable request body.')
+      sendRequestBodyFailure(res, error, 'Unreadable request body.')
       return
     }
     if (!ACTIONS.has(body.action)) {

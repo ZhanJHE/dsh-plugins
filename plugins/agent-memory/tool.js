@@ -6,6 +6,45 @@
 
 export const MEMORY_TOOL_NAME = 'memory'
 export const MEMORY_ACTIONS = Object.freeze(['save', 'update', 'forget', 'list'])
+export const MEMORY_WRITE_ACTIONS = Object.freeze(['save', 'update', 'forget'])
+
+/**
+ * Identify the calling Agent from the live session header DSH attaches to the
+ * Agent. Unknown identities are rejected: a missing header must not become a
+ * path around the read-only/persistent-memory boundaries.
+ */
+export function memoryAccessOf(agent) {
+  const header = agent?.session?.header
+  if (header === null || typeof header !== 'object' || Array.isArray(header)) return null
+  const preset = typeof header.agentPreset === 'string' ? header.agentPreset : ''
+  const origin = typeof header.origin === 'string' ? header.origin : ''
+  const delegationDepth = Number.isInteger(header.delegationDepth) ? header.delegationDepth : 0
+  return {
+    preset,
+    origin,
+    subagent: origin === 'subagent' || delegationDepth > 0,
+  }
+}
+
+/** Return a model-facing denial, or null when the call is allowed. */
+export function memoryAccessDenial(agent, action) {
+  const access = memoryAccessOf(agent)
+  if (access === null) return '无法确认当前 Agent 身份，memory 已拒绝调用。'
+  if (access.preset === 'wisher') return '许愿者模式只读，memory 工具不可用。'
+  if (access.subagent && !(typeof action === 'string' && action === 'list')) {
+    return '子代理不能修改全局记忆；这里只允许 memory list。'
+  }
+  return null
+}
+
+/** Global tool guard: deny before dispatch, independently of the tool body. */
+export function guardMemoryExecution(execution) {
+  if (execution?.name !== MEMORY_TOOL_NAME) return undefined
+  const action = execution?.arguments !== null && typeof execution?.arguments === 'object'
+    ? execution.arguments.action
+    : undefined
+  return memoryAccessDenial(execution?.agent, action) ?? undefined
+}
 
 const ENTRY_SCHEMA = Object.freeze({
   type: 'object',
@@ -131,12 +170,14 @@ export function createMemoryTool(store) {
         return [{ type: 'text', text: usageTail(usage) }]
       },
     },
-    async execute(args) {
+    async execute(args, exec) {
       const input = isObject(args) ? args : {}
       const action = input.action
       if (!MEMORY_ACTIONS.includes(action)) {
         throw new Error('invalid arguments: action must be one of save, update, forget, list')
       }
+      const denial = memoryAccessDenial(exec?.agent, action)
+      if (denial !== null) throw new Error(denial)
       if (action === 'save') {
         if (typeof input.text !== 'string') throw new Error('invalid arguments: text is required for save')
         const result = await store.save(input.text)

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Remote relay",
+    "description": "Chat with this DSH from the dsh-remote CLI in a remote terminal; the sidebar shows connection status and a read-only relay feed, and a dedicated assistant can coordinate non-archived work sessions."
+  }
+}

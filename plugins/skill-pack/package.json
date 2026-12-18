@@ -1,14 +1,18 @@
 {
   "name": "@local/skill-pack",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "仓库技能包：把 skills/ 目录注册成 DSH 的技能提供者。",
   "exports": {
-    ".": "./index.js"
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
-    "skill-source.js"
+    "skill-source.js",
+    "locale/*.json",
+    "icon.svg"
   ]
 }

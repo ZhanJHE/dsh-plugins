@@ -219,8 +219,12 @@ export function apply(ctx) {
     })()
     return () => {
       disposed = true
-      void cache.dispose()
-      if (projectionHandle) void projectionHandle.dispose()
+      return Promise.allSettled([
+        Promise.resolve().then(() => cache.dispose()),
+        ...projectionHandle === undefined
+          ? []
+          : [Promise.resolve().then(() => projectionHandle.dispose())],
+      ]).then(() => undefined)
     }
   })
 

@@ -57,6 +57,12 @@ export const MODULES = Object.freeze([
     options: [],
   },
   {
+    id: 'session-export',
+    name: '导出会话',
+    description: '会话头部的「导出会话」按钮：把可见正文与状态、已编辑文件摘要导出为 Markdown 或长图到剪贴板。',
+    options: [],
+  },
+  {
     id: 'agent-memory',
     name: '智能体记忆',
     description: '在 DSH 用户目录的 AGENTS.md 受管块中保存长期记忆；提供 memory 工具和面板管理。',
@@ -67,6 +73,24 @@ export const MODULES = Object.freeze([
     id: 'remote-relay',
     name: '远程中转',
     description: '通过 UU远程终端里的 dsh-remote CLI 与本机 DSH 对话；侧栏有常驻入口与连接状态点，可只读查看终端交流；远程中转助理可调度所有非归档工作会话并接收完成通知。',
+    options: [],
+  },
+  {
+    id: 'agent-bus',
+    name: '本机 Agent 总线',
+    description: '启用时在用户 PATH 目录安装 agent-bus 命令包装，供任意框架的 Agent 临时广播、监听与回信；停用或卸载时删除包装。不注册模型工具或 Skill。',
+    options: [],
+  },
+  {
+    id: 'terminal-cli',
+    name: '命令行模式',
+    description: 'dsh-tui 在终端操作与桌面端共用的会话、模型、权限和 MCP；一端打开会话时另一端实时禁用，可交互或 exec JSON 运行。',
+    options: [],
+  },
+  {
+    id: 'btw',
+    name: '旁支对话（/btw）',
+    description: '输入 /btw [问题] 从当前对话续接一条旁支分支并在右侧栏打开，用于快速追问、核对或解释，不打断主对话。',
     options: [],
   },
 ])

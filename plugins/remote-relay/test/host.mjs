@@ -27,9 +27,11 @@ try {
   const listeners = new Map()
   const disposers = []
   const items = [
-    { sessionId: 'target', origin: 'user', updatedAt: 20, running: false },
+    { sessionId: 'target', updatedAt: 20, running: false },
     { sessionId: 'sub', origin: 'subagent', updatedAt: 30, running: false },
-    { sessionId: 'archived', origin: 'user', updatedAt: 40, running: false },
+    { sessionId: 'side-chat', origin: 'side', updatedAt: 35, running: false },
+    { sessionId: 'rewind-work', origin: 'rewind', updatedAt: 15, running: false },
+    { sessionId: 'archived', updatedAt: 40, running: false },
   ]
   const logs = new Map()
   const prompts = []
@@ -40,7 +42,7 @@ try {
     async create() {
       const sessionId = 'relay'
       if (!items.some(item => item.sessionId === sessionId)) {
-        items.push({ sessionId, origin: 'user', updatedAt: 10, running: false })
+        items.push({ sessionId, updatedAt: 10, running: false })
       }
       return { sessionId }
     },
@@ -155,8 +157,13 @@ try {
   const exec = { signal: new AbortController().signal }
   const listed = await registered.get('relay_list_sessions').execute({}, exec)
   assert.equal(listed.ok, true)
-  assert.deepEqual(listed.sessions.map(item => item.sessionId), ['target'])
+  assert.deepEqual(listed.sessions.map(item => item.sessionId), ['target', 'rewind-work'])
   assert.equal(listed.sessions[0].title, '目标工作')
+  let sideRejected
+  try {
+    await registered.get('relay_send_to_session').execute({ sessionId: 'side-chat', message: '不应投递' }, exec)
+  } catch (error) { sideRejected = error }
+  assert.equal(sideRejected?.code, 'target-unavailable', 'side conversations are not relay targets')
 
   const sent = await registered.get('relay_send_to_session').execute(
     { sessionId: 'target', message: '执行测试任务' }, exec,
@@ -223,8 +230,46 @@ try {
   assert.ok(uiFeed.body.events.some(event => event.kind === 'assistant' && event.text === '我已向你转述结果。'))
   assert.ok(uiFeed.body.launcherPath.endsWith(process.platform === 'win32' ? 'dsh-remote.cmd' : 'dsh-remote'))
 
-  for (const dispose of disposers.reverse()) dispose()
-  await sleep(50)
+  // A waiting call is woken by the durable turn/end instead of polling the whole log.
+  const sent3 = await registered.get('relay_send_to_session').execute(
+    { sessionId: 'target', message: '等待唤醒' }, exec,
+  )
+  const thirdId = sent3.requestId
+  logs.set('target', [
+    { seq: 0, type: 'turn/start', data: { turn: 1 } },
+    { seq: 1, type: 'user/message', data: { source: { kind: 'user', rpcId: thirdId }, content: [] } },
+  ])
+  const waitStarted = Date.now()
+  const lateWait = registered.get('relay_wait_session').execute({ requestId: thirdId, timeoutSeconds: 3 }, exec)
+  await sleep(80)
+  logs.set('target', [
+    ...logs.get('target'),
+    { seq: 2, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '唤醒结果' }] } } },
+    { seq: 3, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  ])
+  for (const listener of listeners.get('session/event') ?? []) {
+    listener({ id: 'target' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  }
+  const woken = await lateWait
+  assert.equal(woken.status, 'completed')
+  assert.equal(woken.text, '唤醒结果')
+  assert.ok(Date.now() - waitStarted < 1500, 'the wait was woken promptly by turn/end rather than sleeping to timeout')
+
+  // The pending table is bounded for live requests; older completed records are
+  // evicted first, and a full table refuses new work instead of dropping live waits.
+  for (let index = 0; index < 200; index += 1) {
+    const bulk = await registered.get('relay_send_to_session').execute(
+      { sessionId: 'target', message: `批量任务 ${index}` }, exec,
+    )
+    assert.equal(bulk.ok, true)
+  }
+  let limited
+  try {
+    await registered.get('relay_send_to_session').execute({ sessionId: 'target', message: '超出上限' }, exec)
+  } catch (error) { limited = error }
+  assert.equal(limited?.code, 'pending-limit', 'a full pending table refuses a new request')
+
+  for (const dispose of disposers.reverse()) await dispose()
   assert.equal(existsSync(endpointPath()), false, 'teardown removes the endpoint descriptor')
   console.log('OK — remote-relay host bridge, scoped tools, request tracking and completion fan-out passed')
 } finally {

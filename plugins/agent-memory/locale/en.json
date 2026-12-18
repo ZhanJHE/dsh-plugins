@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent memory",
+    "description": "Stores long-term memory in a managed block of the AGENTS.md in the DSH home, with a memory tool and panel editor."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "智能体记忆",
+    "description": "在 DSH 用户目录的 AGENTS.md 受管块中保存长期记忆，提供 memory 工具与面板管理。"
+  }
+}

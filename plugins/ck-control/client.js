@@ -22,22 +22,10 @@ window.__ModuleLoader__.load({
     const API = '/ck-suite/modules'
     const MEM_API = '/ck-suite/memory'
 
-    // Module id -> merged root config key (kept in step with ck-control/index.js).
-    const CONFIG_KEY_OF = {
-      'turn-chime': 'turnChime', 'prompt-quickfill': 'promptQuickfill',
-      'token-usage': 'tokenUsage',
-      'skills-manager': 'skillsManager',
-      'skill-pack': 'skillPack',
-      'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
-      'session-summary': 'sessionSummary',
-      'agent-memory': 'agentMemory',
-      'remote-relay': 'remoteRelay',
-    }
-
     const DICT = {
       en: {
         title: 'Plugin bundle options',
-        hint: 'Options are shown as a multi-level list. Global options come first, followed by each plugin and its own settings. Changes are written to the current profile and survive a restart.',
+        hint: 'Options are shown as a multi-level list. Global options come first, followed by each plugin and its own settings. Feature switches update the matching component row in the Plugins page; settings remain in the current profile.',
         globalTitle: 'Global options',
         loadFailed: 'Subpackage status could not be loaded. Please retry.',
         mountFailed: 'Did not mount: {detail}',
@@ -138,7 +126,7 @@ window.__ModuleLoader__.load({
       },
       zh: {
         title: '插件包选项',
-        hint: '选项按多级列表展示：先是全局选项，再是各插件及其设置项。开关与设置都会写入当前 profile，重启后保留。',
+        hint: '选项按多级列表展示：先是全局选项，再是各插件及其设置项。功能开关与 DSH 插件页的组件开关同步；设置保存到当前 profile。',
         globalTitle: '全局选项',
         loadFailed: '无法读取子包状态，请重试。',
         mountFailed: '装载失败：{detail}',
@@ -406,6 +394,15 @@ window.__ModuleLoader__.load({
       }, [t])
 
       useEffect(() => { void load() }, [load])
+      useEffect(() => {
+        const refresh = () => { if (document.visibilityState === 'visible') void load() }
+        window.addEventListener('focus', refresh)
+        document.addEventListener('visibilitychange', refresh)
+        return () => {
+          window.removeEventListener('focus', refresh)
+          document.removeEventListener('visibilitychange', refresh)
+        }
+      }, [load])
 
       const toggle = useCallback(async (module, next) => {
         markBusy(module.id)
@@ -427,12 +424,6 @@ window.__ModuleLoader__.load({
             setError(publicError(data, t('applyFailed')))
             return { ok: false }
           } else {
-            // Keep the merged Client factory's flags in step with the Host
-            // config before the HMR reload swaps the factory.
-            const flagKey = CONFIG_KEY_OF[module.id]
-            if (flagKey !== undefined && typeof window.__CK_SET_FLAGS__ === 'function') {
-              window.__CK_SET_FLAGS__({ [flagKey]: next })
-            }
             if (data.needsRestart) setNotice(t('restartRequired', { name: module.name }))
             return { ok: true, needsRestart: data.needsRestart === true }
           }

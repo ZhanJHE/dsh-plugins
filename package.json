@@ -1,16 +1,16 @@
 {
   "name": "@zhanjhe/dsh-plugins",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "ZhanJH 的 DSH 插件合集：11 项功能，其中 10 项可独立开关，另含研究员预设。",
+  "description": "ZhanJH 的 DSH 插件合集：15 项功能（14 项可独立开关），另含 3 项 Agent 预设：研究员、文档写作与许愿者；含 /btw 旁支对话、本机 Agent 总线、dsh-tui 命令行模式与会话导出。",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ZhanJHE/dsh-plugins.git"
   },
   "homepage": "https://github.com/ZhanJHE/dsh-plugins",
   "scripts": {
-    "test": "node test/smoke.mjs && node test/researcher-preset.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/cache.mjs && node test/audit.mjs && node test/versions.mjs && node test/inject.mjs && node test/dsh-version.mjs && node test/lifecycle.mjs && node test/auto-update.mjs && node plugins/prompt-quickfill/test/store.mjs && node plugins/token-usage/test/scan.mjs && node plugins/turn-chime/test/client-branches.mjs && node plugins/turn-chime/test/host-branches.mjs && node plugins/skills-manager/test/rewrite.mjs && node plugins/skill-pack/test/source.mjs && node plugins/skill-pack/test/wiring.mjs && node plugins/session-summary/test/summary.mjs && node plugins/session-summary/test/store.mjs && node plugins/session-summary/test/route.mjs && node plugins/agent-memory/test/store.mjs && node plugins/agent-memory/test/tool.mjs && node plugins/agent-memory/test/route.mjs && node plugins/agent-memory/test/wiring.mjs && node plugins/remote-relay/test/relay.mjs && node plugins/remote-relay/test/host.mjs && node scripts/check-skills.mjs && node plugins/opening-injections/test/context.mjs && node plugins/opening-injections/test/system-prompt.mjs && node plugins/opening-injections/test/route.mjs && node plugins/ck-control/test/reminder-persistence.mjs && node test/merged-client.mjs && node audit/run.mjs",
+    "test": "node test/smoke.mjs && node test/researcher-preset.mjs && node test/writer-preset.mjs && node test/wisher-preset.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/cache.mjs && node test/audit.mjs && node test/http.mjs && node test/versions.mjs && node test/dsh-version.mjs && node test/lifecycle.mjs && node test/auto-update.mjs && node plugins/prompt-quickfill/test/store.mjs && node plugins/token-usage/test/scan.mjs && node plugins/token-usage/test/audit-routes.mjs && node plugins/ps-inventory/test/request.mjs && node plugins/turn-chime/test/client-branches.mjs && node plugins/turn-chime/test/host-branches.mjs && node plugins/skills-manager/test/rewrite.mjs && node plugins/skill-pack/test/source.mjs && node plugins/skill-pack/test/wiring.mjs && node plugins/session-summary/test/summary.mjs && node plugins/session-summary/test/store.mjs && node plugins/session-summary/test/route.mjs && node plugins/session-export/test/extract.mjs && node plugins/session-export/test/route.mjs && node plugins/session-export/test/client.mjs && node plugins/btw/test/host.mjs && node plugins/btw/test/client.mjs && node plugins/agent-memory/test/store.mjs && node plugins/agent-memory/test/tool.mjs && node plugins/agent-memory/test/route.mjs && node plugins/agent-memory/test/wiring.mjs && node plugins/remote-relay/test/relay.mjs && node plugins/remote-relay/test/host.mjs && node plugins/terminal-cli/test/leases.mjs && node plugins/terminal-cli/test/options-render.mjs && node plugins/terminal-cli/test/client.mjs && node plugins/terminal-cli/test/host.mjs && node plugins/terminal-cli/test/cli.mjs && node scripts/check-skills.mjs && node plugins/opening-injections/test/context.mjs && node plugins/opening-injections/test/system-prompt.mjs && node plugins/opening-injections/test/route.mjs && node plugins/ck-control/test/reminder-persistence.mjs && node test/client-packages.mjs && node test/agent-bus.mjs && node test/agent-bus-host.mjs && node audit/run.mjs",
     "version:sync": "node scripts/sync-versions.mjs",
     "audit": "node audit/run.mjs",
     "audit:strict": "node audit/run.mjs --strict",
@@ -18,20 +18,27 @@
     "audit:baseline": "node audit/run.mjs --baseline",
     "test:smoke": "node test/smoke.mjs",
     "test:api": "node test/control-api.mjs",
+    "test:agent-bus": "node test/agent-bus.mjs && node test/agent-bus-host.mjs",
+    "test:terminal-cli": "node plugins/terminal-cli/test/leases.mjs && node plugins/terminal-cli/test/options-render.mjs && node plugins/terminal-cli/test/client.mjs && node plugins/terminal-cli/test/host.mjs && node plugins/terminal-cli/test/cli.mjs",
     "test:catalog": "node test/catalog.mjs",
     "test:quickfill": "node plugins/prompt-quickfill/test/store.mjs",
     "test:context": "node plugins/opening-injections/test/context.mjs && node plugins/opening-injections/test/system-prompt.mjs && node plugins/opening-injections/test/route.mjs",
     "test:summary": "node plugins/session-summary/test/summary.mjs",
-    "build:client": "node scripts/merge-clients.mjs",
+    "test:session-export": "node plugins/session-export/test/extract.mjs && node plugins/session-export/test/route.mjs && node plugins/session-export/test/client.mjs",
+    "test:http": "node test/http.mjs",
+    "test:btw": "node plugins/btw/test/host.mjs && node plugins/btw/test/client.mjs",
     "test:parity": "node plugins/token-usage/test/parity.mjs",
     "verify:pack": "node scripts/verify-pack.mjs",
     "verify:profile": "node scripts/verify-profile.mjs",
+    "verify:runtime": "node scripts/verify-runtime.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
     "skills:import": "node scripts/import-skills.mjs",
     "skills:check": "node scripts/check-skills.mjs"
   },
+  "bin": {
+    "agent-bus": "./bin/agent-bus.mjs"
+  },
   "exports": {
-    ".": "./index.js",
-    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
@@ -39,12 +46,12 @@
   "files": [
     "package.json",
     "cordis.patch.yml",
-    "index.js",
-    "client.js",
     "locale/*.json",
     "icon.svg",
     "README.md",
     "docs",
+    "bin",
+    "lib",
     "plugins",
     "presets",
     "skills",
@@ -58,16 +65,6 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-sidebar"
-      ]
     }
   }
 }

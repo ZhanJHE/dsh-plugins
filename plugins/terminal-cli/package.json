@@ -1,0 +1,39 @@
+{
+  "name": "@local/terminal-cli",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "description": "Codex-style terminal mode for DeepSeek Harness with shared sessions, shared configuration and exclusive desktop leases.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "host.js",
+    "leases.js",
+    "cli.mjs",
+    "cli-lib.js",
+    "options.js",
+    "render.js",
+    "tui.js",
+    "client.js",
+    "README.md",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

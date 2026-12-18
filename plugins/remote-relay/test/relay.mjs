@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { analyzeRequest, assistantText, contentText } from '../events.js'
 import { startBridge } from '../bridge.js'
 import { parseEndpoint, readEndpoint } from '../cli-lib.js'
+import { clipTerminalText, sanitizeTerminal } from '../../../shared/terminal-text.js'
 
 const req = 'relay-request-test'
 const base = [
@@ -20,6 +21,9 @@ const base = [
 assert.equal(analyzeRequest(base, req).status, 'queued', 'unknown request is queued')
 assert.equal(contentText([{ type: 'text', text: 'a' }, { type: 'image', data: 'x' }, { type: 'text', text: 'b' }]), 'a\nb')
 assert.equal(assistantText({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: ' hi ' }] } } }), 'hi')
+const hostile = '\x1b]52;c;ZGF0YQ==\x07ok\x1b[31m red\x1b[0m\u202e'
+assert.equal(sanitizeTerminal(hostile), 'ok red')
+assert.equal(clipTerminalText('x\x1b[2Jy'.repeat(5), 5), 'xyxy…')
 
 const queued = [...base,
   { seq: 4, type: 'turn/start', data: { turn: 2 } },

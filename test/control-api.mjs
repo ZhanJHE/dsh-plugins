@@ -3,27 +3,27 @@
  * Run: node test/control-api.mjs
  */
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const asUrl = file => pathToFileURL(resolve(root, file)).href
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 
-// Feature flags now live in the root row config, written through configEditor.
-const flags = {
-  turnChime: true, promptQuickfill: true, tokenUsage: true,
-  skillsManager: true, psInventory: true, openingInjections: true,
-  ckControl: true,
-}
+// Feature toggles target the independent DSH Loader rows; configEditor only
+// persists ck-control's own update-reminder state.
+const { MODULES } = await import(asUrl('shared/modules.js'))
+const enabled = new Set(MODULES.map(module => module.id))
+const diagnostics = new Map()
 const calls = []
+const configEdits = []
 const settingCalls = []
 const settings = { subagent: { maxActiveSubagents: 8 } }
 const configEditor = {
   async edit(entry, change) {
-    const next = change({ ...flags }, {})
-    Object.assign(flags, next)
-    calls.push(['configEditor.edit', next])
+    const next = change({ ...entry.options.config }, {})
+    entry.options.config = next
+    configEdits.push(next)
     return undefined
   },
 }
@@ -31,11 +31,6 @@ let settingsRevision = 1
 let forceStale = false
 let restartResult = false
 const capturedRoutes = []
-const ID_TO_KEY = {
-  'turn-chime': 'turnChime', 'prompt-quickfill': 'promptQuickfill',
-  'token-usage': 'tokenUsage', 'skills-manager': 'skillsManager',
-  'ps-inventory': 'psInventory', 'opening-injections': 'openingInjections',
-}
 globalThis.fetch = async () => ({
   ok: true,
   text: async () => JSON.stringify({
@@ -44,7 +39,7 @@ globalThis.fetch = async () => ({
       name: '@zhanjhe/dsh-plugins',
       versions: [{
         version: '1.8.4',
-        engines: { dsh: '0.3.0-rc.3' },
+        engines: { dsh: '0.3.0-rc.4' },
         source: {
           type: 'git',
           url: 'https://github.com/ZhanJHE/dsh-plugins.git',
@@ -56,7 +51,7 @@ globalThis.fetch = async () => ({
 })
 const ctx = {
   effect(fn) { return fn() },
-  fiber: { entry: { options: { id: 'ck-plugin-suite', config: flags } } },
+  fiber: { entry: { options: { id: 'ck-plugin-suite', config: {} } } },
   configEditor,
   get(name) {
     if (name === 'connection') return { requestRejection: () => undefined }
@@ -85,10 +80,11 @@ const ctx = {
   },
   pluginManager: {
     async listPlugins() {
-      const { MODULES } = await import(asUrl('shared/modules.js'))
       return MODULES.map(module => ({
         entryId: `include:${module.id}`,
+        patchId: module.id,
         enabled: enabled.has(module.id),
+        ...diagnostics.has(module.id) ? { diagnostic: diagnostics.get(module.id) } : {},
       }))
     },
     async setPluginEnabled(id, value) {
@@ -153,14 +149,18 @@ async function call(req, route = moduleRoute) {
 
 const list = await call(new MockReq(null))
 check(list.status === 200 && list.data.ok, 'GET returns ok')
-const { MODULES } = await import(pathToFileURL(join(root, 'shared', 'modules.js')).href)
 check(list.data.modules?.length === MODULES.length,
   `GET lists ${MODULES.length} modules (got ${list.data.modules?.length})`)
 check(list.data.modules?.find(m => m.id === 'turn-chime')?.enabled === true, 'GET reports enabled module')
 check(list.data.update?.current === '1.8.4', 'GET reports the installed version')
 check(list.data.update?.sourceKind === 'link', 'GET reports the local-link install')
 check(list.data.update?.latest === null, 'no newer version is advertised by the mocked index')
-check(list.data.update?.recommendedDshVersion === '0.3.0-rc.3', 'GET reports the recommended DSH version')
+check(list.data.update?.recommendedDshVersion === '0.3.0-rc.4', 'GET reports the recommended DSH version')
+diagnostics.set('skills-manager', 'skill provider unavailable')
+const diagnosticList = await call(new MockReq(null))
+check(diagnosticList.data.modules?.find(m => m.id === 'skills-manager')?.loadError?.detail === 'skill provider unavailable',
+  'GET reports a row diagnostic as a mount error')
+diagnostics.clear()
 
 const set = new MockReq(JSON.stringify({ id: 'turn-chime', enabled: false }), {}, 'POST')
 const pending = call(set)
@@ -168,8 +168,9 @@ set.emit('data', set.body)
 set.emit('end')
 const setResult = await pending
 check(setResult.status === 200 && setResult.data.ok, 'POST returns ok')
-check(calls.length === 1 && calls[0][0] === 'configEditor.edit' && calls[0][1].turnChime === false,
-  'POST writes the turnChime flag through configEditor')
+check(calls.length === 1 && calls[0][0] === 'include:turn-chime' && calls[0][1] === false,
+  'POST disables the turn-chime Loader row through pluginManager')
+check(configEdits.length === 0, 'feature toggle does not rewrite ck-control row config')
 const after = await call(new MockReq(null))
 check(after.data.modules?.find(m => m.id === 'turn-chime')?.enabled === false, 'POST changes reported state')
 
@@ -210,7 +211,7 @@ check(restart.status === 200 && restart.data.ok === true && restart.data.needsRe
   'restart-required is reported as accepted with needsRestart')
 restartResult = false
 
-// Feature flag writes never go through the settings revision path.
+// Feature row writes never go through the settings revision path.
 const staleBefore = settingCalls.length
 forceStale = true
 const staleReq = new MockReq(JSON.stringify({ id: 'turn-chime', enabled: true }), {}, 'POST')

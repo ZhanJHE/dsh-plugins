@@ -40,7 +40,7 @@
 
 ## 开关
 
-根包 config 的 `promptQuickfill`（默认 `true`）。控制面板「插件包选项」里可关；关闭后 Host 路由与 Client 按钮同时卸载，存储文件保留。
+独立 Loader 行 `prompt-quickfill` 默认启用，由 `pluginManager.setPluginEnabled` 修改 profile 状态；DSH 插件页和「插件包选项」操作同一行。关闭后 Host 路由与 Client 按钮同时卸载，存储文件保留。旧根 config 的 `promptQuickfill` 不再生效。
 
 ## 测试
 

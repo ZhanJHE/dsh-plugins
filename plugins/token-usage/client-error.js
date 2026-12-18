@@ -43,6 +43,7 @@ export function createClientErrorHandler(options = {}) {
       body = await readJsonBody(req, ERROR_BODY_LIMIT)
     } catch (error) {
       const tooLarge = error && error.code === 'body-too-large'
+      if (tooLarge && !res.headersSent) res.setHeader('connection', 'close')
       sendFailure(
         res,
         tooLarge ? STATUS_BY_CODE.payloadTooLarge : STATUS_BY_CODE.badRequest,

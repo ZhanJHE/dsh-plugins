@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Command-line mode",
+    "description": "Run dsh-tui beside the desktop app with shared sessions, models, permissions and configuration. Opening a conversation on one side disables it live on the other. Includes interactive terminal, JSON exec, resume/fork, models, permissions, approvals, images and native slash commands."
+  }
+}

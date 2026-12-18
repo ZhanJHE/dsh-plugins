@@ -24,14 +24,12 @@ const check = (ok, message) => { if (!ok) failures.push(message) }
 const required = [
   'package.json',
   'cordis.patch.yml',
-  'index.js',
-  'client.js',
   'icon.svg',
   'README.md',
 ]
 for (const file of required) check(files.includes(file), `packed files include ${file}`)
 
-const prefixes = ['locale/', 'docs/', 'plugins/', 'presets/', 'skills/', 'shared/', 'architecture/', 'audit/', 'test/', '开发文档/', 'scripts/']
+const prefixes = ['locale/', 'docs/', 'bin/', 'lib/', 'plugins/', 'presets/', 'skills/', 'shared/', 'architecture/', 'audit/', 'test/', '开发文档/', 'scripts/']
 for (const prefix of prefixes) {
   check(files.some(file => file.startsWith(prefix)), `packed files include ${prefix}`)
 }
@@ -40,6 +38,57 @@ check(files.some(file => /^locale\/[^/]+\.json$/u.test(file)), 'packed files inc
 check(files.some(file => entryPath(file, 'docs/DETAIL.md')), 'packed files include docs/DETAIL.md')
 check(files.some(file => entryPath(file, 'docs/DETAIL.zh.md')), 'packed files include docs/DETAIL.zh.md')
 check(files.some(file => entryPath(file, 'docs/preview.svg')), 'packed files include docs/preview.svg')
+for (const file of [
+  'bin/agent-bus.mjs',
+  'bin/agent-bus.cmd',
+  'bin/agent-bus',
+  'lib/agent-bus/cli.mjs',
+  'lib/agent-bus/client.mjs',
+  'lib/agent-bus/broker.mjs',
+  'lib/agent-bus/common.mjs',
+  'lib/agent-bus/host.mjs',
+  'shared/terminal-text.js',
+  'docs/AGENT-BUS.md',
+  'test/agent-bus.mjs',
+  'test/agent-bus-host.mjs',
+  'test/http.mjs',
+  'scripts/verify-runtime.mjs',
+  'scripts/verify-release.mjs',
+  'plugins/terminal-cli/index.js',
+  'plugins/terminal-cli/host.js',
+  'plugins/terminal-cli/leases.js',
+  'plugins/terminal-cli/cli.mjs',
+  'plugins/terminal-cli/cli-lib.js',
+  'plugins/terminal-cli/options.js',
+  'plugins/terminal-cli/render.js',
+  'plugins/terminal-cli/tui.js',
+  'plugins/terminal-cli/README.md',
+  'plugins/terminal-cli/test/leases.mjs',
+  'plugins/terminal-cli/test/host.mjs',
+  'plugins/terminal-cli/test/cli.mjs',
+]) {
+  check(files.includes(file), `packed files include ${file}`)
+}
+for (const retired of ['index.js', 'client.js']) {
+  check(!files.includes(retired), `packed files omit retired root ${retired}`)
+}
+const { PRESETS, SUBPACKAGES } = await import('../architecture/contract.mjs')
+for (const preset of PRESETS) {
+  if (preset.skillFile !== undefined) {
+    check(files.includes(preset.skillFile), `packed files include preset skill ${preset.skillFile}`)
+  }
+  if (preset.referencesDir !== undefined) {
+    check(files.some(file => file.startsWith(`${preset.referencesDir}/`)),
+      `packed files include reference documents for ${preset.id}`)
+  }
+}
+for (const entry of SUBPACKAGES) {
+  const prefix = `plugins/${entry.dir}/`
+  for (const name of ['package.json', 'index.js', 'icon.svg', 'locale/en.json', 'locale/zh.json']) {
+    check(files.includes(prefix + name), `packed files include ${prefix}${name}`)
+  }
+  if (entry.client) check(files.includes(prefix + 'client.js'), `packed files include ${prefix}client.js`)
+}
 
 function entryPath(file, target) {
   return file === target

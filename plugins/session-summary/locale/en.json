@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session summaries",
+    "description": "Generates structured summaries from local session logs and saves recoverable handoff Markdown."
+  }
+}

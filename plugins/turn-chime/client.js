@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const MAX_SEEN_KEYS = 400
     const FAILED_REASONS = new Set([
       'error', 'failed', 'aborted', 'cancelled', 'canceled',
-      'blocked', 'interrupted', 'max-tokens',
+      'blocked', 'interrupted', 'max-tokens', 'forked',
     ])
 
     // Runtime dictionaries live here because a Client bundle cannot import
@@ -211,11 +211,9 @@ window.__ModuleLoader__.load({
             const payload = await response.json();
             if (!payload || payload.ok !== true || !Array.isArray(payload.turns)) return;
             let matched = false;
-            let hadSessionRecord = false;
             for (const turn of payload.turns) {
               if (!turn || typeof turn !== 'object') continue;
               if (sessionId && turn.sessionId !== sessionId) continue;
-              hadSessionRecord = true;
               const key = `${turn.sessionId}:${turn.seq}`;
               if (seen.has(key)) continue;
               seen.add(key);
@@ -228,7 +226,10 @@ window.__ModuleLoader__.load({
             }
             // The durable event can commit slightly after the status signal;
             // retry a bounded number of times before giving up on this signal.
-            if (!matched && !hadSessionRecord && attempt < MAX_PULL_RETRIES) {
+            // A record for an older turn can already exist for this session.
+            // It proves nothing about the newly signalled turn, so retry while
+            // no unseen durable record has arrived for this session.
+            if (!matched && attempt < MAX_PULL_RETRIES) {
               later(() => { void pullTurns(sessionId, attempt + 1); }, PULL_RETRY_MS);
             }
           } catch {

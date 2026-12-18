@@ -1,15 +1,15 @@
 /**
  * Host half of the ZhanJH的插件包 control panel.
  *
- * GET  /ck-suite/modules — list subpackages, their enablement and per-package options.
- * POST /ck-suite/modules — { id, enabled } toggles a row through plugin-manager;
- *                          { id, option, value } writes one option through settings.
+ * GET  /ck-suite/modules — list components with actual Loader state and options.
+ * POST /ck-suite/modules — { id, enabled } toggles the matching DSH Loader row;
+ *                          { id, option, value } writes a setting.
  *
- * Both writes use DSH's own services, so the profile patch stays the source of
+ * Both writes use DSH's own services, so profile state remains the source of
  * truth and no bundle file is rewritten at runtime.
  */
-import { registerSecureRoute, readJsonBody, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
-import { entryIdOf, MODULES } from '../../shared/modules.js'
+import { registerSecureRoute, readJsonBody, sendJson, sendRequestBodyFailure, STATUS_BY_CODE } from '../../shared/http.js'
+import { MODULES } from '../../shared/modules.js'
 import { dshVersionStatus } from '../../shared/compat.js'
 import { RECOMMENDED_DSH_VERSION } from '../../shared/catalog.js'
 
@@ -33,35 +33,6 @@ const BUNDLE_ID = 'ck-plugin-suite'
 const SETTINGS_NS = 'ck-control'
 const REMINDED_KEY = 'remindedVersions'
 const CHECK_TIMEOUT_MS = 8000
-
-// After the single-package merge, feature switches live in this row's config,
-// not in per-row plugin enablement. Map the panel's module id to its config key.
-const CONFIG_KEY_OF = Object.freeze({
-  'turn-chime': 'turnChime',
-  'prompt-quickfill': 'promptQuickfill',
-  'token-usage': 'tokenUsage',
-  'skills-manager': 'skillsManager',
-  'skill-pack': 'skillPack',
-  'ps-inventory': 'psInventory',
-  'opening-injections': 'openingInjections',
-  'session-summary': 'sessionSummary',
-  'agent-memory': 'agentMemory',
-  'remote-relay': 'remoteRelay',
-})
-
-const DEFAULTS = Object.freeze({
-  turnChime: true, promptQuickfill: true, tokenUsage: true,
-  skillsManager: true, psInventory: true, openingInjections: true,
-  skillPack: true,
-  sessionSummary: true,
-  agentMemory: true,
-  remoteRelay: true,
-})
-
-function isFeatureEnabled(config, key) {
-  const value = config?.[key]
-  return typeof value === 'boolean' ? value : DEFAULTS[key] === true
-}
 
 /**
  * Versions whose reminder write was started in this process. Writing the
@@ -291,19 +262,14 @@ function settingValues(ctx) {
   return result
 }
 
-// The root assembler publishes its per-feature mount failures as a context
-// value, not a service: a diagnostic must not gate activation. Read it without
-// the inject requirement so a missing value is just "nothing failed".
-function loadErrorsOf(ctx) {
-  const value = ctx.get('ckSuiteLoadErrors', false)
-  return value instanceof Map ? value : new Map()
-}
-
 async function listModules(ctx) {
   const values = settingValues(ctx)
-  const config = ownConfig(ctx) ?? {}
-  const loadErrors = loadErrorsOf(ctx)
+  const plugins = await ctx.pluginManager.listPlugins()
+  const rows = new Map(plugins
+    .filter(row => typeof row?.patchId === 'string')
+    .map(row => [row.patchId, row]))
   return MODULES.map(module => {
+    const row = rows.get(module.id)
     const options = (module.options ?? []).map(option => ({
       ...option,
       value: values.get(option.namespace)?.value?.[option.key] ?? option.default,
@@ -315,9 +281,12 @@ async function listModules(ctx) {
       // Present when the module ships its own Client-side editor; the panel
       // renders it under the module row instead of a flat settings option.
       editor: module.editor ?? null,
-      enabled: isFeatureEnabled(config, CONFIG_KEY_OF[module.id]),
+      enabled: row?.enabled === true,
+      readOnlyReason: typeof row?.readOnlyReason === 'string' ? row.readOnlyReason : null,
       options,
-      loadError: loadErrors.get(module.id) ?? null,
+      loadError: typeof row?.diagnostic === 'string' && row.diagnostic !== ''
+        ? { detail: row.diagnostic }
+        : null,
     }
   })
 }
@@ -484,10 +453,7 @@ export function apply(ctx) {
           body = await readJsonBody(req, BODY_LIMIT)
         } catch (error) {
           console.error('[ck-control] body read failed', error)
-          sendJson(res, Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest, {
-            ok: false,
-            error: typeof error?.publicMessage === 'string' ? error.publicMessage : 'Invalid JSON body',
-          })
+          sendRequestBodyFailure(res, error, 'Invalid JSON body')
           return
         }
         const module = BY_ID.get(typeof body.id === 'string' ? body.id.trim() : '')
@@ -508,21 +474,26 @@ export function apply(ctx) {
             sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: 'Invalid enabled value' })
             return
           }
-          const key = CONFIG_KEY_OF[module.id]
-          if (key === undefined) {
-            sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: 'Unknown module' })
+          const row = (await ctx.pluginManager.listPlugins()).find(item => item?.patchId === module.id)
+          if (row === undefined || typeof row.entryId !== 'string') {
+            sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: '无法定位该功能的插件行，请刷新后重试。' })
             return
           }
-          const editor = configEditorOf(ctx)
-          const entry = ctx.fiber?.entry
-          if (editor === undefined || entry === undefined) {
-            sendJson(res, STATUS_BY_CODE.internal, { ok: false, error: '配置编辑器不可用，无法保存开关。' })
+          if (typeof row.readOnlyReason === 'string') {
+            sendJson(res, STATUS_BY_CODE.badRequest, { ok: false, error: '该功能的插件行当前不可切换。' })
             return
           }
-          await editor.edit(entry, current => ({ ...current, [key]: body.enabled }))
-          // A normal config field restarts this plugin's fiber, so the new
-          // apply() rebuilds both Host and Client from the updated flags.
-          sendJson(res, 200, { ok: true, needsRestart: true, application: 'applied' })
+          const result = await ctx.pluginManager.setPluginEnabled(row.entryId, body.enabled)
+          const application = typeof result?.application === 'string' ? result.application : 'unknown'
+          if (application !== 'applied' && application !== 'restart-required') {
+            const code = typeof result?.error?.code === 'string' ? `（${result.error.code}）` : ''
+            throw publicError(`开关未生效${code}，请重试。`)
+          }
+          sendJson(res, 200, {
+            ok: true,
+            needsRestart: application === 'restart-required',
+            application,
+          })
         } catch (error) {
           fail(res, error, 'Internal error.')
         }
@@ -544,10 +515,7 @@ export function apply(ctx) {
         body = await readJsonBody(req, BODY_LIMIT)
       } catch (error) {
         console.error('[ck-control] update body read failed', error)
-        sendJson(res, Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest, {
-          ok: false,
-          error: typeof error?.publicMessage === 'string' ? error.publicMessage : 'Invalid JSON body',
-        })
+        sendRequestBodyFailure(res, error, 'Invalid JSON body')
         return
       }
       if (body === null || typeof body !== 'object' || Array.isArray(body)) {

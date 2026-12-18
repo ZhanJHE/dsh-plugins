@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "本机 Agent 总线",
+    "description": "启用时把 agent-bus 命令注册到当前用户 PATH，供任意框架的 Agent 临时广播、监听与回信；停用或卸载时删除命令包装。不注册模型工具或技能。"
+  }
+}

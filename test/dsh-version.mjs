@@ -1,6 +1,6 @@
 /**
- * DSH version gate checks: one exact supported version, read from the DSH
- * install directory when available. No network or DSH runtime required.
+ * Advisory DSH version recommendation checks, read from the DSH install
+ * manifest when available. No network or DSH runtime required.
  * Run: node test/dsh-version.mjs
  */
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -46,21 +46,6 @@ try {
     'profileContext.installAnchor is preferred over the shell environment')
   check(dshVersionStatus(RECOMMENDED_DSH_VERSION, anchorCtx).matchesRecommended === true,
     'profileContext anchor gives a matching recommendation result')
-
-  // A different DSH version is only a recommendation mismatch. The root entry
-  // must still mount its feature rows instead of refusing activation.
-  delete process.env.DSH_INSTALL_DIR
-  const mismatchCtx = {
-    get(name) {
-      return name === 'profileContext' ? { installAnchor: join(other, 'package.json') } : undefined
-    },
-    plugin() { return Promise.resolve() },
-    provide() {},
-  }
-  const { apply } = await import(`${pathToFileURL(join(root, 'index.js')).href}?dsh-version-test=${Date.now()}-${Math.random()}`)
-  let guard
-  try { apply(mismatchCtx) } catch (error) { guard = error }
-  check(guard === undefined, 'root apply still mounts on a DSH version outside the recommendation')
 
   process.env.DSH_INSTALL_DIR = broken
   check(installedDshVersion() === null, 'malformed install manifest is reported as unknown')

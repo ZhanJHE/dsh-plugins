@@ -9,7 +9,7 @@
  */
 import { readJsonBody, registerSecureRoute, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 import { createMemoryStore, MemoryError } from './store.js'
-import { createMemoryTool } from './tool.js'
+import { createMemoryTool, guardMemoryExecution } from './tool.js'
 
 export const inject = ['webServer', 'tools']
 export const ROUTE_PATH = '/ck-suite/memory'
@@ -40,6 +40,7 @@ export function createMemoryHandler({ store }) {
         body = await readJsonBody(req, BODY_LIMIT)
       } catch (error) {
         const status = Number.isInteger(error?.status) ? error.status : STATUS_BY_CODE.badRequest
+        if (status === STATUS_BY_CODE.payloadTooLarge && !res.headersSent) res.setHeader('connection', 'close')
         fail(status, typeof error?.code === 'string' ? error.code : 'bad-request',
           typeof error?.publicMessage === 'string' ? error.publicMessage : 'Unreadable request body.')
         return
@@ -85,6 +86,20 @@ export function apply(ctx) {
   const store = createMemoryStore()
   const handler = createMemoryHandler({ store })
   ctx.effect(() => ctx.tools.register(createMemoryTool(store)), 'agent-memory: tool')
+  ctx.effect(() => ctx.tools.guard(guardMemoryExecution), 'agent-memory: agent scope policy')
+  // A preset can only describe its own child rows; the global memory tool is
+  // owned here. Hide it from newly entered wisher Agents at their own scope.
+  // The global guard above remains the authoritative boundary, including for
+  // Agents that were already live before this plugin activated.
+  ctx.effect(() => ctx.on('agent/created', payload => {
+    const agent = payload?.agent
+    if (agent?.session?.header?.agentPreset !== 'wisher') return
+    try {
+      agent.ctx.effect(() => agent.ctx.tools.restrict({ deny: ['memory'] }), 'agent-memory: hide from wisher')
+    } catch (error) {
+      ctx.logger?.warn?.('[agent-memory] could not hide memory from wisher:', error?.message ?? error)
+    }
+  }), 'agent-memory: wisher visibility')
   registerSecureRoute(ctx, {
     kind: 'exact',
     path: ROUTE_PATH,

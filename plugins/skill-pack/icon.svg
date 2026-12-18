@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Repository skill pack">
+  <rect width="64" height="64" rx="14" fill="#0e7490"/>
+  <path d="M12 23l20-9 20 9-20 9z" fill="#ffffff"/>
+  <path d="M12 31l20 9 20-9M12 39l20 9 20-9" fill="none" stroke="#bae6fd" stroke-width="4" stroke-linejoin="round"/>
+</svg>
