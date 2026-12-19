@@ -38,8 +38,22 @@
             "dsh": "0.3.0-rc.4"
           },
           "recommendedDsh": "0.3.0-rc.4"
+        },
+        {
+          "version": "0.8.0",
+          "publishTimestamp": 1797662786,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/ZhanJHE/dsh-plugins.git",
+            "commit": "7d08700e3ef930ca66c42b7d76382f39cb3c044a"
+          },
+          "engines": {
+            "dsh": "0.3.0-rc.4"
+          },
+          "recommendedDsh": "0.3.0-rc.4"
         }
-      ]
+      ],
+      "yanked": []
     }
   ]
 }
