@@ -186,6 +186,7 @@ window.__ModuleLoader__.load({
           const error = new Error('request rejected');
           error.status = response.status;
           error.code = data && typeof data.code === 'string' ? data.code : '';
+          error.serverMessage = data && typeof data.message === 'string' ? data.message : '';
           throw error;
         }
         return data;
@@ -197,6 +198,10 @@ window.__ModuleLoader__.load({
 
     function messageFor(error, translate) {
       if (error && error.name === 'AbortError') return translate('notice.timeout');
+      if (error && (error.code === 'store-corrupt' || error.code === 'write-failed')
+        && typeof error.serverMessage === 'string' && error.serverMessage !== '') {
+        return error.serverMessage;
+      }
       const key = error && typeof error.code === 'string' ? ERROR_KEY[error.code] : undefined;
       if (key !== undefined) return translate(key);
       if (error && (error.status === 401 || error.status === 403)) return translate('notice.unauthorized');

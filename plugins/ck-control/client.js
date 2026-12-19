@@ -69,19 +69,32 @@ window.__ModuleLoader__.load({
         updateErrNetwork: 'Could not connect to GitHub. Check the network, DNS or proxy and try again.',
         updateErrHttp: 'Update check failed (HTTP {status}).',
         updateErrIndex: 'The remote version index is invalid.',
+        updateErrState: 'The local update state file is unreadable or invalid.',
         updateErrGeneric: 'Update check failed.',
+        updateYanked: 'Installed version {version} has been withdrawn from the update channel.',
+        updateYankedReason: 'Reason: {reason}',
+        updateRollback: 'Roll back to {version}',
+        updateRollbackHint: 'To roll back, quit DSH completely, then run this command in a terminal: {command}',
+        updateRollbackPrepare: 'Target predates 0.8.0. First run this memory export and confirm it succeeds; only then run the rollback command below. If it fails, stop: {command}',
+        rollbackCopy: 'Copy rollback command',
+        rollbackPrepareCopy: 'Copy memory export command',
+        rollbackPrepareCopied: 'Memory export command copied. Run it first and check it succeeds before rolling back.',
+        rollbackCopied: 'Rollback command copied. Quit DSH before running it.',
+        rollbackCopyFailed: 'Could not copy the command. Select it manually.',
         memTitle: 'Agent memory',
-        memHint: 'Long-term memory lives in the managed block of the AGENTS.md in the DSH user home. Content outside the block is preserved; new sessions read the block automatically. Turning the feature off does not remove or stop injecting this block.',
+        memHint: 'Long-term memory is stored in memory.json and injected as a private system-prompt section only for allowed Agents. It is not part of AGENTS.md. Changes apply on the next model assembly; messages already sent are not rewritten.',
         memPath: 'Memory file: {path}',
+        memBlockedPath: 'Legacy block path: {path}',
+        memScope: 'Injection scope: {scope}',
         memLoading: 'Loading memory…',
         memLoadFailed: 'Memory could not be loaded. Try again.',
-        memDisabled: 'Agent memory is off. The memory tool and editor are disabled. Any memory block still in the AGENTS.md in the DSH user home remains injected into new sessions. To stop any remaining injection, remove that block from AGENTS.md or turn the feature on and use “Clear memory and disable”.',
-        memUsage: '{entries}/{maxEntries} entries · memory block {blockBytes} / available {availableBytes} bytes',
+        memDisabled: 'Agent memory is off. Records are retained, but no session receives memory and the memory tool is disabled. Re-enable it to inject records again.',
+        memUsage: '{entries}/{maxEntries} entries · prompt section {sectionBytes} / {maxSectionBytes} bytes',
         memChars: '{chars} characters of memory text',
-        memBudget: 'Conservative write budget {budgetBytes} bytes (derived from the user-global instruction cap): AGENTS.md outside the block {outsideBytes} bytes, ~/.agents/AGENTS.md {agentsBytes} bytes, plus {reserveBytes} bytes reserved. DSH determines the actual rendered/truncated text.',
-        memOverBudget: 'The memory block is larger than the currently available quota. Delete entries or shorten other AGENTS.md content first.',
-        memBudgetFull: 'The memory block and other instruction content have reached the conservative write budget ({budgetBytes} bytes). Delete entries or shorten other AGENTS.md content before adding more.',
-        memHalfBudget: 'More than half of the available memory quota is in use.',
+        memBudget: 'The memory section has an independent {maxSectionBytes}-byte limit. Entries are injected through an Agent-scoped system-prompt section; AGENTS.md and its instruction budget are no longer touched.',
+        memOverBudget: 'The memory section exceeds {maxSectionBytes} bytes. Delete or shorten entries before adding more.',
+        memBudgetFull: 'The memory section has reached its {maxSectionBytes}-byte limit. Delete or shorten entries before adding more.',
+        memHalfBudget: 'More than half of the memory section quota is in use.',
         memListFull: 'The {maxEntries}-entry limit is reached. Merge or delete old entries first.',
         memAddPlaceholder: 'Write one long-term memory (max {max} characters)',
         memAdd: 'Add',
@@ -100,25 +113,33 @@ window.__ModuleLoader__.load({
         memSaved: 'Memory saved.',
         memUpdated: 'Memory updated.',
         memDeleted: 'Memory deleted.',
-        memCleared: 'Memory block cleared.',
-        memNothingToClear: 'There is no memory block to clear.',
+        memCleared: 'Memory cleared.',
+        memNothingToClear: 'There are no memory entries to clear.',
         memActionFailed: 'The memory change was not saved. Please try again.',
         memClear: 'Clear memory',
         memClearConfirm: 'Click again to clear memory',
         memClearDisable: 'Clear memory and disable',
         memClearDisableConfirm: 'Click again to clear memory and disable',
         memClearDisableDone: 'Memory cleared and Agent memory disabled.',
-        memClearDisableNoBlock: 'No memory block to clear; Agent memory is disabled.',
+        memClearDisableNoBlock: 'Memory was already empty; Agent memory is disabled.',
         memClearDisableRestart: '{message} Restart DSH to finish disabling.',
         memClearDisableFailed: 'Memory was cleared, but disabling Agent memory failed. Use the switch above to retry.',
         memUnsavedEdit: 'Save or cancel the current edit before editing another entry.',
         memRefresh: 'Refresh',
         memRetryAfterFix: 'I fixed it, retry',
-        memErrCorrupt: 'The ck-memory markers in AGENTS.md are invalid, so nothing was written. Repair or remove the managed block manually, then retry.',
-        memErrUnreadable: 'Could not read AGENTS.md. Check its permissions or content and try again.',
-        memErrUnwritable: 'Could not save AGENTS.md. Check its permissions and try again.',
-        memErrBudgetUnreadable: 'Could not read ~/.agents/AGENTS.md, so the conservative write budget cannot be computed.',
-        memErrBudgetExceeded: 'The memory block exceeds the available quota. Delete entries or shorten other AGENTS.md content.',
+        memRestoreBackup: 'Restore from backup',
+        memRestoring: 'Restoring…',
+        memRestored: 'Memory restored from the last readable backup.',
+        memErrCorrupt: 'memory.json is unreadable or invalid. Nothing was injected or overwritten.',
+        memErrUnreadable: 'Could not read the memory file. Check its permissions and try again.',
+        memErrUnwritable: 'Could not save the memory file. Check its permissions and try again.',
+        memErrConflict: 'Memory changed in another operation. Refresh before retrying; your unsaved input is still here.',
+        memErrLocked: 'Another operation is writing memory. Wait a moment and retry.',
+        memErrMigrationBlocked: 'Legacy AGENTS.md memory needs repair before it can be migrated. Nothing was overwritten.',
+        memErrNoBackup: 'There is no readable backup to restore.',
+        memErrNotCorrupt: 'The memory file is readable, so backup restore is not available.',
+        memErrBackupCorrupt: 'The backup is also unreadable and cannot be restored.',
+        memErrBudgetExceeded: 'The memory section would exceed its byte limit. Delete or shorten entries first.',
         memErrListFull: 'The memory entry limit has been reached. Merge or delete old entries first.',
         memErrNotFound: 'That memory entry no longer exists. Refresh and try again.',
         memErrInvalidText: 'Memory text must be non-empty and within the character limit.',
@@ -170,19 +191,32 @@ window.__ModuleLoader__.load({
         updateErrNetwork: '无法连接 GitHub。请检查网络、DNS 或代理后重试。',
         updateErrHttp: '检查更新失败（HTTP {status}）。',
         updateErrIndex: '远端版本索引无效。',
+        updateErrState: '本机更新状态文件无法读取或内容无效。',
         updateErrGeneric: '检查更新失败。',
+        updateYanked: '已安装的 {version} 已从更新渠道撤回。',
+        updateYankedReason: '原因：{reason}',
+        updateRollback: '回滚到 {version}',
+        updateRollbackHint: '回滚前请完全退出 DSH，然后在终端运行：{command}',
+        updateRollbackPrepare: '目标版本早于 0.8.0：请先运行以下记忆导出命令，确认成功后，再退出 DSH 并运行下方回滚命令；导出失败时请停止，不要降级：{command}',
+        rollbackCopy: '复制回滚命令',
+        rollbackPrepareCopy: '复制记忆导出命令',
+        rollbackPrepareCopied: '记忆导出命令已复制。请先单独运行并确认成功，再执行回滚。',
+        rollbackCopied: '回滚命令已复制。请退出 DSH 后再运行。',
+        rollbackCopyFailed: '复制失败，请手动选择命令。',
         memTitle: '智能体记忆',
-        memHint: '长期记忆保存在 DSH 用户目录的 AGENTS.md 受管块中；块外内容逐字节保留。新会话会自动读取。关闭功能不会删除或停止注入该块。',
+        memHint: '长期记忆保存在独立的 memory.json 中，只对允许的 Agent 以私有系统提示词段落注入，不再写入 AGENTS.md。修改在下一回合组装时生效，已发送的历史不会被改写。',
         memPath: '记忆文件：{path}',
+        memBlockedPath: '旧记忆块位置：{path}',
+        memScope: '注入范围：{scope}',
         memLoading: '正在读取记忆…',
         memLoadFailed: '记忆读取失败，请重试。',
-        memDisabled: '智能体记忆已关闭。memory 工具和编辑区已停用。DSH 用户目录的 AGENTS.md 中如果仍有记忆块，它仍会被新会话注入。要停止可能保留的注入，请手工删除该块，或重新打开开关后使用“清空并停用”。',
-        memUsage: '{entries}/{maxEntries} 条 · 记忆块 {blockBytes} / 可用 {availableBytes} 字节',
+        memDisabled: '智能体记忆已关闭。记录仍保留，但不会注入任何会话，memory 工具也已停用。重新启用后恢复注入。',
+        memUsage: '{entries}/{maxEntries} 条 · 提示词段落 {sectionBytes} / {maxSectionBytes} 字节',
         memChars: '记忆正文 {chars} 个字符',
-        memBudget: '保守写入预算 {budgetBytes} 字节（基于用户全局指令上限）：AGENTS.md 块外内容 {outsideBytes} 字节，~/.agents/AGENTS.md {agentsBytes} 字节，另预留 {reserveBytes} 字节；实际渲染与截断由 DSH 决定。',
-        memOverBudget: '记忆块已超过当前可用额度，请先删减条目或精简 AGENTS.md 的其他内容。',
-        memBudgetFull: '记忆块与其他指令内容已占用保守写入预算（{budgetBytes} 字节），请先删减条目或精简 AGENTS.md 的其他内容后再新增。',
-        memHalfBudget: '已使用可用记忆额度的一半以上。',
+        memBudget: '记忆段落有独立的 {maxSectionBytes} 字节上限；它通过 Agent 作用域的 system prompt 段落注入，不占用也不改动 AGENTS.md 的指令预算。',
+        memOverBudget: '记忆段落已超过 {maxSectionBytes} 字节，请先删除或缩短条目再新增。',
+        memBudgetFull: '记忆段落已达到 {maxSectionBytes} 字节上限，请先删除或缩短条目再新增。',
+        memHalfBudget: '记忆段落已使用超过一半的字节额度。',
         memListFull: '已达 {maxEntries} 条上限，请先合并或删除旧条目。',
         memAddPlaceholder: '写入一条长期记忆（最多 {max} 个字符）',
         memAdd: '添加',
@@ -201,25 +235,33 @@ window.__ModuleLoader__.load({
         memSaved: '记忆已保存。',
         memUpdated: '记忆已更新。',
         memDeleted: '记忆已删除。',
-        memCleared: '记忆块已清空。',
-        memNothingToClear: '当前没有可清空的记忆块。',
+        memCleared: '记忆已清空。',
+        memNothingToClear: '当前没有可清空的记忆。',
         memActionFailed: '记忆修改未保存，请重试。',
         memClear: '清空记忆',
         memClearConfirm: '再点一次确认清空',
         memClearDisable: '清空并停用',
         memClearDisableConfirm: '再点一次确认清空并停用',
         memClearDisableDone: '已清空记忆并停用智能体记忆。',
-        memClearDisableNoBlock: '当前没有可清空的记忆块；智能体记忆已停用。',
+        memClearDisableNoBlock: '记忆原本已为空；智能体记忆已停用。',
         memClearDisableRestart: '{message} 需要重启 DSH 才能完成停用。',
         memClearDisableFailed: '记忆已清空，但停用智能体记忆失败。请用上面的开关重试。',
         memUnsavedEdit: '请先保存或取消当前编辑，再编辑其他条目。',
         memRefresh: '刷新',
         memRetryAfterFix: '已修复，重试',
-        memErrCorrupt: 'AGENTS.md 的 ck-memory 标记损坏，未做任何写入。请手工修复或删除该标记块，然后重试。',
-        memErrUnreadable: '无法读取 AGENTS.md，请检查文件权限或内容后重试。',
-        memErrUnwritable: '无法保存 AGENTS.md，请检查文件权限后重试。',
-        memErrBudgetUnreadable: '无法读取 ~/.agents/AGENTS.md，无法计算保守写入预算。',
-        memErrBudgetExceeded: '记忆块超过当前可用额度，请先删减条目或精简 AGENTS.md 的其他内容。',
+        memRestoreBackup: '从备份恢复',
+        memRestoring: '正在恢复…',
+        memRestored: '已从最近一份可读备份恢复记忆。',
+        memErrCorrupt: 'memory.json 无法解析或内容无效，未注入也未覆盖。',
+        memErrUnreadable: '无法读取记忆文件，请检查权限后重试。',
+        memErrUnwritable: '无法保存记忆文件，请检查权限后重试。',
+        memErrConflict: '记忆已被其他操作更新。请刷新后重试；当前未保存的输入仍保留在这里。',
+        memErrLocked: '另一个操作正在写入记忆，请稍后重试。',
+        memErrMigrationBlocked: '旧 AGENTS.md 中的记忆块需要先修复才能迁移，未覆盖任何内容。',
+        memErrNoBackup: '没有可读取的备份可供恢复。',
+        memErrNotCorrupt: '当前记忆文件可正常读取，不需要从备份恢复。',
+        memErrBackupCorrupt: '备份也无法解析，不能恢复。',
+        memErrBudgetExceeded: '写入后记忆段落将超过字节上限，请先删除或缩短条目。',
         memErrListFull: '记忆已达条数上限，请先合并或删除旧条目。',
         memErrNotFound: '该记忆条目已不存在，请刷新后重试。',
         memErrInvalidText: '记忆内容必须非空且不超过长度上限。',
@@ -236,6 +278,8 @@ window.__ModuleLoader__.load({
       timeout: 'updateErrTimeout',
       network: 'updateErrNetwork',
       invalid_index: 'updateErrIndex',
+      state_corrupt: 'updateErrState',
+      state_busy: 'updateErrState',
     }
 
     function updateErrorText(t, code) {
@@ -250,15 +294,21 @@ window.__ModuleLoader__.load({
     }
 
     const MEMORY_ERROR_KEYS = {
-      'memory-block-corrupt': 'memErrCorrupt',
+      'store-corrupt': 'memErrCorrupt',
+      'memory-backup-corrupt': 'memErrBackupCorrupt',
       'memory-file-unreadable': 'memErrUnreadable',
-      'memory-file-unwritable': 'memErrUnwritable',
-      'memory-budget-unreadable': 'memErrBudgetUnreadable',
+      'store-write-failed': 'memErrUnwritable',
+      'store-conflict': 'memErrConflict',
+      'memory-migration-blocked': 'memErrMigrationBlocked',
+      'store-locked': 'memErrLocked',
+      'memory-no-backup': 'memErrNoBackup',
+      'memory-not-corrupt': 'memErrNotCorrupt',
       'memory-budget-exceeded': 'memErrBudgetExceeded',
       'memory-list-full': 'memErrListFull',
       'memory-not-found': 'memErrNotFound',
       'invalid-memory-text': 'memErrInvalidText',
       'invalid-memory-id': 'memErrInvalidId',
+      'invalid-expected-revision': 'memErrConflict',
     }
 
     /** Localize an agent-memory error without echoing the Host's Chinese text. */
@@ -536,7 +586,9 @@ window.__ModuleLoader__.load({
                 ? h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateLatest', { version: update.latest }))
                 : update?.error
                   ? null
-                  : h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateUpToDate')),
+                  : update?.yankedCurrent
+                    ? null
+                    : h('span', { key: 'latest', className: 'ckctl-row-meta' }, t('updateUpToDate')),
               update?.latest && update.latestRecommendedDsh && update?.dshVersion !== update.latestRecommendedDsh
                 ? h('span', { key: 'recommended', className: 'ckctl-row-meta' }, t('updateRecommendedDiff', {
                   required: update.latestRecommendedDsh,
@@ -545,6 +597,22 @@ window.__ModuleLoader__.load({
                 : null,
               update?.sourceKind === 'link'
                 ? h('span', { key: 'mode', className: 'ckctl-row-warn' }, t('updateLinkMode'))
+                : null,
+              update?.yankedCurrent
+                ? h('span', { key: 'yanked', className: 'ckctl-row-warn', role: 'alert' },
+                  t('updateYanked', { version: update.yankedCurrent.version }))
+                : null,
+              update?.yankedCurrent?.reason
+                ? h('span', { key: 'yanked-reason', className: 'ckctl-row-meta' },
+                  t('updateYankedReason', { reason: update.yankedCurrent.reason }))
+                : null,
+              update?.rollback
+                ? h('span', { key: 'rollback-hint', className: 'ckctl-row-meta' },
+                  t('updateRollbackHint', { command: update.rollback.command }))
+                : null,
+              update?.rollback?.prepareCommand
+                ? h('span', { key: 'rollback-prepare', className: 'ckctl-row-meta' },
+                  t('updateRollbackPrepare', { command: update.rollback.prepareCommand }))
                 : null,
               update?.error
                 ? h('span', { key: 'error', className: 'ckctl-row-warn', role: 'alert' }, updateErrorText(t, update.error))
@@ -566,6 +634,46 @@ window.__ModuleLoader__.load({
                   disabled: updateBusy !== '',
                   onClick: () => { void requestUpdate('apply') },
                 }, updateBusy === 'apply' ? t('updateApplying') : t('updateApply', { version: update.latest }))
+                : null,
+              update?.rollback
+                ? h('button', {
+                  key: 'rollback-copy',
+                  type: 'button',
+                  className: 'ckctl-btn',
+                  onClick: () => {
+                    try {
+                      const clipboard = globalThis.navigator?.clipboard
+                      if (typeof clipboard?.writeText !== 'function') {
+                        setError(t('rollbackCopyFailed'))
+                        return
+                      }
+                      Promise.resolve(clipboard.writeText(update.rollback.command))
+                        .then(() => { setNotice(t('rollbackCopied')) }, () => { setError(t('rollbackCopyFailed')) })
+                    } catch {
+                      setError(t('rollbackCopyFailed'))
+                    }
+                  },
+                }, t('rollbackCopy'))
+                : null,
+              update?.rollback?.prepareCommand
+                ? h('button', {
+                  key: 'rollback-prepare-copy',
+                  type: 'button',
+                  className: 'ckctl-btn',
+                  onClick: () => {
+                    try {
+                      const clipboard = globalThis.navigator?.clipboard
+                      if (typeof clipboard?.writeText !== 'function') {
+                        setError(t('rollbackCopyFailed'))
+                        return
+                      }
+                      Promise.resolve(clipboard.writeText(update.rollback.prepareCommand))
+                        .then(() => { setNotice(t('rollbackPrepareCopied')) }, () => { setError(t('rollbackCopyFailed')) })
+                    } catch {
+                      setError(t('rollbackCopyFailed'))
+                    }
+                  },
+                }, t('rollbackPrepareCopy'))
                 : null,
             ]),
           ]),
@@ -665,7 +773,7 @@ window.__ModuleLoader__.load({
 
     /**
      * The agent-memory editor. Talks to /ck-suite/memory directly; the tool and
-     * the route share one serialized AGENTS.md store on the Host.
+     * the route share one memory.json store on the Host.
      */
     function AgentMemoryEditor({ module, t, onDisable, moduleBusy = false }) {
       const [data, setData] = useState(null)
@@ -676,6 +784,9 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState('')
       const [loadCode, setLoadCode] = useState('')
       const [loadPath, setLoadPath] = useState('')
+      const [loadMessage, setLoadMessage] = useState('')
+      const [loadDiagPath, setLoadDiagPath] = useState('')
+      const [loadBackupAvailable, setLoadBackupAvailable] = useState(false)
       const [loadFailed, setLoadFailed] = useState(false)
       const [confirming, setConfirming] = useState('')
       const [reload, setReload] = useState(0)
@@ -685,6 +796,9 @@ window.__ModuleLoader__.load({
         setLoadFailed(false)
         setLoadCode('')
         setLoadPath('')
+        setLoadMessage('')
+        setLoadDiagPath('')
+        setLoadBackupAvailable(false)
         setReload(value => value + 1)
       }
 
@@ -699,18 +813,30 @@ window.__ModuleLoader__.load({
         setLoadFailed(false)
         setLoadCode('')
         setLoadPath('')
+        setLoadMessage('')
+        setLoadDiagPath('')
+        setLoadBackupAvailable(false)
         fetch(MEM_API, { credentials: 'same-origin' }).then(response => response.json()).then((body) => {
           if (!live) return
           if (!body?.ok) {
             setLoadFailed(true)
             setLoadCode(typeof body?.code === 'string' ? body.code : '')
             setLoadPath(typeof body?.path === 'string' ? body.path : '')
+            setLoadMessage(typeof body?.diagnostic?.message === 'string'
+              ? body.diagnostic.message
+              : typeof body?.message === 'string' ? body.message : '')
+            setLoadDiagPath(typeof body?.diagnostic?.path === 'string'
+              ? body.diagnostic.path
+              : typeof body?.blockedPath === 'string' ? body.blockedPath : '')
+            setLoadBackupAvailable(body?.backupAvailable === true)
             return
           }
           setData({
             entries: Array.isArray(body.entries) ? body.entries : [],
             usage: body.usage ?? null,
             path: typeof body.path === 'string' ? body.path : '',
+            revision: Number.isSafeInteger(body.revision) ? body.revision : 0,
+            updatedAt: typeof body.updatedAt === 'string' ? body.updatedAt : '',
           })
         }, () => {
           if (!live) return
@@ -750,25 +876,39 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'ckctl-nested' }, parts)
       }
       if (loadFailed) {
-        const corrupt = loadCode === 'memory-block-corrupt'
+        const mapped = memoryErrorText(t, loadCode, '')
+        const detail = mapped !== '' ? mapped : loadMessage !== '' ? loadMessage : t('memLoadFailed')
         return h('div', { className: 'ckctl-nested' }, [
           h('p', {
             key: 'error',
             className: 'ckctl-row-warn',
             role: 'alert',
             style: { padding: '8px 10px', margin: 0 },
-          }, loadCode === '' ? t('memLoadFailed') : memoryErrorText(t, loadCode, 'memLoadFailed')),
+          }, detail),
           loadPath === '' ? null : h('p', {
             key: 'path',
             className: 'ckctl-row-desc ckctl-mem-path',
             style: { padding: '0 10px', margin: 0 },
           }, t('memPath', { path: loadPath })),
+          loadDiagPath === '' || loadDiagPath === loadPath ? null : h('p', {
+            key: 'diag-path',
+            className: 'ckctl-row-desc ckctl-mem-path',
+            style: { padding: '0 10px', margin: 0 },
+          }, t('memBlockedPath', { path: loadDiagPath })),
           h('div', { key: 'retry', className: 'ckctl-sa-footer' },
+            loadBackupAvailable
+              ? h('button', {
+                type: 'button',
+                className: 'ckctl-retry',
+                disabled: busy !== '',
+                onClick: () => { void restoreBackup() },
+              }, busy === 'restore-backup' ? t('memRestoring') : t('memRestoreBackup'))
+              : null,
             h('button', {
               type: 'button',
               className: 'ckctl-retry',
               onClick: retryLoad,
-            }, corrupt ? t('memRetryAfterFix') : t('retry'))),
+            }, t('memRetryAfterFix'))),
         ])
       }
       if (data === null) {
@@ -777,21 +917,17 @@ window.__ModuleLoader__.load({
 
       const entries = data.entries
       const usage = data.usage ?? {}
-      const blockBytes = Number(usage.blockBytes) || 0
-      const availableBytes = Number(usage.availableBytes) || 0
-      const outsideBytes = Number(usage.outsideBytes) || 0
-      const agentsBytes = Number(usage.agentsBytes) || 0
-      const reserveBytes = Number(usage.reserveBytes) || 0
-      const budgetBytes = Number(usage.instructionBudgetBytes) || 65536
+      const sectionBytes = Number(usage.sectionBytes) || 0
+      const maxSectionBytes = Number(usage.maxSectionBytes) || 32768
       const characters = entries.reduce((total, entry) => total + (typeof entry.text === 'string' ? entry.text.length : 0), 0)
-      const percent = availableBytes > 0
-        ? Math.min(100, Math.round((blockBytes / availableBytes) * 100))
-        : blockBytes > 0 ? 100 : 0
+      const percent = maxSectionBytes > 0
+        ? Math.min(100, Math.round((sectionBytes / maxSectionBytes) * 100))
+        : 0
       const entryLimit = Number(usage.maxEntryChars) || 500
       const maxEntries = Number(usage.maxEntries) || 200
-      const overBudget = usage.overBudget === true || blockBytes > availableBytes
-      const budgetFull = availableBytes <= 0 || blockBytes >= availableBytes
-      const halfUsed = availableBytes > 0 && !overBudget && blockBytes * 2 > availableBytes
+      const overBudget = usage.overBudget === true || sectionBytes > maxSectionBytes
+      const budgetFull = sectionBytes >= maxSectionBytes
+      const halfUsed = maxSectionBytes > 0 && !overBudget && sectionBytes * 2 > maxSectionBytes
       const atLimit = entries.length >= maxEntries
       const blocked = busy !== '' || moduleBusy
       const editingChanged = editing !== null && editing.text.trim() !== '' && editing.text !== editing.original
@@ -805,6 +941,8 @@ window.__ModuleLoader__.load({
           path: typeof body.path === 'string' && body.path !== ''
             ? body.path
             : current?.path ?? '',
+          revision: Number.isSafeInteger(body.revision) ? body.revision : current?.revision ?? 0,
+          updatedAt: typeof body.updatedAt === 'string' ? body.updatedAt : current?.updatedAt ?? '',
         }))
       }
 
@@ -814,11 +952,14 @@ window.__ModuleLoader__.load({
         setNotice('')
         setConfirming('')
         try {
+          const requestBody = payload.action === 'restore-backup'
+            ? payload
+            : { expectedRevision: data?.revision, ...payload }
           const response = await fetch(MEM_API, {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(requestBody),
           })
           const body = await response.json().catch(() => null)
           if (!response.ok || !body?.ok) {
@@ -831,6 +972,42 @@ window.__ModuleLoader__.load({
         } catch {
           setError(t('memActionFailed'))
           return null
+        } finally {
+          setBusy('')
+        }
+      }
+
+      async function restoreBackup() {
+        setBusy('restore-backup')
+        setError('')
+        setNotice('')
+        try {
+          const response = await fetch(MEM_API, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'restore-backup' }),
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok || !body?.ok) {
+            setError(memoryErrorText(t, body, 'memActionFailed'))
+            return
+          }
+          setLoadFailed(false)
+          setLoadCode('')
+          setLoadMessage('')
+          setLoadDiagPath('')
+          setLoadBackupAvailable(false)
+          setData({
+            entries: Array.isArray(body.entries) ? body.entries : [],
+            usage: body.usage ?? null,
+            path: typeof body.path === 'string' ? body.path : '',
+            revision: Number.isSafeInteger(body.revision) ? body.revision : 0,
+            updatedAt: typeof body.updatedAt === 'string' ? body.updatedAt : '',
+          })
+          setNotice(t('memRestored'))
+        } catch {
+          setError(t('memActionFailed'))
         } finally {
           setBusy('')
         }
@@ -969,7 +1146,11 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ckctl-row-desc' }, t('memHint'))),
         h('div', { key: 'path', className: 'ckctl-sa-head' },
           h('span', { className: 'ckctl-row-desc ckctl-mem-path' },
-            t('memPath', { path: data.path || 'AGENTS.md' }))),
+            t('memPath', { path: data.path || 'memory.json' }))),
+        typeof usage.scope === 'string' && usage.scope !== ''
+          ? h('div', { key: 'scope', className: 'ckctl-sa-head' },
+            h('span', { className: 'ckctl-row-desc' }, t('memScope', { scope: usage.scope })))
+          : null,
         error === '' ? null : h('p', {
           key: 'error',
           className: 'ckctl-row-warn',
@@ -987,21 +1168,18 @@ window.__ModuleLoader__.load({
             t('memUsage', {
               entries: String(entries.length),
               maxEntries: String(maxEntries),
-              blockBytes: String(blockBytes),
-              availableBytes: String(availableBytes),
+              sectionBytes: String(sectionBytes),
+              maxSectionBytes: String(maxSectionBytes),
             })),
           h('span', { key: 'chars', className: 'ckctl-row-desc' },
             t('memChars', { chars: String(characters) })),
           h('span', { key: 'budget', className: 'ckctl-row-desc' },
             t('memBudget', {
-              budgetBytes: String(budgetBytes),
-              outsideBytes: String(outsideBytes),
-              agentsBytes: String(agentsBytes),
-              reserveBytes: String(reserveBytes),
+              maxSectionBytes: String(maxSectionBytes),
             })),
-          overBudget ? h('span', { key: 'over', className: 'ckctl-row-warn' }, t('memOverBudget')) : null,
+          overBudget ? h('span', { key: 'over', className: 'ckctl-row-warn' }, t('memOverBudget', { maxSectionBytes: String(maxSectionBytes) })) : null,
           budgetFull && !overBudget
-            ? h('span', { key: 'full', className: 'ckctl-row-warn' }, t('memBudgetFull', { budgetBytes: String(budgetBytes) }))
+            ? h('span', { key: 'full', className: 'ckctl-row-warn' }, t('memBudgetFull', { maxSectionBytes: String(maxSectionBytes) }))
             : null,
           halfUsed && !budgetFull
             ? h('span', { key: 'half', className: 'ckctl-row-warn' }, t('memHalfBudget'))

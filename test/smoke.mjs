@@ -236,7 +236,9 @@ for (const key of ['memChars', 'memHalfBudget']) {
   const localized = (memoryClient.match(new RegExp(`\\b${key}:`, 'gu')) ?? []).length
   check(localized === 2, `memory editor localizes ${key} in both languages`)
 }
-check(memoryClient.includes('instructionBudgetBytes'), 'memory editor uses the reported instruction budget')
+check(memoryClient.includes('sectionBytes') && memoryClient.includes('maxSectionBytes'),
+  'memory editor uses the reported prompt-section byte budget')
+check(!memoryClient.includes('instructionBudgetBytes'), 'memory editor no longer reads the removed AGENTS instruction budget')
 check(memoryClient.includes('ckctl-mem-fill-warn'), 'memory editor has the half-quota warning style')
 
 // 6c. Exact routes register through the shared authenticated helper only.
@@ -288,14 +290,17 @@ for (const dir of ['opening-injections', 'prompt-quickfill']) {
   check(exactRoutePlugins.includes(dir), `${dir} is covered by the exact-route inject check`)
 }
 
-// 6e. The Skills panel lists the global catalog, never a session cwd.
+// 6e. The Skills panel can list the global catalog or the current workspace,
+// and edits expose the two independent invocation switches.
 const skillsHost = stripComments(readText('plugins/skills-manager/index.js'))
-check(skillsHost.includes('await ctx.skills.list()'), 'skills-manager lists skills without a cwd')
-check(!skillsHost.includes('resolveCwd') && !skillsHost.includes('workingDirectory'),
-  'skills-manager has no working-directory scope')
+check(skillsHost.includes('return ctx.skills.list()'), 'skills-manager still supports the global catalog')
+check(skillsHost.includes('ctx.skills.list({ cwd: view.cwd })'), 'skills-manager lists workspace skills with a cwd')
 const skillsClient = stripComments(readText('plugins/skills-manager/client.js'))
-check(!skillsClient.includes('data.cwd') && !/\bcwd\s*:/u.test(skillsClient),
-  'skills-manager Client does not render a working directory')
+check(skillsClient.includes('scopeWorkspace') && skillsClient.includes('workspacePath'),
+  'skills-manager Client renders a workspace scope')
+check(skillsClient.includes('modelInvocable') && skillsClient.includes('userInvocable')
+  && skillsClient.includes("action: 'setInvocation'"),
+'skills-manager Client exposes two invocation switches through setInvocation')
 check(skillsClient.includes('describeSkill(') && skillsClient.includes('【([^】]+)】'),
   'skills-manager parses the Chinese group and summary from descriptions')
 check(skillsClient.includes('BUILTIN_LABELS'),

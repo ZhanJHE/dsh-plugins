@@ -38,7 +38,10 @@ export const HELP = `dsh-tui — DeepSeek Harness 命令行模式 ${VERSION}
 自动化（exec）：
   --json                                 向 stdout 输出 JSONL 事件
   -o, --output-last-message <文件>       把最终回复另存为 UTF-8 文件
+  --timeout <时长>                       限定从提交到回合结束的等待，如 30s、5m；默认不限制。
+                                         超时退出 124，不取消已经提交的回合
   exec 的提示词省略或为 - 时从 stdin 读取。
+  exec 默认不抢占桌面占用的会话；加 --takeover 才显式接管。
 
 交互快捷键：Enter 发送；输入以反斜杠结尾可续行；Ctrl+C 取消运行中的回合，
 空闲时清空草稿，空草稿退出；/quit 或 Ctrl+D 退出。
@@ -60,12 +63,23 @@ const VALUE_FLAGS = new Map([
   ['--title', 'title'],
 ])
 
+/** Parse a positive duration (`30s`, `5m`, `1h`, `500ms`; bare digits are seconds). */
+export function parseDuration(value) {
+  const match = /^([1-9]\d*)(ms|s|m|h)?$/iu.exec(String(value ?? '').trim())
+  if (!match) return null
+  const amount = Number(match[1])
+  const unit = (match[2] ?? 's').toLowerCase()
+  const factor = unit === 'ms' ? 1 : unit === 's' ? 1000 : unit === 'm' ? 60000 : 3600000
+  const ms = amount * factor
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : null
+}
+
 export function parseArgs(argv) {
   const options = {
     command: 'tui', resume: null, resumeRequested: false, fork: null, forkRequested: false,
     last: false, sessions: false, cwd: '', preset: '', title: '', model: '', reasoningEffort: '',
     permission: '', approval: '', addDirs: [], images: [], worktree: false, takeover: false,
-    json: false, outputLast: '', prompt: [], help: false, version: false, error: '',
+    json: false, outputLast: '', timeout: '', timeoutRequested: false, timeoutMs: 0, prompt: [], help: false, version: false, error: '',
   }
   const args = [...argv]
   if (args[0] === 'exec' || args[0] === 'e') {
@@ -120,6 +134,14 @@ export function parseArgs(argv) {
     if (arg === '--worktree') { options.worktree = true; continue }
     if (arg === '--takeover') { options.takeover = true; continue }
     if (arg === '--json') { options.json = true; continue }
+    if (arg === '--timeout') {
+      options.timeoutRequested = true
+      const value = args.shift()
+      if (value === undefined) { options.error = '--timeout 需要一个时长，例如 30s 或 5m。'; continue }
+      options.timeout = value
+      continue
+    }
+    if (arg.startsWith('--timeout=')) { options.timeoutRequested = true; options.timeout = arg.slice(10); continue }
     if (arg === '--full-auto' || arg === '--dangerously-bypass-approvals-and-sandbox' || arg === '--yolo') {
       options.error = `${arg} 在本插件中没有隐式权限含义；请选择 DSH 官方 --permission 预设。`
       continue
@@ -155,6 +177,14 @@ export function parseArgs(argv) {
   }
   if (options.json && options.command !== 'exec') options.error = '--json 只用于 dsh-tui exec。'
   if (options.last && options.resume) options.error = '--last 与 --resume <ID> 不能同时使用。'
+  if (options.timeoutRequested) {
+    if (options.command !== 'exec') options.error = '--timeout 只用于 dsh-tui exec。'
+    else {
+      const ms = parseDuration(options.timeout)
+      if (ms === null) options.error = `--timeout 需要正整数，可带 ms/s/m/h 单位，例如 30s 或 5m；收到：${options.timeout}`
+      else options.timeoutMs = ms
+    }
+  }
   return options
 }
 

@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { BridgeClient, endpointPath, newClientId, readEndpoint } from './cli-lib.js'
 import { HELP, VERSION, mimeForPath, parseModelChoice } from './options.js'
+import { createRequestTracker } from './exec-events.js'
 import {
   clip, contentText, eventText, eventTime, formatTurnEnd, isUserEvent, modelList, optionList,
   renderTable, sanitizeTerminal, summarizeArgs,
@@ -16,6 +17,7 @@ const LOCAL_COMMANDS = new Set([
   'permissions', 'approvals', 'cancel', 'steer', 'takeover', 'diff', 'review', 'init',
   'clear', 'attach', 'config', 'skills', 'mcp', 'commands', 'compact',
 ])
+const EXEC_TIMEOUT_EXIT_CODE = 124
 
 function sleep(ms) {
   return new Promise(resolveSleep => setTimeout(resolveSleep, ms))
@@ -100,6 +102,7 @@ export async function runTui(options, client, io = process) {
   let draftBusy = false
   let inputQueue = Promise.resolve()
   let continuation = ''
+  let pendingInitial = null
   let snapshotReadyResolve
   const snapshotReady = new Promise(resolveReady => { snapshotReadyResolve = resolveReady })
 
@@ -201,6 +204,26 @@ export async function runTui(options, client, io = process) {
     else if (lease.ownerKind === 'ui') lines.push('在此输入不会发送。输入 /takeover 显式接管，或等待桌面端离开后自动恢复。')
     if (reason) lines.push(reason)
     say(lines.join('\n'))
+  }
+
+  function discardPendingInitial(reason) {
+    if (!pendingInitial) return false
+    pendingInitial = null
+    writeRaw(`初始提示尚未发送；${reason}已丢弃。\n`)
+    return true
+  }
+
+  async function flushPendingInitial() {
+    if (!pendingInitial || closed || !enabled || !session) return
+    if (session.sessionId !== pendingInitial.sessionId) return
+    const pending = pendingInitial
+    pendingInitial = null
+    try {
+      await sendPrompt(pending.text, 'queue', null, pending.sessionId)
+    } catch (error) {
+      say(`发送初始提示失败：${errorText(error)}`)
+      prompt()
+    }
   }
 
   function showNextInteraction() {
@@ -340,6 +363,7 @@ export async function runTui(options, client, io = process) {
       if (!wasEnabled) {
         say('终端已获得会话控制权；桌面端该会话已实时禁用。')
         if (session?.sessionId && (!followAbort || previousSessionId)) startFollow(session.sessionId)
+        void flushPendingInitial()
       }
     }
     setPrompt()
@@ -376,6 +400,7 @@ export async function runTui(options, client, io = process) {
         } else if (!wasEnabled) {
           say('终端已获得会话控制权；桌面端该会话已实时禁用。')
           if (session?.sessionId) startFollow(session.sessionId)
+          void flushPendingInitial()
         }
         setPrompt()
       }
@@ -516,6 +541,9 @@ export async function runTui(options, client, io = process) {
   }
 
   function switchTo(result, previousSessionId = null) {
+    if (pendingInitial && pendingInitial.sessionId !== result.session.sessionId) {
+      discardPendingInitial('切换会话时')
+    }
     session = result.session
     lease = result.lease
     enabled = isMine(result.lease)
@@ -528,6 +556,7 @@ export async function runTui(options, client, io = process) {
     if (enabled) {
       say(`\n${headerText()}\n会话 ${session.sessionId} · 终端独占，桌面端已禁用该会话。输入 /help 查看命令。`)
       startFollow(session.sessionId)
+      void flushPendingInitial()
     } else {
       printDisabledState()
     }
@@ -535,7 +564,9 @@ export async function runTui(options, client, io = process) {
   }
 
   async function openBody(sessionId = '', extras = {}) {
-    const body = { clientId, ...extras }
+    // Interactive opens explicitly request takeover to keep the original
+    // terminal behavior; the Host requires an explicit boolean.
+    const body = { clientId, takeover: true, ...extras }
     if (sessionId) body.sessionId = sessionId
     else {
       body.cwd = options.cwd ? resolvePath(options.cwd) : process.cwd()
@@ -564,6 +595,9 @@ export async function runTui(options, client, io = process) {
         await release(beforeId)
       }
     } else {
+      if (pendingInitial && pendingInitial.sessionId !== result.session.sessionId) {
+        discardPendingInitial('切换会话时')
+      }
       session ||= result.session
       lease = result.lease
       enabled = false
@@ -581,13 +615,18 @@ export async function runTui(options, client, io = process) {
     } catch { /* the host also releases on disconnect */ }
   }
 
-  async function sendPrompt(text, mode = 'queue', images = null) {
+  async function sendPrompt(text, mode = 'queue', images = null, expectedSessionId = null) {
     if (!session || !enabled) { say('终端已禁用，消息没有发送。'); prompt(); return }
     if (text.trim() === '' && !(images?.length)) return
     const payload = images?.length ? images : stagedImages
     try {
       if (followReadyFor !== session.sessionId && followReadyPromise) {
         await Promise.race([followReadyPromise, sleep(2000)])
+      }
+      if (!session || !enabled || closed || (expectedSessionId && session.sessionId !== expectedSessionId)) {
+        if (expectedSessionId) say('初始提示尚未发送；会话已切换或控制权已转移，已丢弃。')
+        prompt()
+        return
       }
       await client.prompt(session.sessionId, clientId, text, { mode, images: payload })
       if (payload === stagedImages && stagedImages.length) stagedImages = []
@@ -664,7 +703,14 @@ export async function runTui(options, client, io = process) {
           const old = session?.sessionId
           switchTo(result, old)
           if (old && old !== arg) await release(old)
-        } else { lease = result.lease; printDisabledState(); prompt() }
+        } else {
+          if (pendingInitial && pendingInitial.sessionId !== result.session.sessionId) {
+            discardPendingInitial('切换会话时')
+          }
+          lease = result.lease
+          printDisabledState()
+          prompt()
+        }
         return
       }
       if (command === 'takeover') { await takeover(); return }
@@ -840,7 +886,7 @@ export async function runTui(options, client, io = process) {
       const result = await client.open({ ...(await openBody(session.sessionId)), sessionId: session.sessionId })
       lease = result.lease
       enabled = isMine(result.lease)
-      if (enabled) { say('终端已接管该会话。'); startFollow(session.sessionId) }
+      if (enabled) { say('终端已接管该会话。'); startFollow(session.sessionId); void flushPendingInitial() }
       else printDisabledState()
     } catch (error) { say(`接管失败：${errorText(error)}`) }
     prompt()
@@ -873,6 +919,7 @@ export async function runTui(options, client, io = process) {
 
   function close() {
     if (closed) return
+    discardPendingInitial('退出时')
     closed = true
     clearTimeout(reconnectTimer)
     if (followAbort) followAbort.abort()
@@ -896,7 +943,13 @@ export async function runTui(options, client, io = process) {
     close()
   })
   rl.on('close', () => {
-    if (!closed) { closed = true; clearTimeout(reconnectTimer); followAbort?.abort(); watchAbort.abort() }
+    if (!closed) {
+      discardPendingInitial('退出时')
+      closed = true
+      clearTimeout(reconnectTimer)
+      followAbort?.abort()
+      watchAbort.abort()
+    }
   })
   rl.on('line', line => {
     if (closed) return
@@ -945,7 +998,10 @@ export async function runTui(options, client, io = process) {
     } else {
       await openSession('')
     }
-    if (options.initialPrompt && enabled && session) await sendPrompt(options.initialPrompt)
+    if (options.initialPrompt && session) {
+      pendingInitial = { text: options.initialPrompt, sessionId: session.sessionId }
+      await flushPendingInitial()
+    }
     if (!closed) prompt()
     await watchPromise
   } finally {
@@ -975,13 +1031,34 @@ export async function runExec(options, client, io = process) {
   let lostControl = false
   let exitCode = 0
   let finalText = ''
+  let settledCode = null
   let doneResolve
   const done = new Promise(resolveDone => { doneResolve = resolveDone })
+  const settle = code => {
+    if (settledCode !== null) return
+    settledCode = code
+    doneResolve(code)
+  }
   let promptText = options.prompt.join(' ')
   if (promptText === '' || promptText === '-') promptText = readFileSync(0, 'utf8')
   if (promptText.trim() === '') throw new Error('exec 需要提示词，或通过 stdin 传入非空内容。')
   const images = await readImages(options.images ?? [])
-  let watchAbort = new AbortController()
+  const watchAbort = new AbortController()
+  const json = Boolean(options.json)
+  const emitJson = event => { if (json && !lostControl) io.stdout.write(`${JSON.stringify(event)}\n`) }
+  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 0
+  let timeoutTimer = null
+  let timedOut = false
+  let tracker = null
+  const reportTimeout = () => {
+    if (settledCode !== null) return
+    timedOut = true
+    const phase = tracker?.bound ? '请求所在回合仍在运行中' : '请求仍在排队，尚未进入回合'
+    const message = `等待超时：${phase}。未取消目标回合。`
+    io.stderr.write(`dsh-tui: ${message}\n`)
+    emitJson({ type: 'error', code: 'timeout', message })
+    settle(EXEC_TIMEOUT_EXIT_CODE)
+  }
   try {
     clientId = newClientId('exec')
     const snapshotReady = new Promise(resolveReady => {
@@ -992,10 +1069,10 @@ export async function runExec(options, client, io = process) {
           if (event.type === 'lease' && sessionId && event.lease.sessionId === sessionId) {
             const holder = event.lease
             const mine = holder.ownerKind === 'cli' && holder.ownerIds.includes(clientId)
-            if (!mine) {
+            if (!mine && settledCode === null) {
               lostControl = true
               io.stderr.write('dsh-tui: 会话控制权已转给桌面端，exec 停止发送并退出。\n')
-              doneResolve(4)
+              settle(4)
             }
             return
           }
@@ -1010,16 +1087,17 @@ export async function runExec(options, client, io = process) {
           }
         },
         onClose() {
-          if (!aborted && !lostControl) doneResolve(1)
+          if (!aborted && !lostControl && !timedOut && settledCode === null) settle(1)
         },
       }).catch(error => {
         io.stderr.write(`dsh-tui: ${error?.message ?? error}\n`)
         resolveReady()
-        doneResolve(1)
+        settle(1)
       })
     })
     await Promise.race([snapshotReady, sleep(3000)])
     if (lostControl) return 4
+    if (settledCode !== null) return settledCode
     const listed = await client.sessions()
     if (options.last && !sessionId) sessionId = listed.sessions[0]?.sessionId ?? null
     if (options.resumeRequested && !sessionId && !options.last) throw new Error('exec resume 需要会话 ID，或使用 --last。')
@@ -1040,95 +1118,99 @@ export async function runExec(options, client, io = process) {
       if (options.reasoningEffort) selection.reasoningEffort = options.reasoningEffort
       body.model = selection
     } else if (options.reasoningEffort) throw new Error('--reasoning-effort 需要同时指定 --model。')
-    if (options.takeover) body.takeover = true
+    body.takeover = options.takeover === true
     const opened = await client.open(body)
     if (!opened.granted) {
       const pending = opened.blockedByPending || opened.lease?.blockedByPending ? '有未决审批或提问' : `${opened.lease.ownerKind === 'ui' ? '桌面端' : '另一个终端'}正在使用`
       io.stderr.write(`dsh-tui: 无法打开会话：${pending}。可加 --takeover 显式接管。\n`)
       return 4
     }
+    if (settledCode !== null) return settledCode
     sessionId = opened.session.sessionId
     if (opened.warnings?.length) for (const warning of opened.warnings) io.stderr.write(`dsh-tui: ${warning}\n`)
+    const requestId = newClientId('exec')
+    tracker = createRequestTracker(requestId)
     let seenSeq = -1
-    let turnStarted = false
-    let promptTurn = null
     let finishedTurn = false
     let followReadyResolve
     const followReady = new Promise(resolveReady => { followReadyResolve = resolveReady })
-    let streamBuffer = ''
     const followAbort = new AbortController()
-    const json = options.json
-    const emitJson = event => { if (json && !lostControl) io.stdout.write(`${JSON.stringify(event)}\n`) }
     emitJson({ type: 'session', sessionId, title: opened.session.title, cwd: opened.session.cwd })
+    const ingest = event => {
+      if (!event || typeof event.seq !== 'number' || event.seq <= seenSeq) return
+      seenSeq = event.seq
+      const update = tracker.observe(event)
+      if (update?.type === 'failed') {
+        io.stderr.write(`dsh-tui: ${update.message}\n`)
+        emitJson({ type: 'error', code: update.code, message: update.message, seq: event.seq })
+        settle(1)
+        return
+      }
+      if (update?.type === 'bound') {
+        emitJson({ type: 'turn_start', turn: update.turn, seq: update.turnStartSeq ?? event.seq })
+        return
+      }
+      if (update?.type === 'completed') {
+        finishedTurn = true
+        exitCode = update.kind === 'completed' ? 0 : 1
+        emitJson({ type: 'turn_end', kind: update.kind, reason: update.reason, seq: event.seq, turn: update.turn })
+        emitJson({ type: 'final', text: finalText, reason: update.reason, sessionId })
+        settle(exitCode)
+        return
+      }
+      // Until the request is admitted into its own turn (and after that,
+      // outside it), another queued turn's events and text are not ours.
+      if (tracker.ownTurn === null || event.data?.turn !== tracker.ownTurn) return
+      if (event.type === 'assistant/message') {
+        const text = eventText(event)
+        if (text.trim() !== '') {
+          finalText = text
+          if (!json) io.stdout.write(`${text}${text.endsWith('\n') ? '' : '\n'}`)
+          emitJson({ type: 'message', text, seq: event.seq, turn: event.data?.turn, step: event.data?.step })
+        }
+        return
+      }
+      if (event.type === 'tool/call') {
+        emitJson({ type: 'tool_call', name: event.data?.name, callId: event.data?.callId, arguments: event.data?.arguments, seq: event.seq })
+        if (!json) io.stderr.write(`工具 ${event.data?.name ?? ''}…\n`)
+        return
+      }
+      if (event.type === 'tool/result') {
+        const text = contentText(event.data?.message?.content)
+        emitJson({ type: 'tool_result', callId: event.data?.message?.callSource?.callId ?? event.data?.message?.toolCallId, error: event.data?.error, text, seq: event.seq })
+      }
+    }
     const followDone = client.follow(sessionId, clientId, {
       signal: followAbort.signal,
       onFrame(frame) {
-        if (!frame || lostControl) return
+        if (!frame || lostControl || settledCode !== null) return
         if (frame.type === 'snapshot') {
           const records = Array.isArray(frame.records) ? frame.records : []
           for (const record of records) {
             const event = record?.type === 'event' ? record.event : record
-            if (typeof event?.seq === 'number' && event.seq > seenSeq) seenSeq = event.seq
+            ingest(event)
           }
+          if (Number.isInteger(frame.cursor) && frame.cursor > seenSeq) seenSeq = frame.cursor
           followReadyResolve?.()
           return
         }
         if (frame.type === 'error') {
-          emitJson({ type: 'error', message: frame.message })
+          emitJson({ type: 'error', code: frame.code, message: frame.message })
           // The Host closes a follower when ownership moves away. Give the
           // watch channel a moment to deliver the authoritative lease event
           // so a pre-emption is reported as exit 4, not as a transport error.
-          setTimeout(() => { if (!lostControl && !finishedTurn && !aborted) doneResolve(1) }, 250)
+          setTimeout(() => { if (!lostControl && !finishedTurn && !aborted && !timedOut) settle(1) }, 250)
           return
         }
         if (frame.type !== 'event') return
-        const event = frame.event
-        if (!event || event.seq <= seenSeq) return
-        seenSeq = event.seq
-        if (event.type === 'turn/start') {
-          turnStarted = true
-          promptTurn = event.data?.turn ?? null
-          emitJson({ type: 'turn_start', turn: promptTurn, seq: event.seq })
-          return
-        }
-        if (event.type === 'assistant/message') {
-          const text = eventText(event)
-          if (text.trim() !== '') {
-            streamBuffer = text
-            finalText = text
-            if (!json) io.stdout.write(`${text}${text.endsWith('\n') ? '' : '\n'}`)
-            emitJson({ type: 'message', text, seq: event.seq, turn: event.data?.turn, step: event.data?.step })
-          }
-          return
-        }
-        if (event.type === 'tool/call') {
-          emitJson({ type: 'tool_call', name: event.data?.name, callId: event.data?.callId, arguments: event.data?.arguments, seq: event.seq })
-          if (!json) io.stderr.write(`工具 ${event.data?.name ?? ''}…\n`)
-          return
-        }
-        if (event.type === 'tool/result') {
-          const text = contentText(event.data?.message?.content)
-          emitJson({ type: 'tool_result', callId: event.data?.message?.callSource?.callId ?? event.data?.message?.toolCallId, error: event.data?.error, text, seq: event.seq })
-          return
-        }
-        if (event.type === 'turn/end') {
-          const reason = event.data?.reason
-          const kind = typeof reason === 'string' ? reason : reason?.kind ?? 'unknown'
-          emitJson({ type: 'turn_end', kind, reason, seq: event.seq, turn: event.data?.turn })
-          if (turnStarted && (promptTurn === null || event.data?.turn === promptTurn)) {
-            finishedTurn = true
-            exitCode = kind === 'completed' ? 0 : 1
-            emitJson({ type: 'final', text: finalText, reason, sessionId })
-            doneResolve(exitCode)
-          }
-        }
+        ingest(frame.event)
       },
       onClose() {
-        setTimeout(() => { if (!finishedTurn && !lostControl && !aborted) doneResolve(1) }, 250)
+        setTimeout(() => { if (!finishedTurn && !lostControl && !aborted && !timedOut) settle(1) }, 250)
       },
     }).catch(error => {
       if (!lostControl) io.stderr.write(`dsh-tui: ${error?.message ?? error}\n`)
-      doneResolve(1)
+      settle(1)
     })
     await Promise.race([followReady, sleep(3000)])
     if (lostControl) {
@@ -1136,11 +1218,22 @@ export async function runExec(options, client, io = process) {
       await Promise.race([followDone, sleep(500)])
       return 4
     }
-    const requestId = newClientId('exec')
-    try {
-      await client.prompt(sessionId, clientId, promptText, { requestId, images })
-    } catch (error) {
-      io.stderr.write(`dsh-tui: ${error?.message ?? error}\n`)
+    if (settledCode !== null) return settledCode
+    if (timeoutMs > 0) {
+      timeoutTimer = setTimeout(reportTimeout, timeoutMs)
+      timeoutTimer.unref?.()
+    }
+    const sending = Promise.resolve()
+      .then(() => client.prompt(sessionId, clientId, promptText, { requestId, images }))
+      .then(() => null, error => error ?? new Error('prompt send failed'))
+    const sendResult = await Promise.race([sending, done.then(() => 'stopped')])
+    if (sendResult === 'stopped') {
+      followAbort.abort()
+      await Promise.race([followDone, sleep(500)])
+      return settledCode ?? 1
+    }
+    if (sendResult !== null) {
+      io.stderr.write(`dsh-tui: ${sendResult?.message ?? sendResult}\n`)
       followAbort.abort()
       return 1
     }
@@ -1148,10 +1241,11 @@ export async function runExec(options, client, io = process) {
     aborted = true
     followAbort.abort()
     await Promise.race([followDone, sleep(500)])
-    if (options.outputLast && finalText !== '' && !lostControl) writeFileSync(resolvePath(options.outputLast), finalText, 'utf8')
+    if (options.outputLast && finalText !== '' && !lostControl && !timedOut) writeFileSync(resolvePath(options.outputLast), finalText, 'utf8')
     return lostControl ? 4 : code ?? exitCode
   } finally {
     aborted = true
+    if (timeoutTimer) clearTimeout(timeoutTimer)
     if (clientId) watchAbort.abort()
   }
 }

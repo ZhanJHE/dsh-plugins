@@ -25,12 +25,26 @@ const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', std
 
 check(plugin !== undefined, `market index has no entry for ${manifest.name}`)
 const versions = Array.isArray(plugin?.versions) ? plugin.versions : []
-check(versions.length > 0, 'market index lists no versions')
-check(versions.some(item => String(item?.version ?? '') === manifest.version),
+const yanked = Array.isArray(plugin?.yanked) ? plugin.yanked : []
+check(plugin?.yanked === undefined || Array.isArray(plugin.yanked), 'market yanked list must be an array when present')
+const all = [
+  ...versions.map(item => ({ item, state: 'active' })),
+  ...yanked.map(item => ({ item, state: 'yanked' })),
+]
+check(versions.length > 0, 'market index lists no active versions')
+check(all.some(({ item }) => String(item?.version ?? '') === manifest.version),
   `market index does not contain the current package version ${manifest.version}; publish T/tag and metadata commit M first`)
-for (const item of versions) {
+const seen = new Set()
+for (const { item, state } of all) {
   const version = String(item?.version ?? '')
   const commit = item?.source?.commit
+  check(!seen.has(version), `market ${version}: version appears more than once across active and yanked lists`)
+  seen.add(version)
+  check(item?.source?.type === 'git' && item?.source?.url === 'https://github.com/ZhanJHE/dsh-plugins.git',
+    `market ${version}: source must be the official pinned Git repository`)
+  if (state === 'yanked') {
+    check(typeof item?.reason === 'string' && item.reason.trim() !== '', `market ${version}: yanked entry needs a reason`)
+  }
   check(/^[a-f0-9]{40}$/u.test(commit ?? ''), `market ${version}: source.commit is not a full 40-character SHA`)
   if (!/^[a-f0-9]{40}$/u.test(commit ?? '')) continue
   let exists = true
@@ -60,4 +74,6 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL ${failure}`)
   process.exit(1)
 }
-console.log(`OK — market ${versions.map(item => item.version).join(', ')} commit(s) match tag and package.json`)
+const activeText = versions.map(item => item.version).join(', ')
+const yankedText = yanked.length === 0 ? 'none' : yanked.map(item => item.version).join(', ')
+console.log(`OK — market active [${activeText}] and yanked [${yankedText}] commit(s) match tag and package.json`)

@@ -18,7 +18,8 @@ import {
 const scratch = mkdtempSync(join(tmpdir(), 'ck-session-summary-'))
 const cacheFile = join(scratch, 'session-summaries.json')
 const handoffDir = join(scratch, 'handoffs')
-const store = createSummaryStore({ cacheFile, handoffDir })
+let clock = Date.UTC(2026, 0, 2, 0, 0, 0)
+const store = createSummaryStore({ cacheFile, handoffDir, now: () => clock })
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 
@@ -78,6 +79,7 @@ writeFileSync(cacheFile, '{broken', 'utf8')
 check(await errorCode(store.get('s1')) === 'store-corrupt', 'corrupt cache fails reads')
 check(await errorCode(store.save(record('s4', 20))) === 'store-corrupt', 'corrupt cache blocks writes')
 check(readFileSync(cacheFile, 'utf8') === '{broken', 'corrupt cache stays byte-identical')
+writeFileSync(cacheFile, `${JSON.stringify({ version: CACHE_VERSION, records: [] }, null, 2)}\n`, 'utf8')
 
 // Handoff file names are safe and distinguish odd session ids.
 const odd = handoffFile('../a:b*c', handoffDir)
@@ -93,6 +95,16 @@ check(first === handoffFile('session/one', handoffDir), 'returned handoff path i
 const second = await store.writeHandoff('session/one', '# second\n')
 check(first === second && readFileSync(second, 'utf8') === '# second\n', 'same session handoff is replaced atomically')
 check(readdirSync(handoffDir).filter(name => name.endsWith('.tmp')).length === 0, 'no handoff temp files remain')
+check(readdirSync(handoffDir).filter(name => name.endsWith('.md')).length === 3,
+  'each handoff keeps a timestamped snapshot beside the latest file')
+const removed = await store.remove('session/one')
+check(removed.removedFiles === 3, 'session removal deletes latest and snapshot handoffs')
+check(readdirSync(handoffDir).filter(name => name.endsWith('.md')).length === 0,
+  'no handoff for the removed session remains')
+await store.save(record('to-clear', 30))
+await store.writeHandoff('to-clear', '# clear me\n')
+const cleared = await store.clearAll()
+check(cleared.removedRecords === 1 && cleared.removedFiles === 2, 'clearAll removes summary records and handoff files')
 
 if (process.platform !== 'win32') {
   check((statSync(cacheFile).mode & 0o777) === 0o600, 'cache file mode is 0600')

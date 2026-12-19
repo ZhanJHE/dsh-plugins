@@ -22,7 +22,10 @@ const events = [
 ]
 const folded = foldEvents(events, { usageFromSeq: 0 })
 const state = {
-  sessions: new Map([['s1', { days: folded.days, inherited: 0, assistantMessages: 2, noUsageMessages: 0 }]]),
+  sessions: new Map([['s1', {
+    days: folded.days, inherited: 0, assistantMessages: 2, noUsageMessages: 0,
+    unattributedAttempts: folded.unattributedAttempts,
+  }]]),
   scanning: false,
   updatedAt: 0,
   remapNeeded: false,
@@ -55,6 +58,9 @@ try {
   check(row.counted === 2 && row.recomputed === 2, 'request totals also match')
   check(row.assistantMessagesWithUsage === 2 && row.assistantMessagesWithoutUsage === 0,
     'usage coverage sees assistant messages through full events')
+  check(row.countedUnattributedAttempts === 0 && row.recomputedUnattributedAttempts === 0,
+    'audit verification reports unattributed attempt counts on both paths')
+  check(routes.snapshotAudit().unattributedAttempts === 0, 'audit snapshot exposes the unattributed total')
   check(listEventsCalls === 0, 'audit verification does not call lightweight listEvents')
 } finally {
   rmSync(scratch, { recursive: true, force: true })

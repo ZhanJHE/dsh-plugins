@@ -51,6 +51,14 @@ const sessionQuery = {
   async readTitle(id) {
     return logs.has(id) ? { title: 'NPU 调研' } : undefined
   },
+  async readSurface(id) {
+    if (!logs.has(id)) {
+      const error = new Error('no such session')
+      error.code = 'SESSION_QUERY_SESSION_NOT_FOUND'
+      throw error
+    }
+    return { events: logs.get(id).events }
+  },
 }
 const handle = createSummaryHandler({ store, sessionQuery })
 
@@ -118,10 +126,32 @@ check(notFound.status === 404 && notFound.data.code === 'session-not-found', 'mi
 const handoff = await call('POST', `${ROUTE_PATH}?session=s1`, { action: 'handoff' })
 check(handoff.status === 200 && handoff.data.ok === true, 'handoff returns 200')
 check(typeof handoff.data.file === 'string' && existsSync(handoff.data.file), 'handoff file exists')
+check(typeof handoff.data.markdown === 'string' && handoff.data.markdown.includes('范围：当前有效会话'),
+  'handoff response carries the same Markdown with an explicit scope')
 const markdown = readFileSync(handoff.data.file, 'utf8')
 check(markdown.startsWith('# 会话交接'), 'handoff file starts with the handoff title')
 check(markdown.includes('研究边缘设备上的推理优化'), 'handoff file contains the goal')
 check(markdown.includes('未使用模型改写'), 'handoff file is labelled as extracted, not model-written')
+
+const includeInherited = await call('POST', `${ROUTE_PATH}?session=s1`, { action: 'generate', includeInherited: true })
+check(includeInherited.status === 200 && includeInherited.data.record.scope === 'inherited',
+  'generate can explicitly include inherited context')
+check(includeInherited.data.markdown.includes('包含继承历史'), 'inclusive summary is labelled in Markdown')
+
+const deleted = await call('POST', `${ROUTE_PATH}?session=s1`, { action: 'delete' })
+check(deleted.status === 200 && deleted.data.removedRecord === true && deleted.data.removedFiles >= 2,
+  'delete removes the cached record and its latest plus snapshot handoff files')
+check(!existsSync(handoff.data.file), 'deleted handoff file is gone')
+const afterDelete = await call('GET', `${ROUTE_PATH}?session=s1`)
+check(afterDelete.data.record === null, 'deleted summary no longer appears in GET')
+
+const needsConfirm = await call('POST', ROUTE_PATH, { action: 'clearAll' })
+check(needsConfirm.status === 400 && needsConfirm.data.code === 'confirmation-required',
+  'clearAll requires explicit confirmation')
+await call('POST', `${ROUTE_PATH}?session=s1`, { action: 'generate' })
+const cleared = await call('POST', ROUTE_PATH, { action: 'clearAll', confirm: true })
+check(cleared.status === 200 && cleared.data.removedRecords === 1,
+  'confirmed clearAll removes all summary records')
 
 const tooLong = await call('GET', `${ROUTE_PATH}?session=${'x'.repeat(513)}`)
 check(tooLong.status === 400 && tooLong.data.code === 'invalid-session', 'oversized session id is a 400')

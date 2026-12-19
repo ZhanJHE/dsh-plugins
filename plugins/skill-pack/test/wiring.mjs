@@ -7,6 +7,9 @@
  * Run: node plugins/skill-pack/test/wiring.mjs
  */
 import { existsSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { SKILL_ROOT, apply, inject } from '../index.js'
 
 let failures = 0
@@ -19,6 +22,10 @@ function check(name, actual, expected) {
     console.log(`FAIL ${name}\n  expected ${JSON.stringify(expected)}\n  actual   ${JSON.stringify(actual)}`)
   }
 }
+
+const previousHome = process.env.DSH_HOME
+const tempHome = await mkdtemp(join(tmpdir(), 'skill-pack-wiring-'))
+process.env.DSH_HOME = tempHome
 
 const warnings = []
 let provider = null
@@ -60,6 +67,10 @@ check('get() keeps the name', definition.name, 'arxiv-mcp')
 
 const missing = await provider.get({ ...arxiv, locator: 'C:/definitely/missing/SKILL.md' }, {})
 check('a removed file stops being loadable', missing, undefined)
+
+if (previousHome === undefined) delete process.env.DSH_HOME
+else process.env.DSH_HOME = previousHome
+await rm(tempHome, { recursive: true, force: true })
 
 if (failures > 0) {
   console.error(`\nFAILED — ${failures} check(s)`)

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Repository skill pack",
-    "description": "Registers the bundled skills library as a DSH skill provider, with grouped skills and 329 leaf skills."
+    "description": "Registers the bundled skills library as a DSH skill provider, with grouped skills, 329 leaf skills and persistent user overrides for pack invocation switches."
   }
 }

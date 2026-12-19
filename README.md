@@ -22,7 +22,7 @@
 | `plugins/opening-injections` | `opening-injections` | 启用 | 上下文洞察：开局注入、上下文时间线、逐步骤构成与压缩事件 |
 | `plugins/session-summary` | `session-summary` | 新增 | 从本地会话日志提取结构化摘要，生成交接 Markdown（Host 路由） |
 | `plugins/session-export` | `session-export` | 新增 | 会话头部「导出会话」按钮：把当前会话的可见正文、状态摘要与已编辑文件列表导出为 Markdown 或长图到剪贴板 |
-| `plugins/agent-memory` | `agent-memory` | 新增 | 智能体长期记忆：在 AGENTS.md 受管块中保存，提供 `memory` 工具和面板管理 |
+| `plugins/agent-memory` | `agent-memory` | 新增 | 智能体长期记忆：独立 `memory.json`，按 Agent 作用域的提示词段落注入，提供 `memory` 工具和面板管理 |
 | `plugins/remote-relay` | `remote-relay` | 新增 | 远程中转：UU远程终端里的逐行 CLI、本机 token 桥和调度非归档工作会话的专用助理 Agent；侧栏有常驻入口、连接状态点与只读交流面板 |
 | `plugins/agent-bus` | `agent-bus` | 新增 | 本机命令行广播总线：启用时写入 `agent-bus` 命令包装，停用或卸载时删除；供任意框架的 Agent 临时广播、监听和回信，不注册模型工具或 Skill |
 | `plugins/terminal-cli` | `terminal-cli` | 新增 | 命令行模式：`dsh-tui` 与桌面端共享会话、模型、权限和配置；一端打开会话另一端实时禁用；支持交互终端、exec JSON、恢复/分叉、审批、图片与原生斜杠命令 |
@@ -72,18 +72,16 @@ agent-bus reply <消息 id> --from tester "失败了，在 tests/parser.spec.ts"
 
 ## Agent 预设与智能体记忆
 
-- 智能体记忆在侧栏「插件包选项」→「智能体记忆」中管理；启用时 Host 注册全局 `memory` 工具，所有模式（含研究员）和子代理都可以调用。
-- 记忆保存在 `$DSH_HOME/AGENTS.md` 的受管块；写入使用保守预算：64KB 用户全局指令上限内扣除块外内容、`~/.agents/AGENTS.md` 整文件和 2048 字节余量。官方 agent-instructions 的实际渲染、去重与截断规则更复杂，可能比本包限额更宽。
-- 关闭 `agent-memory` Loader 行只注销 `memory` 工具、路由和面板编辑区；记忆块保留，且新会话仍会把它注入指令。要停止注入，使用面板的“清空记忆/清空并停用”，或手工删除该块。`memory` 在 wisher 中隐藏并被拒绝，子代理只能 `list`，写入仅允许正常主 Agent。
-- 卸载本 bundle 不会删除 `$DSH_HOME/AGENTS.md` 中的记忆块；卸载前如需清理，先清空记忆或手工删除该块。
-- 当前活跃的纯聊天会话不会因写入立即刷新系统指令；新会话和恢复会话会读取最新内容。面板内可点「刷新」重新读取条目，但不会强制当前会话刷新指令。
+- 智能体记忆在侧栏「插件包选项」→「智能体记忆」中管理，存储在 `$DSH_HOME/ck-plugin-suite/memory.json`，不再写入 `AGENTS.md`。旧版本的 `AGENTS.md` 受管块会在升级后首次启用时备份并迁移，块外内容保持逐字节不变。
+- 0.8.0 起合规主 Agent（含研究员、写作、旁支与自定义主预设）只在自己的作用域收到 `agent-memory:long-term` system prompt 段落；wisher 不获得正文或工具，子代理不自动注入且只能 `list`。写入/删除后下一回合由 DSH 的替换或退役通知生效，已发送历史不会改写。完整 API、冲突、备份恢复和超限规则见 [plugins/agent-memory/README.md](plugins/agent-memory/README.md)。
+- 关闭 `agent-memory` Loader 行或卸载会注销 `memory` 工具、路由、guard 和全部 Agent 段落；运行中的会话下一回合收到退役通知，新会话不再注入，`memory.json` 与 `.bak` 保留。重新启用立即恢复注入，不必先清空记忆。
 - 详见 [plugins/agent-memory/README.md](plugins/agent-memory/README.md)。
 
 ## 安装
 
 在 DSH 的 **Plugins** 页选择 **Add plugin**，指向本仓库根目录（相对路径 `.`，即 `cordis.patch.yml` 所在目录）。
 
-本版 0.7.0 以 DSH `0.3.0-rc.4` 为推荐与测试基线。根包与子包都不声明 `engines.dsh` 或 DSH peer dependency，DSH 不会因版本不一致拒绝安装或启用；插件可以在其它 DSH 版本上加载，是否全部功能可用取决于 DSH API 兼容性。历史 0.5.3 硬声明 `0.3.0-rc.2`、0.6.0 硬声明 `0.3.0-rc.3`；旧 0.5.3 在 rc3 上仍会被 DSH 拒绝，需先卸载再重新安装。安装后 18 个组件行一起加载；任一功能或预设行激活失败时，其它行不受影响，诊断会留在 DSH 插件页或对应的面板行。`agent-bus` 组件只负责命令包装的注册与清理，不向 Agent 注册工具或 Skill。
+本版 0.8.0 以 DSH `0.3.0-rc.4` 为推荐与测试基线。根包与子包都不声明 `engines.dsh` 或 DSH peer dependency，DSH 不会因版本不一致拒绝安装或启用；插件可以在其它 DSH 版本上加载，是否全部功能可用取决于 DSH API 兼容性。历史 0.5.3 硬声明 `0.3.0-rc.2`、0.6.0 硬声明 `0.3.0-rc.3`；旧 0.5.3 在 rc3 上仍会被 DSH 拒绝，需先卸载再重新安装。安装后 18 个组件行一起加载；任一功能或预设行激活失败时，其它行不受影响，诊断会留在 DSH 插件页或对应的面板行。`agent-bus` 组件只负责命令包装的注册与清理，不向 Agent 注册工具或 Skill。
 
 安装前先停用并卸载迁移前的 `@local/*` bundle（含已移除功能对应的旧包）。两个来源同时启用会让 Client 模块图因重复包名失败。卸载命令在 DSH profile 目录执行：
 
@@ -103,14 +101,15 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
 
 ## DSH 版本检查与包内更新
 
-选项面板的「DSH 版本」行显示当前 DSH 版本、推荐（测试基线）版本和匹配结果。推荐版本是建议值，不用于禁止加载、启用或更新；本版 0.7.0 的推荐基线是 DSH `0.3.0-rc.4`（0.6.1 曾推荐 `0.3.0-rc.3`）。
+选项面板的「DSH 版本」行显示当前 DSH 版本、推荐（测试基线）版本和匹配结果。推荐版本是建议值，不用于禁止加载、启用或更新；本版 0.8.0 的推荐基线是 DSH `0.3.0-rc.4`（0.6.1 曾推荐 `0.3.0-rc.3`）。
 
-「插件包更新」行在 DSH 启动、插件激活时自动读取一次 `market/index.json`。更新检查只信任两个固定地址：本仓库的 raw 索引和 GitHub Pages 镜像索引；raw 不可达时回退到 Pages，整体 8 秒超时。面板上的「检查 GitHub 更新」按钮可随时重新读取。网络失败与索引内容无效分别提示。更新检查接受所有来源和格式合法的更新版本；候选版本推荐的 DSH 版本与当前不同时在面板中提示，仍提供更新。索引使用 `recommendedDsh` 表示推荐版本，并保留 `engines.dsh` 兼容旧版更新器；两者都不阻止新版本加载或更新。自动检查每个版本最多写一次提醒记录，记录保存在 `ck-plugin-suite` 行 config 的 `remindedVersions`（保留最近 20 条）；写提醒导致插件重载后仍会重新提供可用候选，`latest` 不由已提醒状态清空，手动检查也会显示已提醒的可用版本。
+「插件包更新」行在 DSH 启动、插件激活时自动读取一次 `market/index.json`。更新检查只信任两个固定地址：本仓库的 raw 索引和 GitHub Pages 镜像索引；raw 不可达时回退到 Pages，整体 8 秒超时。面板上的「检查 GitHub 更新」按钮可随时重新读取。网络失败与索引内容无效分别提示。索引的 `versions` 只列出活跃可安装版本，撤回的版本移到 `yanked`（原因/时间/来源保留）；旧 0.7.1 客户端只读 `versions`，因此也不会选择撤回项，新客户端会显示已安装版本被撤回及回滚命令。`recommendedDsh`/`engines.dsh` 仍只作建议，不阻止更新。提醒、上一版本历史和未完成更新标记存于 `$DSH_HOME/ck-plugin-suite/update-state.json`，写提醒不再修改 profile config 或重载插件。
 
 - 本地目录链接安装：可以检查版本，但更新按钮不可用。要用一键更新，需先从 GitHub 固定 commit 安装本 bundle。
 - GitHub 固定 commit 安装：检查到新版本后，点「一键更新」调用 DSH 的更新服务并固定到该版本的 commit。更新结果可能需要重启 DSH 才生效。
+- 回滚：DSH 当前只允许向前更新。面板会给出上一可用版本的固定 commit 和离线命令；完全退出 DSH 后在终端运行 `dsh plugin --profile <profile> add <旧 spec>`，下次启动使用旧版本。若目标早于 0.8.0，还会提供先用 `scripts/export-legacy-memory.mjs` 把 `memory.json` 导回旧版 `AGENTS.md` 块的命令。签名/防篡改证明不在本期范围。
 
-开发中的下个版本不会提前写进市场索引：在发布前，`market/index.json` 继续保存最近一次正式发布（当前为 0.6.1）的版本、完整提交和时间戳。发布新版本时，先在包含版本号与全部改动的发布提交 T 上打 tag；再用只更新发布元数据的后续提交 M 把 `market/index.json` 的版本、时间戳、推荐 DSH 版本与 `source.commit`（T 的完整 40 位 SHA）写为正式值，然后推送 main 与 tag。市场索引以 main 上的版本为准，`source.commit` 与 tag 指向同一个 T；`npm run verify:release` 在 M 完成前会明确报告当前版本尚未进入索引。
+开发中的下个版本不会提前写进市场索引：0.8.0 发布前，`market/index.json` 保存最近一次正式发布（0.7.1）的版本、完整提交和时间戳。发布时先在包含版本号与全部改动的发布提交 T 上打 tag；再用只更新发布元数据的后续提交 M 在 `market/index.json` 中保留既有稳定版本并追加当前版本（本次同时保留 0.7.1、0.8.0），写推荐 DSH 版本与 `source.commit`（T 的完整 40 位 SHA）。撤回则把对应条目从 `versions` 移到 `yanked` 并写明原因。市场索引以 main 上的版本为准，`source.commit` 与 tag 指向同一个 T；`npm run verify:release` 在 M 完成前会明确报告当前版本尚未进入索引。
 
 ## 文档入口
 
@@ -147,9 +146,10 @@ pnpm remove @local/turn-chime @local/prompt-enhancer @local/dsh-svg-figure @loca
    从 0.6.0 升级到 0.6.1：移除 `engines.dsh` 硬声明，版本匹配改为推荐提示；更新检查不再因推荐版本不同屏蔽新版本；插件详情页改为 `meta.description` 长介绍加一张单图示例。原有功能开关、配置与数据保留。
    从 0.6.1 升级到 0.7.0：bundle 从“一个根入口加两条 Loader 行”改为 18 条独立组件行，14 条可开关功能行由 DSH 插件页和侧栏面板控制；根 `client.js` 合并入口移除，11 个有界面的子包各自声明 Client。`ck-plugin-suite` 行保留给控制面板与 `remindedVersions`，旧 config 的 `turnChime` 等布尔键及 `ckControl` 不再生效，升级前被旧面板关闭的功能会按新 bundle 默认值恢复启用，请在 DSH 插件页重新关闭所需组件。本版同时并入 `agent-bus` 与 `terminal-cli`：前者启用时写入 PATH 命令包装，停用或卸载时清理；后者生成 `dsh-tui` 启动器和本机回环端点。两者都不注册模型工具或 Skill。另新增会话导出（`session-export`）功能：会话头部按钮把可见正文、状态摘要与已改动文件列表导出到剪贴板，长图由 Canvas 绘制，完整历史由 Host 读取。新增 `/btw` 旁支对话（`btw`）：把当前对话续接为右侧栏分支并可在其中追问。另新增文档写作与许愿者两个预设：文档写作完整继承 `standard` 工具只替换 persona 与专属技能目录，许愿者只做目标澄清与《愿望单》。`AGENTS.md`、预设、技能、会话摘要及其它 `$DSH_HOME` 数据保留。0.7.0 修复了终端的模型/权限目录与提问回答、共享 JSON 请求体解析、会话导出状态与顺序、远程中转等待唤醒与待办上限、本机 Agent 总线 stdin 上限与清理，并把推荐 DSH 基线改为 `0.3.0-rc.4`。
    从 0.7.0 升级到 0.7.1：修复“写入更新提醒后插件重载，页面仍显示可更新但点击报没有可用的已提醒更新”。0.7.1 在已提醒或刚重载时仍保留可用的更新候选，用户可直接点「一键更新到 0.7.1」。若当前 0.6.1/0.7.0 实例已落入旧状态，先点面板「检查 GitHub 更新」再点「一键更新」即可升级；不需要删除 profile 配置、会话或任何插件数据。
+   从 0.7.1 升级到 0.8.0：首次启用新记忆组件时，`$DSH_HOME/AGENTS.md` 中合法 `ck-memory` 块会备份并迁入 `memory.json`，随后仅删除受管块，块外内容不变；回滚到 0.7.x 前用面板给出的准备命令导出旧块。Token 缓存从 v11 升为 v12 并在首次启动全量重扫（不改会话日志）；随包技能调用设置改存 `skill-overrides.json`，旧版已被包更新覆盖的选择需重设一次；更新提醒与历史改存 `update-state.json`。`/dsh-tui exec` 默认不再抢占已占用会话，排队请求严格按自己的 requestId 返回，取消会失败退出；新增 `--timeout`。
 2. 跑 `npm test` 与 `npm run audit`；`npm run test:parity` 只在宿主提供 persistence 桥接时执行，拿不到桥接时报 UNVERIFIED 不算回归。
 3. `npm run audit:strict` 是发布前的人工门禁：逐条确认欠账已整改，或写入带 `message`、`reason`、`expires` 的豁免并在 CHANGELOG 记账。
 4. 在 DSH 插件页确认 14 条可开关功能行、`ck-plugin-suite` 控制面板行和 `preset-researcher`、`preset-writer`、`preset-wisher` 行共 18 个组件正常显示并可逐个开关；研究员、文档写作、许愿者在模式列表中可选择。选择「文档写作」后确认可用工具与 `standard` 一致，且技能目录中有 `writer-guide`。关闭一个带界面的功能应同时停用其侧栏入口，重新开启后恢复。`btw` 默认开启，在一个已开始的普通主对话输入 `/btw 这个错误是什么意思？`，确认右侧栏打开续接原上下文的旁支对话并开始回答，主对话继续原任务；空白 `/btw` 打开空旁支，关闭 `btw` 行后命令与自动打开都消失。`remote-relay` 默认开启，可从侧栏「远程中转」查看连接提示与终端交流，按其 README 从 UU远程终端启动 CLI。`agent-bus` 默认开启，启用时 `~/.agent-bus/bin/agent-bus.cmd`（POSIX 为 `agent-bus`）存在、裸 `agent-bus` 打印简明用法，关闭该行或卸载 bundle 后包装文件消失。`terminal-cli` 默认开启，生成 `bin/dsh-tui*` 与端点文件；在一个会话中交替从终端和桌面打开，确认另一端及时禁用、显式接管及未决审批时的延迟移交；关闭该行后桥停止、端点删除且启动器失效。`ck-plugin-suite` 可在插件页关闭或重新启用。
-5. 核对本版敏感点：缓存 v11、`ctx.configEditor.configuration()`、投影视图、`BUNDLED_SKILL_RANK` 600、DSH WebServer 路由 `auth: 'required'`、`shell.bottom` 单槽优先级、记忆工具的 AGENTS.md 受管块与保守写入预算、预设技能路径解析、文档写作预设对 `standard` 的完整继承与 writer 技能目录、`agent-bus` Host 的 `ctx.effect` 卸载清理、`terminal-cli` 的回环 token 桥、会话独占租约、审批/提问回答者瀑布和 `conversation.composer` 链槽位、`btw` 的 `ctx.commands.register` / `ctx.sidechat.fork` / `ctx.sessionController.prompt` / Client `command/executed` / `ctx.sidebarRight.openResource`。
+5. 核对本版敏感点：Token 缓存 v12 与映射指纹、`ctx.configEditor.configuration()`、投影视图与 `sessionProjections.onEventChanged`、`BUNDLED_SKILL_RANK` 600 与覆盖表事件、DSH WebServer 路由 `auth: 'required'`、`shell.bottom` 单槽优先级、记忆 `memory.json`/跨进程锁/`systemPrompt.section` 作用域与替换退役、预设技能路径解析、文档写作预设对 `standard` 的完整继承与 writer 技能目录、`agent-bus` Host 的 `ctx.effect` 卸载清理、`terminal-cli` 显式 takeover/请求归属/回环 token 桥/会话独占租约、审批/提问回答者瀑布和 `conversation.composer` 链槽位、远程中转 inbox 与持久 feed、更新 active/yanked 索引与离线回滚命令、`btw` 的 `ctx.commands.register` / `ctx.sidechat.fork` / `ctx.sessionController.prompt` / Client `command/executed` / `ctx.sidebarRight.openResource`。
 6. 更新 CHANGELOG 与架构契约版本后再发布。详见 [开发文档/测试基线.md](开发文档/测试基线.md)。
 7. 发布前跑 `npm run verify:pack`（打包清单）、`npm run verify:profile`（scratch profile 真实安装 + `--dump-config` 断言）与 `npm run verify:runtime`（临时 `DSH_HOME` 真正启动 Web Host，检查组件/预设激活与鉴权路由）。这些不进 `npm test`，需要 DSH 安装环境。正式发布并在发布提交 T 上打 `vX.Y.Z`、后续元数据提交 M 写入 `source.commit` 后，再跑 `npm run verify:release` 核对 tag、commit 与包内版本一致。

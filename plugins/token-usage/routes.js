@@ -2,9 +2,11 @@
  * 所有 Web 路由集中在此：统一走 shared/http.js 的安全包装。
  * 错误不回传 error.message，客户端异常日志在写入前剥离换行并限频限量。
  */
-import { registerSecureRoute, sendJson } from '../../shared/http.js'
+import { registerSecureRoute, sendFailure, sendJson } from '../../shared/http.js'
 import {
   SEP,
+  UNKNOWN_MODEL,
+  UNKNOWN_SOURCE,
   addSums,
   dayKeyList,
   dayKeyOf,
@@ -22,8 +24,12 @@ import {
   sourceRow,
 } from './aggregate.js'
 import { createClientErrorHandler } from './client-error.js'
+import { createRevisionHub } from './revision.js'
 
 const OK = 200
+export const EVENTS_PATH = '/dsh-token-usage/events'
+export const RETRY_PATH = '/dsh-token-usage/retry'
+export const REBUILD_PATH = '/dsh-token-usage/rebuild'
 
 export function createRoutes(ctx, options = {}) {
   const state = options.state
@@ -31,31 +37,66 @@ export function createRoutes(ctx, options = {}) {
   const sessionQuery = options.sessionQuery
   const maxHistoryDays = Number(options.maxHistoryDays) || 400
   const clientError = createClientErrorHandler(options)
+  const scanner = options.scanner
+  const hub = options.hub || createRevisionHub()
+  const streams = new Set()
+
+  function scanSnapshot() {
+    return state.scan && typeof state.scan === 'object' ? state.scan : {}
+  }
+
+  function revisionSnapshot() {
+    return {
+      revision: state.revision || 0,
+      updatedAt: state.updatedAt || 0,
+      signal: state.signal || 0,
+      scanning: Boolean(state.scanning),
+      remapNeeded: Boolean(state.remapNeeded),
+      scan: scanSnapshot(),
+    }
+  }
+
+  function unattributedAttempts() {
+    let total = 0
+    for (const entry of state.sessions.values()) total += entry.unattributedAttempts || 0
+    return total
+  }
 
   function snapshotToday() {
     const day = dayKeyOf(Date.now())
+    const unknownEndpoint = typeof endpoints.keyOf === 'function' ? endpoints.keyOf(UNKNOWN_SOURCE) : UNKNOWN_SOURCE
     const totals = emptySums()
     const perSource = new Map()
     const perModel = new Map()
     let contributing = 0
+    let unattributedTokens = 0
+    let unattributedRequests = 0
     for (const entry of state.sessions.values()) {
       let contributed = false
       for (const [bucket, sums] of entriesOf(entry.days)) {
-        if (splitBucket(bucket).day !== day) continue
+        const parts = splitBucket(bucket)
+        if (parts.day !== day) continue
         addSums(totals, sums)
-        let sourceSums = perSource.get(splitBucket(bucket).endpoint)
-        if (!sourceSums) {
-          sourceSums = emptySums()
-          perSource.set(splitBucket(bucket).endpoint, sourceSums)
+        if (parts.endpoint !== UNKNOWN_SOURCE && parts.endpoint !== unknownEndpoint) {
+          let sourceSums = perSource.get(parts.endpoint)
+          if (!sourceSums) {
+            sourceSums = emptySums()
+            perSource.set(parts.endpoint, sourceSums)
+          }
+          addSums(sourceSums, sums)
         }
-        addSums(sourceSums, sums)
-        const model = splitBucket(bucket).model
-        let modelSums = perModel.get(model)
-        if (!modelSums) {
-          modelSums = emptySums()
-          perModel.set(model, modelSums)
+        const model = parts.model
+        if (model === UNKNOWN_MODEL) {
+          unattributedTokens += totalOf(sums)
+          unattributedRequests += sums.n
+        } else {
+          let modelSums = perModel.get(model)
+          if (!modelSums) {
+            modelSums = emptySums()
+            perModel.set(model, modelSums)
+          }
+          addSums(modelSums, sums)
         }
-        addSums(modelSums, sums)
         if (sums.m || sums.h || sums.o || sums.cw) contributed = true
       }
       if (contributed) contributing += 1
@@ -85,7 +126,13 @@ export function createRoutes(ctx, options = {}) {
       scanning: state.scanning,
       updatedAt: state.updatedAt,
       remapNeeded: state.remapNeeded,
+      revision: state.revision || 0,
       scan: state.scan,
+      unattributedAttempts: unattributedAttempts(),
+      unattributed: {
+        tokens: unattributedTokens,
+        requests: unattributedRequests,
+      },
     }
   }
 
@@ -133,39 +180,54 @@ export function createRoutes(ctx, options = {}) {
       scanning: state.scanning,
       updatedAt: state.updatedAt,
       remapNeeded: state.remapNeeded,
+      revision: state.revision || 0,
+      scan: state.scan,
+      unattributedAttempts: unattributedAttempts(),
     }
   }
 
   function snapshotSources(count) {
     const { keys, index } = windowKeys(count)
+    const unknownEndpoint = typeof endpoints.keyOf === 'function' ? endpoints.keyOf(UNKNOWN_SOURCE) : UNKNOWN_SOURCE
     const points = keys.map(emptyPoint)
     const totals = { inputMiss: 0, inputHit: 0, output: 0, cacheWrite: 0, total: 0, inputChars: 0, outputChars: 0, requests: 0 }
     const perSource = new Map()
     const perModel = new Map()
+    let unattributedTokens = 0
+    let unattributedRequests = 0
     for (const entry of state.sessions.values()) {
       for (const [bucket, sums] of entriesOf(entry.days)) {
         const parts = splitBucket(bucket)
         const position = index.get(parts.day)
         if (position === undefined) continue
-        let source = perSource.get(parts.endpoint)
-        if (!source) {
-          source = emptyAggregate(keys)
-          source.models = new Map()
-          perSource.set(parts.endpoint, source)
+        if (parts.endpoint !== UNKNOWN_SOURCE && parts.endpoint !== unknownEndpoint) {
+          let source = perSource.get(parts.endpoint)
+          if (!source) {
+            source = emptyAggregate(keys)
+            source.models = new Map()
+            perSource.set(parts.endpoint, source)
+          }
+          addToAggregate(source, parts.day, position, sums)
+          if (parts.model !== UNKNOWN_MODEL) {
+            let model = source.models.get(parts.model)
+            if (!model) {
+              model = emptyAggregate(keys)
+              source.models.set(parts.model, model)
+            }
+            addToAggregate(model, parts.day, position, sums)
+          }
         }
-        addToAggregate(source, parts.day, position, sums)
-        let model = source.models.get(parts.model)
-        if (!model) {
-          model = emptyAggregate(keys)
-          source.models.set(parts.model, model)
+        if (parts.model === UNKNOWN_MODEL) {
+          unattributedTokens += totalOf(sums)
+          unattributedRequests += sums.n
+        } else {
+          let global = perModel.get(parts.model)
+          if (!global) {
+            global = emptyAggregate(keys)
+            perModel.set(parts.model, global)
+          }
+          addToAggregate(global, parts.day, position, sums)
         }
-        addToAggregate(model, parts.day, position, sums)
-        let global = perModel.get(parts.model)
-        if (!global) {
-          global = emptyAggregate(keys)
-          perModel.set(parts.model, global)
-        }
-        addToAggregate(global, parts.day, position, sums)
         const point = points[position]
         point.inputMiss += sums.m
         point.inputHit += sums.h
@@ -213,6 +275,13 @@ export function createRoutes(ctx, options = {}) {
       scanning: state.scanning,
       updatedAt: state.updatedAt,
       remapNeeded: state.remapNeeded,
+      revision: state.revision || 0,
+      scan: state.scan,
+      unattributedAttempts: unattributedAttempts(),
+      unattributed: {
+        tokens: unattributedTokens,
+        requests: unattributedRequests,
+      },
     }
   }
 
@@ -234,12 +303,13 @@ export function createRoutes(ctx, options = {}) {
         if (!first || day < first) first = day
         if (!last || day > last) last = day
       }
-      if (!tokens) continue
+      if (!tokens && !requests) continue
       rows.push({
         id,
         tokens,
         requests,
         chars,
+        unattributedAttempts: entry.unattributedAttempts || 0,
         first,
         last,
         tokensPerRequest: requests > 0 ? Math.round(tokens / requests) : 0,
@@ -249,9 +319,12 @@ export function createRoutes(ctx, options = {}) {
     rows.sort((left, right) => right.tokens - left.tokens)
     return {
       scan: state.scan,
+      revision: state.revision || 0,
+      updatedAt: state.updatedAt || 0,
       sessions: rows.length,
       totalTokens: rows.reduce((sum, row) => sum + row.tokens, 0),
       totalRequests: rows.reduce((sum, row) => sum + row.requests, 0),
+      unattributedAttempts: rows.reduce((sum, row) => sum + row.unattributedAttempts, 0),
       top: rows.slice(0, 15),
     }
   }
@@ -269,7 +342,7 @@ export function createRoutes(ctx, options = {}) {
         tokens += totalOf(sums)
         requests += sums.n
       }
-      if (tokens > 0) rows.push({ id, tokens, requests })
+      if (tokens > 0 || requests > 0) rows.push({ id, tokens, requests, unattributedAttempts: entry.unattributedAttempts || 0 })
     }
     rows.sort((left, right) => right.tokens - left.tokens)
     const checks = []
@@ -304,6 +377,8 @@ export function createRoutes(ctx, options = {}) {
           recomputed: recomputedRequests,
           recomputedTokens,
           tokenDiff: recomputedTokens - row.tokens,
+          countedUnattributedAttempts: row.unattributedAttempts,
+          recomputedUnattributedAttempts: folded.unattributedAttempts || 0,
           assistantMessagesWithUsage: withUsage,
           assistantMessagesWithoutUsage: withoutUsage,
         })
@@ -325,6 +400,53 @@ export function createRoutes(ctx, options = {}) {
     return fallback
   }
 
+  function openRevisionStream(req, res) {
+    res.statusCode = OK
+    res.setHeader('content-type', 'text/event-stream; charset=utf-8')
+    res.setHeader('cache-control', 'no-store, no-cache, must-revalidate')
+    res.setHeader('connection', 'keep-alive')
+    res.setHeader('x-accel-buffering', 'no')
+    if (typeof res.flushHeaders === 'function') res.flushHeaders()
+
+    let closed = false
+    let unsubscribe = () => {}
+    const cleanup = () => {
+      if (closed) return
+      closed = true
+      unsubscribe()
+      streams.delete(closeStream)
+      try {
+        if (!res.writableEnded) res.end()
+      } catch {
+        // The client may already have dropped the connection.
+      }
+    }
+    const closeStream = () => cleanup()
+    const send = (payload) => {
+      if (closed || res.writableEnded) return
+      try {
+        res.write(`event: revision\ndata: ${JSON.stringify(payload)}\n\n`)
+      } catch {
+        cleanup()
+      }
+    }
+
+    streams.add(closeStream)
+    unsubscribe = hub.subscribe(send)
+    if (typeof req.on === 'function') req.on('close', cleanup)
+    if (typeof res.on === 'function') {
+      res.on('close', cleanup)
+      res.on('error', cleanup)
+    }
+    // EventSource retries on its own; the snapshot carries the current signal so
+    // a reconnect that missed a transition still refreshes the two consumers.
+    send(revisionSnapshot())
+  }
+
+  function closeStreams() {
+    for (const close of [...streams]) close()
+  }
+
   function registerAll() {
     registerSecureRoute(ctx, {
       path: '/dsh-token-usage/today',
@@ -343,12 +465,51 @@ export function createRoutes(ctx, options = {}) {
 
     registerSecureRoute(ctx, {
       path: '/dsh-token-usage/revision',
-      handler: (_req, res) => sendJson(res, OK, {
-        updatedAt: state.updatedAt,
-        scanning: state.scanning,
-        remapNeeded: state.remapNeeded,
-      }),
+      handler: (_req, res) => sendJson(res, OK, revisionSnapshot()),
     }, 'token-usage:revision')
+
+    registerSecureRoute(ctx, {
+      path: EVENTS_PATH,
+      handler: (req, res) => {
+        if (req.method && req.method !== 'GET') {
+          sendFailure(res, 405, 'method-not-allowed', 'Method not allowed.')
+          return
+        }
+        openRevisionStream(req, res)
+      },
+    }, 'token-usage:events')
+
+    registerSecureRoute(ctx, {
+      path: RETRY_PATH,
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          sendFailure(res, 405, 'method-not-allowed', 'Method not allowed.')
+          return
+        }
+        if (!scanner) {
+          sendFailure(res, 503, 'scan-unavailable', 'Scan controller is unavailable.')
+          return
+        }
+        await scanner.requestRetry()
+        sendJson(res, OK, { ok: true, ...revisionSnapshot() })
+      },
+    }, 'token-usage:retry')
+
+    registerSecureRoute(ctx, {
+      path: REBUILD_PATH,
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          sendFailure(res, 405, 'method-not-allowed', 'Method not allowed.')
+          return
+        }
+        if (!scanner) {
+          sendFailure(res, 503, 'scan-unavailable', 'Scan controller is unavailable.')
+          return
+        }
+        await scanner.requestRebuild()
+        sendJson(res, OK, { ok: true, ...revisionSnapshot() })
+      },
+    }, 'token-usage:rebuild')
 
     registerSecureRoute(ctx, {
       path: '/dsh-token-usage/audit',
@@ -377,5 +538,8 @@ export function createRoutes(ctx, options = {}) {
     snapshotSources,
     snapshotAudit,
     verifyAudit,
+    revisionSnapshot,
+    closeStreams,
+    hub,
   }
 }

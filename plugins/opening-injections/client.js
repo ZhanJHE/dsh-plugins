@@ -3,8 +3,9 @@
  *
  * Adds one compact control to the Session header utilities that opens a
  * top-anchored card listing what the model received before this Session's first
- * request. The card asks the Host route for the data once per Session and keeps
- * the result in memory; nothing is written to the session log.
+ * request. Each open and explicit refresh re-reads the Host route because the
+ * post-opening injections and context timeline grow while a Session runs;
+ * nothing is written to the session log.
  */
 
 window.__ModuleLoader__.load({
@@ -17,32 +18,6 @@ window.__ModuleLoader__.load({
     const CONTEXT_ROUTE = '/dsh-opening-injections/context'
     const AGENTS_ROUTE = '/dsh-opening-injections/agent-instructions'
     const NS = 'opening-injections'
-
-    /**
-     * Bounded LRU map. A long-lived page may inspect many Sessions; keep only
-     * the most recent reports instead of retaining every one forever.
-     */
-    function createBoundedMap(limit) {
-      const map = new Map()
-      return {
-        get(key) {
-          if (!map.has(key)) return undefined
-          const value = map.get(key)
-          map.delete(key)
-          map.set(key, value)
-          return value
-        },
-        set(key, value) {
-          map.delete(key)
-          map.set(key, value)
-          while (map.size > limit) map.delete(map.keys().next().value)
-        },
-        delete(key) { map.delete(key) },
-        clear() { map.clear() },
-      }
-    }
-
-    const REPORT_LIMIT = 50
 
     /**
      * A settled opening needs a first request/header. Until that event exists
@@ -1082,7 +1057,7 @@ window.__ModuleLoader__.load({
 
     /** Panel shown from the Session header; reads one Session report per click. */
     function makePanel(ctx, t, store) {
-      const { get, subscribe, publish, reports, contexts, details } = store
+      const { get, subscribe, publish } = store
       return function Panel() {
         const [snapshot, setSnapshot] = React.useState(get())
         const [state, setState] = React.useState({ status: 'idle' })
@@ -1110,11 +1085,6 @@ window.__ModuleLoader__.load({
         }, [sessionId])
         React.useEffect(() => {
           if (!snapshot.open || !sessionId) return undefined
-          const cached = reports.get(sessionId)
-          if (cached !== undefined) {
-            setState({ status: 'ok', value: cached })
-            return undefined
-          }
           const controller = new AbortController()
           setState({ status: 'loading' })
           fetch(`${ROUTE}?session=${encodeURIComponent(sessionId)}`, { cache: 'no-store', signal: controller.signal })
@@ -1124,10 +1094,7 @@ window.__ModuleLoader__.load({
                 setState({ status: 'error', message: (body && body.error) || response.statusText })
                 return
               }
-              // Without a first request/header the opening keeps changing:
-              // show the empty state and never cache that report.
               const settled = hasOpeningBoundary(body)
-              if (settled) reports.set(sessionId, body)
               setState({ status: settled ? 'ok' : 'empty', value: body })
             })
             .catch((error) => {
@@ -1139,11 +1106,6 @@ window.__ModuleLoader__.load({
 
         React.useEffect(() => {
           if (!snapshot.open || !sessionId) return undefined
-          const cached = contexts.get(sessionId)
-          if (cached !== undefined) {
-            setContextState({ status: 'ok', value: cached })
-            return undefined
-          }
           const controller = new AbortController()
           setContextState({ status: 'loading' })
           fetch(`${CONTEXT_ROUTE}?session=${encodeURIComponent(sessionId)}&view=summary`, { cache: 'no-store', signal: controller.signal })
@@ -1153,7 +1115,6 @@ window.__ModuleLoader__.load({
                 setContextState({ status: 'error', message: (body && body.error) || response.statusText })
                 return
               }
-              contexts.set(sessionId, body)
               setContextState({ status: 'ok', value: body })
             })
             .catch((error) => {
@@ -1172,12 +1133,6 @@ window.__ModuleLoader__.load({
 
         React.useEffect(() => {
           if (!snapshot.open || !sessionId || tab !== 'detail' || selectedSeq === null) return undefined
-          const key = `${sessionId}:${selectedSeq}`
-          const cached = details.get(key)
-          if (cached !== undefined) {
-            setDetailState({ status: 'ok', value: cached })
-            return undefined
-          }
           const controller = new AbortController()
           setDetailState({ status: 'loading' })
           fetch(`${CONTEXT_ROUTE}?session=${encodeURIComponent(sessionId)}&view=step&seq=${encodeURIComponent(selectedSeq)}`, {
@@ -1190,7 +1145,6 @@ window.__ModuleLoader__.load({
                 setDetailState({ status: 'error', message: (body && body.error) || response.statusText })
                 return
               }
-              details.set(key, body)
               setDetailState({ status: 'ok', value: body })
             })
             .catch((error) => {
@@ -1211,8 +1165,8 @@ window.__ModuleLoader__.load({
         }
 
         const refresh = () => {
-          if (sessionId) contexts.delete(sessionId)
-          details.clear()
+          setState({ status: 'loading' })
+          setContextState({ status: 'loading' })
           setDetailState({ status: 'idle' })
           setNonce(nonce + 1)
         }
@@ -1223,7 +1177,6 @@ window.__ModuleLoader__.load({
         }
 
         const retryDetail = () => {
-          if (sessionId && selectedSeq !== null) details.delete(`${sessionId}:${selectedSeq}`)
           setDetailState({ status: 'idle' })
           setNonce(nonce + 1)
         }
@@ -1265,7 +1218,7 @@ window.__ModuleLoader__.load({
                 key: 'retry',
                 type: 'button',
                 style: S.close,
-                onClick: () => { reports.delete(sessionId); setNonce(nonce + 1) },
+                onClick: () => { setState({ status: 'loading' }); setNonce(nonce + 1) },
               }, t('retry')),
             ]))
           } else if (state.status === 'ok') {
@@ -1338,12 +1291,9 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
         const t = ctx.locale.bind(NS)
 
-        // Per-plugin state: no module-level shared object and no unbounded cache.
+        // Per-plugin state: no module-level shared object or retained report cache.
         let shared = { open: false, sessionId: null }
         const listeners = new Set()
-        const reports = createBoundedMap(REPORT_LIMIT)
-        const contexts = createBoundedMap(20)
-        const details = createBoundedMap(100)
         const publish = (patch) => {
           shared = { ...shared, ...patch }
           for (const listener of listeners) listener(shared)
@@ -1354,9 +1304,6 @@ window.__ModuleLoader__.load({
         }
         ctx.effect(() => () => {
           listeners.clear()
-          reports.clear()
-          contexts.clear()
-          details.clear()
           shared = { open: false, sessionId: null }
         }, 'opening-injections: reset state')
 
@@ -1379,9 +1326,6 @@ window.__ModuleLoader__.load({
           get: () => shared,
           subscribe,
           publish,
-          reports,
-          contexts,
-          details,
         })
 
         ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({

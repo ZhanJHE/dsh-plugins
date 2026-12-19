@@ -118,7 +118,7 @@ const ctx = {
   effect(fn, label) { effects.push({ fn, label }); return () => {} },
   remote: {
     $on: (event, handler) => {
-      check(event === 'api-session/status', 'subscribes to the forwarded status signal')
+      check(event === 'api-session/activity', 'subscribes to the forwarded durable activity signal')
       onStatus = handler
       return () => { stopStatus += 1 }
     },
@@ -126,11 +126,11 @@ const ctx = {
 }
 api.apply(ctx)
 for (const entry of effects) entry.fn()
-check(typeof onStatus === 'function', 'status signal handler was installed')
+check(typeof onStatus === 'function', 'activity signal handler was installed')
 check(windowListeners.has('pointerdown') && windowListeners.has('keydown'), 'gesture listeners were installed')
 
-const heartbeat = (sessionId, running) => {
-  onStatus(sessionId, running)
+const heartbeat = (sessionId) => {
+  onStatus(sessionId, Date.now())
   return flush()
 }
 
@@ -146,10 +146,17 @@ check(notices.length === 1, `turn/end emits one notification (got ${notices.leng
 check(notices[0]?.options?.body === 'notify.body', 'successful turn uses the completion copy')
 check(notices[0]?.options?.silent === true, 'audible Web Audio keeps the notification silent')
 
-// 2. A running=true signal does not pull or notify.
+// 2. Rapid activity for one Session is debounced into a single pull.
 const before = fetchUrls.length
-await heartbeat('session-a', true)
-check(fetchUrls.length === before, 'running=true does not pull')
+setAway(true)
+fetchQueue = [{ ok: true, turns: [turn('session-debounce', 2)] }]
+notices.length = 0
+onStatus('session-debounce', 100)
+onStatus('session-debounce', 101)
+await flush()
+check(fetchUrls.length - before === 1, 'rapid activity coalesces to one pull')
+check(notices.length === 1, 'the coalesced pull notifies once')
+setAway(false)
 
 // 3. The same durable record is not notified twice. Retries consume the same
 // stale record up to the bounded count, then stop.

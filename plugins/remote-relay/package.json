@@ -1,9 +1,12 @@
 {
   "name": "@local/remote-relay",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Remote relay CLI bridge and cross-session relay Agent for DSH.",
+  "scripts": {
+    "test": "node test/relay.mjs && node test/host.mjs"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -17,6 +20,7 @@
     "cli.mjs",
     "client.js",
     "events.js",
+    "store.js",
     "README.md",
     "locale/*.json",
     "icon.svg"

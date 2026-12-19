@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Skills manager",
-    "description": "Browse, toggle and open skills, inspect their source and provider, and manage custom skill root directories."
+    "description": "Browse skills and independently switch model auto-invocation and user manual invocation, with workspace scope, same-name shadowing and read-only reasons."
   }
 }

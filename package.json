@@ -1,6 +1,6 @@
 {
   "name": "@zhanjhe/dsh-plugins",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "ZhanJH 的 DSH 插件合集：15 项功能（14 项可独立开关），另含 3 项 Agent 预设：研究员、文档写作与许愿者；含 /btw 旁支对话、本机 Agent 总线、dsh-tui 命令行模式与会话导出。",
@@ -10,7 +10,7 @@
   },
   "homepage": "https://github.com/ZhanJHE/dsh-plugins",
   "scripts": {
-    "test": "node test/smoke.mjs && node test/researcher-preset.mjs && node test/writer-preset.mjs && node test/wisher-preset.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/cache.mjs && node test/audit.mjs && node test/http.mjs && node test/versions.mjs && node test/dsh-version.mjs && node test/lifecycle.mjs && node test/auto-update.mjs && node plugins/prompt-quickfill/test/store.mjs && node plugins/token-usage/test/scan.mjs && node plugins/token-usage/test/audit-routes.mjs && node plugins/ps-inventory/test/request.mjs && node plugins/turn-chime/test/client-branches.mjs && node plugins/turn-chime/test/host-branches.mjs && node plugins/skills-manager/test/rewrite.mjs && node plugins/skill-pack/test/source.mjs && node plugins/skill-pack/test/wiring.mjs && node plugins/session-summary/test/summary.mjs && node plugins/session-summary/test/store.mjs && node plugins/session-summary/test/route.mjs && node plugins/session-export/test/extract.mjs && node plugins/session-export/test/route.mjs && node plugins/session-export/test/client.mjs && node plugins/btw/test/host.mjs && node plugins/btw/test/client.mjs && node plugins/agent-memory/test/store.mjs && node plugins/agent-memory/test/tool.mjs && node plugins/agent-memory/test/route.mjs && node plugins/agent-memory/test/wiring.mjs && node plugins/remote-relay/test/relay.mjs && node plugins/remote-relay/test/host.mjs && node plugins/terminal-cli/test/leases.mjs && node plugins/terminal-cli/test/options-render.mjs && node plugins/terminal-cli/test/client.mjs && node plugins/terminal-cli/test/host.mjs && node plugins/terminal-cli/test/cli.mjs && node scripts/check-skills.mjs && node plugins/opening-injections/test/context.mjs && node plugins/opening-injections/test/system-prompt.mjs && node plugins/opening-injections/test/route.mjs && node plugins/ck-control/test/reminder-persistence.mjs && node test/client-packages.mjs && node test/agent-bus.mjs && node test/agent-bus-host.mjs && node audit/run.mjs",
+    "test": "node test/smoke.mjs && node test/researcher-preset.mjs && node test/writer-preset.mjs && node test/wisher-preset.mjs && node test/control-api.mjs && node test/catalog.mjs && node test/cache.mjs && node test/audit.mjs && node test/http.mjs && node test/file-store.mjs && node test/versions.mjs && node test/dsh-version.mjs && node test/lifecycle.mjs && node test/auto-update.mjs && node plugins/prompt-quickfill/test/store.mjs && node plugins/token-usage/test/scan.mjs && node plugins/token-usage/test/audit-routes.mjs && node plugins/token-usage/test/state.mjs && node plugins/token-usage/test/routing.mjs && node plugins/token-usage/test/host.mjs && node plugins/token-usage/test/client.mjs && node plugins/ps-inventory/test/request.mjs && node plugins/turn-chime/test/client-branches.mjs && node plugins/turn-chime/test/host-branches.mjs && node plugins/skills-manager/test/rewrite.mjs && node plugins/skills-manager/test/overrides.mjs && node plugins/skills-manager/test/api.mjs && node plugins/skills-manager/test/client.mjs && node plugins/skill-pack/test/source.mjs && node plugins/skill-pack/test/wiring.mjs && node plugins/skill-pack/test/overrides.mjs && node plugins/session-summary/test/summary.mjs && node plugins/session-summary/test/store.mjs && node plugins/session-summary/test/route.mjs && node plugins/session-export/test/extract.mjs && node plugins/session-export/test/route.mjs && node plugins/session-export/test/client.mjs && node plugins/btw/test/host.mjs && node plugins/btw/test/client.mjs && node plugins/agent-memory/test/store.mjs && node plugins/agent-memory/test/tool.mjs && node plugins/agent-memory/test/route.mjs && node plugins/agent-memory/test/wiring.mjs && node plugins/remote-relay/test/relay.mjs && node plugins/remote-relay/test/host.mjs && node plugins/terminal-cli/test/leases.mjs && node plugins/terminal-cli/test/options-render.mjs && node plugins/terminal-cli/test/client.mjs && node plugins/terminal-cli/test/host.mjs && node plugins/terminal-cli/test/cli.mjs && node scripts/check-skills.mjs && node plugins/opening-injections/test/context.mjs && node plugins/opening-injections/test/system-prompt.mjs && node plugins/opening-injections/test/route.mjs && node plugins/ck-control/test/reminder-persistence.mjs && node test/client-packages.mjs && node test/agent-bus.mjs && node test/agent-bus-host.mjs && node audit/run.mjs",
     "version:sync": "node scripts/sync-versions.mjs",
     "audit": "node audit/run.mjs",
     "audit:strict": "node audit/run.mjs --strict",
@@ -27,10 +27,13 @@
     "test:session-export": "node plugins/session-export/test/extract.mjs && node plugins/session-export/test/route.mjs && node plugins/session-export/test/client.mjs",
     "test:http": "node test/http.mjs",
     "test:btw": "node plugins/btw/test/host.mjs && node plugins/btw/test/client.mjs",
+    "test:browser": "node scripts/verify-browser.mjs",
     "test:parity": "node plugins/token-usage/test/parity.mjs",
     "verify:pack": "node scripts/verify-pack.mjs",
     "verify:profile": "node scripts/verify-profile.mjs",
     "verify:runtime": "node scripts/verify-runtime.mjs",
+    "verify:browser": "node scripts/verify-browser.mjs",
+    "verify:parity": "node scripts/verify-parity.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "skills:import": "node scripts/import-skills.mjs",
     "skills:check": "node scripts/check-skills.mjs"
@@ -66,5 +69,12 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "dependencies": {
+    "proper-lockfile": "^4.1.2",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }

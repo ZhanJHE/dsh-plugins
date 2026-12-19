@@ -19,7 +19,7 @@ export const inject = ['webServer', 'sessionQuery']
 
 export const ROUTE_PATH = '/ck-suite/session-summary'
 const BODY_LIMIT = 8192
-const ACTIONS = new Set(['generate', 'handoff'])
+const ACTIONS = new Set(['generate', 'handoff', 'delete', 'clearAll'])
 
 async function titleOf(sessionQuery, sessionId) {
   try {
@@ -40,16 +40,16 @@ export function createSummaryHandler({ store, sessionQuery }) {
   return async function handle(req, res) {
     const url = new URL(req.url || ROUTE_PATH, 'http://localhost')
     const sessionId = (url.searchParams.get('session') ?? '').trim()
-    if (sessionId === '') {
-      sendFailure(res, STATUS_BY_CODE.badRequest, 'missing-session', 'Session id is required.')
-      return
-    }
-    if (sessionId.length > MAX_SESSION_ID) {
-      sendFailure(res, STATUS_BY_CODE.badRequest, 'invalid-session', 'Session id is too long.')
-      return
-    }
 
     if (req.method === 'GET') {
+      if (sessionId === '') {
+        sendFailure(res, STATUS_BY_CODE.badRequest, 'missing-session', 'Session id is required.')
+        return
+      }
+      if (sessionId.length > MAX_SESSION_ID) {
+        sendFailure(res, STATUS_BY_CODE.badRequest, 'invalid-session', 'Session id is too long.')
+        return
+      }
       const record = await store.get(sessionId)
       sendJson(res, 200, { ok: true, sessionId, record })
       return
@@ -71,6 +71,28 @@ export function createSummaryHandler({ store, sessionQuery }) {
       sendFailure(res, STATUS_BY_CODE.badRequest, 'bad-action', 'Unsupported action.')
       return
     }
+    if (body.action === 'clearAll') {
+      if (body.confirm !== true) {
+        sendFailure(res, STATUS_BY_CODE.badRequest, 'confirmation-required', 'Clearing all summaries requires confirm: true.')
+        return
+      }
+      const result = await store.clearAll()
+      sendJson(res, 200, { ok: true, action: 'clearAll', ...result })
+      return
+    }
+    if (sessionId === '') {
+      sendFailure(res, STATUS_BY_CODE.badRequest, 'missing-session', 'Session id is required.')
+      return
+    }
+    if (sessionId.length > MAX_SESSION_ID) {
+      sendFailure(res, STATUS_BY_CODE.badRequest, 'invalid-session', 'Session id is too long.')
+      return
+    }
+    if (body.action === 'delete') {
+      const result = await store.remove(sessionId)
+      sendJson(res, 200, { ok: true, action: 'delete', sessionId, ...result })
+      return
+    }
 
     let log
     try {
@@ -83,23 +105,36 @@ export function createSummaryHandler({ store, sessionQuery }) {
       throw error
     }
 
-    const summary = summarizeSession(log)
+    if (typeof sessionQuery.readSurface !== 'function') {
+      throw new Error('sessionQuery.readSurface is unavailable')
+    }
+    const surface = await sessionQuery.readSurface(sessionId)
+    if (!Array.isArray(surface?.events)) throw new Error('session surface is unavailable')
+    const visibleSeqs = new Set(
+      surface.events
+        .map(event => event?.seq)
+        .filter(seq => Number.isSafeInteger(seq)),
+    )
+    const includeInherited = body.includeInherited === true
+    const summary = summarizeSession(log, { visibleSeqs, includeInherited })
     const title = await titleOf(sessionQuery, sessionId)
     const record = {
       version: CACHE_VERSION,
       sessionId,
       createdAt: new Date().toISOString(),
       ...(title === undefined ? {} : { title }),
+      scope: includeInherited ? 'inherited' : 'current',
       summary,
     }
+    const markdown = toMarkdown(summary, record)
     await store.save(record)
 
     if (body.action === 'handoff') {
-      const file = await store.writeHandoff(sessionId, toMarkdown(summary, record))
-      sendJson(res, 200, { ok: true, record, file })
+      const file = await store.writeHandoff(sessionId, markdown)
+      sendJson(res, 200, { ok: true, record, markdown, file })
       return
     }
-    sendJson(res, 200, { ok: true, record })
+    sendJson(res, 200, { ok: true, record, markdown })
   }
 }
 

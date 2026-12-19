@@ -3,6 +3,7 @@
  * $DSH_HOME/dsh-token-usage-endpoints.json 只作为可选覆盖（拆账号、旧路由补地址）。
  * 不扫描 profile 文件，也不写模板。
  */
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { dshHome as resolveDshHome } from '../../shared/compat.js'
@@ -169,8 +170,18 @@ export function createEndpoints(home = dshHome(), ctx = {}) {
     const next = configuredEndpoints(configEditor)
     configured = next
     providerKeys.clear()
-    // 即使某路由在本轮没有新用量，也要登记地址和标签。
-    for (const id of [...next.keys(), ...Object.keys(ADAPTER_DEFAULTS), ...Object.keys(BUILTIN_ENDPOINTS)]) {
+    // 即使某路由在本轮没有新用量，也要登记地址和标签。已有注册表中的
+    // provider 也要重放，才能在只改显示名（含 pin label）时更新展示。
+    const ids = new Set([
+      ...next.keys(),
+      ...Object.keys(overrides),
+      ...Object.keys(ADAPTER_DEFAULTS),
+      ...Object.keys(BUILTIN_ENDPOINTS),
+    ])
+    for (const found of endpoints.values()) {
+      for (const id of found.providers) ids.add(id)
+    }
+    for (const id of ids) {
       keyOf(id)
     }
   }
@@ -238,5 +249,46 @@ export function createEndpoints(home = dshHome(), ctx = {}) {
     return result
   }
 
-  return { file, refresh, configure, keyOf, facts, entries, adoptLoaded }
+  /**
+   * Stable identity of the mapping that decides bucket keys. Labels are
+   * deliberately absent: changing a display name only changes presentation.
+   * Pins carry key/address (not label), configured providers carry their
+   * normalized address and adapter defaults/builtins are included so a code
+   * table change also invalidates old generations.
+   */
+  function fingerprint() {
+    const pins = {}
+    for (const id of Object.keys(overrides).sort()) {
+      const pin = overrides[id]
+      if (!pin || typeof pin !== 'object') continue
+      pins[id] = {
+        key: typeof pin.key === 'string' && pin.key.length > 0 ? pin.key : null,
+        address: normalizeAddress(pin.address),
+      }
+    }
+    const live = {}
+    for (const id of [...configured.keys()].sort()) {
+      const value = configured.get(id)
+      live[id] = { key: value.key, address: value.address }
+    }
+    const defaults = {}
+    for (const id of [...Object.keys(ADAPTER_DEFAULTS), ...Object.keys(BUILTIN_ENDPOINTS)].sort()) {
+      if (defaults[id]) continue
+      const adapter = ADAPTER_DEFAULTS[id]
+      if (adapter) {
+        defaults[id] = { key: id, address: normalizeAddress(adapter.address) }
+        continue
+      }
+      const builtin = BUILTIN_ENDPOINTS[id]
+      defaults[id] = {
+        key: builtin.address || builtin.key,
+        address: normalizeAddress(builtin.address),
+      }
+    }
+    return createHash('sha256')
+      .update(JSON.stringify({ v: 1, pins, configured: live, defaults }))
+      .digest('hex')
+  }
+
+  return { file, refresh, configure, keyOf, facts, entries, adoptLoaded, fingerprint }
 }

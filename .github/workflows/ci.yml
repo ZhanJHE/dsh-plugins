@@ -15,10 +15,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: npm ci
       # npm test chains the behaviour checks and ends with the architecture audit.
       - run: npm test
       # A stale waiver or a drifting docs number must fail the build, not warn.
-      - run: npm run audit
+      - run: npm run audit:strict
       # Fail when a runtime or display file stops being packed.
       - run: node scripts/verify-pack.mjs
       # Each feature now owns its Client package; test/client-packages.mjs and

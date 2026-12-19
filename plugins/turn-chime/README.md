@@ -6,10 +6,10 @@
 
 1. Host 侧订阅 `session/event`，收集 durable `turn/end` 记录（含 `reason.kind` 与 `seq`，兼容旧的字符串 reason），每个 Session 只保留最新一条。
 2. Host 通过鉴权路由 `/dsh-turn-chime/turns` 暴露这些记录。
-3. Client 侧订阅转发的 `api-session/status` 信号；`running` 变为 `false` 时延迟拉取该路由，用真实的 `turn/end` 记录判断是否提示。
-4. 若 durable 事件稍晚提交，Client 最多重试两次。已处理过的 `sessionId:seq` 不重复提示。
+3. Client 侧订阅转发的 `api-session/activity`；同一 Session 的连续活动按 500ms 去抖，只发一次拉取请求路由，用真实的 `turn/end` 记录判断是否提示。活动事件只表示日志有写入，不作为“已完成”的依据。
+4. 若 durable `turn/end` 稍晚提交，Client 最多重试两次。已处理过的 `sessionId:seq` 不重复提示。
 
-`running` 只作为「去拉取」的信号，不作为回合结束的判定依据。这样排队消息之间的短暂空闲不会误报，组件重挂载也不会漏报。
+活动信号只作为「去拉取」的触发，不作为回合结束的判定依据；同一 Session 的去抖避免流式输出期间反复拉取。这样排队消息之间的短暂空闲不会误报，组件重挂载也不会漏报。
 
 DSH 的 remote 事件转发是白名单制（`dsh-api-remotes/src/remote-events.ts`），自定义 `turn-chime/*` 事件无法转发，因此采用鉴权路由而不是自定义 remote 事件。
 
@@ -24,7 +24,7 @@ DSH 的 remote 事件转发是白名单制（`dsh-api-remotes/src/remote-events.
 
 参数集中在 `client.js` 顶部，改完需重新加载插件：
 
-- `SIGNAL_DELAY_MS`：收到 `running=false` 后延迟多久拉取，默认 150ms。
+- `ACTIVITY_DEBOUNCE_MS`：同一 Session 的活动信号去抖间隔，默认 500ms；实际完成仍只听 durable `turn/end`。
 - `PULL_RETRY_MS` / `MAX_PULL_RETRIES`：durable 事件迟到时的重试间隔与次数。
 - `MAX_SEEN_KEYS`：去重集合上限。
 - `FAILED_REASONS`：判定为失败的 `turn/end` reason kind 集合，包含 `error`、`aborted`、`blocked`、`interrupted`、`max-tokens` 等。

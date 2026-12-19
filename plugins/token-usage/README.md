@@ -43,6 +43,8 @@ the total so the number matches the official `tokenMeter` accounting.
 Both `assistant/message.data.usage` and the final usage sample inside an
 `assistant/attempt` stream are folded. `llm/retry-started` closes the slot for
 one `(turn, step)`, so a failed attempt and its retry are each counted once.
+`cacheWriteTokens`-only samples and zero-token requests with a positive request
+count are retained by both cache pruning and save/load round trips.
 
 ### Endpoint and model attribution
 
@@ -53,6 +55,18 @@ provider route id from the configuration, not the display name — and
 mid-conversation splits its usage correctly. Model lookup falls back to
 `source.replayState.response.model` and then `responseModel` when `source.model`
 is missing.
+
+Failed `assistant/attempt` events carry usage in their stream but no
+`message.source` on the real DSH event. The fold tracks each request's effective
+source: the applicable `request/header.header.config` provider/model takes
+priority, `model/selection` is the next durable choice, and an
+`assistant/message.source` from the same `(turn, step)` can supply the source
+for an earlier failed attempt in that slot. Retroactive reattribution moves only
+the bucket, never totals or request count. Truly sourceless history stays in the
+`unknown` bucket, is counted in `unattributedAttempts`, and is shown separately
+in the strip, panel and audit. `unknown` models are excluded from normal model
+and endpoint rankings while remaining in all totals. Old unknown buckets are not
+backfilled in place; v12 rebuilds them from durable events.
 
 `endpointKey` is the normalized base address when one can be resolved, and the
 provider id otherwise. Normalization keeps only `origin + pathname`; userinfo,
@@ -73,7 +87,12 @@ Grouping by address means renaming a provider route in the configuration does no
 split its history. A retired route whose address was never recorded shows its
 name only. The endpoints file is only for overrides: pin a label or an address,
 or give two accounts on one address separate `key` values. Reload the plugin
-after editing that file or changing provider configuration.
+after editing that file or changing provider configuration. A key/address/pin
+change marks `remapNeeded`; **Rebuild now** performs a full rescan and clears
+the flag only after it succeeds. A display-label-only change updates the label
+without rescanning. The cache stores a fingerprint of key/address/pin mappings
+(labels excluded), so a reload after a mapping change discards old buckets and
+forces one full rescan instead of trusting equal `sizeBytes`.
 
 A cancelled request records no usage and adds no tokens. A failed attempt that
 did stream a usage sample is counted through `assistant/attempt`;
@@ -82,10 +101,10 @@ did stream a usage sample is counted through `assistant/attempt`;
 ### Auditing the aggregate
 
 `GET /dsh-token-usage/audit?verify=1` returns the per-Session breakdown plus a
-cross-path re-count: for the five largest Sessions it re-folds the events through
-`sessionQuery.listEvents()` and compares request count and `m / h / o / cw`
-totals with the folded values. The response also reports how many
-`assistant/message` events had no usage.
+cross-path re-count: for the five largest Sessions it re-folds full events from
+`sessionQuery.readSession()` and compares request count, `m / h / o / cw` and
+unattributed attempt counts with the folded values. The response also reports
+how many `assistant/message` events had no usage and the unattributed total.
 
 `GET /dsh-token-usage/sources?days=N` returns the aggregate daily series, the
 global `models` ranking, and `endpoints` rows each carrying a nested `models`
@@ -93,11 +112,44 @@ array; both level totals sum to the aggregate total. `GET /dsh-token-usage/today
 also returns a top-N `models` array.
 
 `GET /dsh-token-usage/revision` returns `updatedAt`, `scanning` and
-`remapNeeded`. The Client uses it as a low-frequency safety net; the primary
-refresh trigger is a durable `turn/end` when the Client forwards it, with
-session status/activity as fallbacks. Settings and adapter changes reload the
-endpoint map and set `remapNeeded`; history is never silently rewritten, so the
-panel asks for a plugin reload when the mapping changed.
+`remapNeeded`, plus the aggregate `revision`, `signal` and full `scan` state.
+The Client consumes Host revisions from the authenticated SSE route
+`GET /dsh-token-usage/events` (only revision/status frames, no usage rows) and
+still refreshes immediately on durable `turn/end` and when a hidden tab becomes
+visible. It has no `setInterval` polling and no `api-session/status` guess
+subscription. The EventSource and debounce timer are closed on plugin unload.
+When the installed Host exposes `sessionProjections.onEventChanged`, live
+aggregate revisions are driven by that official publication feed; the
+`session/event` projection read remains the fallback.
+
+Settings and adapter changes reload the endpoint map. A mapping change sets
+`remapNeeded` and keeps old buckets visible; `POST /dsh-token-usage/rebuild`
+(the panel's **立即重建 / Rebuild now** button) reads every Session cold,
+transactionally replaces the aggregate, clears `remapNeeded`, and re-registers
+the projection under a mapping-specific stateVersion. Label-only edits only
+update the displayed registry and signal a refresh.
+
+### Scan state and actions
+
+`GET /dsh-token-usage/today`, `/history`, `/sources`, `/audit`, `/revision`,
+and SSE frames expose the same `scan` state:
+`status: 'idle' | 'scanning' | 'ok' | 'partial' | 'failed'`,
+`error` (stable code such as `list-failed` or `read-failed`), `failed`,
+`failedAt`, `attempts`, `nextRetryAt`, `retryDelayMs`, and `retryExhausted`.
+
+- `sessionPersistence.list()` rejection is never treated as an empty success.
+  A cold failure leaves `updatedAt = 0` and `revision = 0`; a warm failure keeps
+  the last successful aggregate and both success markers unchanged. Both bottom
+  strip and main panel show the failure time and a Retry button rather than
+  "no usage".
+- A single Session read failure yields `partial` with usable Sessions kept and
+  the failed count/error recorded. It also does not update the complete-success
+  `updatedAt/revision`.
+- Failed and partial scans schedule bounded automatic retries at 1s, 5s, 30s,
+  and 2m, then wait for an explicit retry. Timers use `ctx.timer` and are
+  cleared on plugin disposal. `POST /dsh-token-usage/retry` (or the panel Retry
+  button) resets the backoff immediately. Retry/rebuild routes use
+  `shared/http.js` required-auth registration and expect JSON POST bodies.
 
 ## Coverage
 
@@ -118,28 +170,36 @@ panel asks for a plugin reload when the mapping changed.
 ## Cache
 
 `$DSH_HOME/cache/dsh-token-usage.json` stores, per Session, the day × endpoint ×
-model buckets, the persisted `sizeBytes` change token, and the endpoint registry
-(`label`, `address`, provider ids). Cache version is `11`; v10 session buckets were
-folded before retry samples and `cacheWriteTokens` were included, so on upgrade
-they are discarded and one full rescan runs. The endpoint registry is kept, so
-labels and addresses survive the migration.
+model buckets, the persisted `sizeBytes` change token, `unattributedAttempts`,
+the active mapping `fingerprint`, and the endpoint registry (`label`, `address`,
+provider ids). Cache version is `12`. v11 and every older generation had buckets
+that could inherit old cw clipping or attribution and are discarded on load; the
+endpoint registry is kept so labels and addresses survive the migration. A v12
+cache is reused only when its fingerprint matches the live key/address/pin
+mapping. Fingerprint mismatch discards session buckets even when `sizeBytes` is
+unchanged and triggers a full cold rescan. Payload pruning keeps a bucket when
+`totalOf(sums) > 0 || sums.n > 0`, covering cw-only samples and zero-token
+requests. Atomic writes remain the plugin's own temp-file + rename path.
 
 Restart cost: `sessionPersistence.list()` answers every Session's `sizeBytes` in
-one call, so a start with an unchanged log reads no Session at all. On this
-machine a warm start reports `cached: 193, rescanned: 0`; the one expensive
-moment is the first start after install or a version change. Day buckets older
-than 400 days and idle Sessions older than 90 days are pruned.
+one call, so a start with an unchanged log and unchanged mapping reads no
+Session at all. The expensive moments are the first start after install/version
+change, a mapping-fingerprint mismatch, or an explicit Rebuild. Day buckets
+older than 400 days and idle Sessions older than 90 days are pruned.
+`refreshIntervalMs` was removed; there is no unused interval configuration.
 
 ## Files
 
 | File | Role |
 |---|---|
 | `index.js` | Host assembly: projection registration, session subscriptions, module wiring |
-| `scan.js` | Pure fold shared by the live projection and the historical read path |
+| `scan.js` | Pure fold shared by the live projection and historical read path, including source attribution |
 | `aggregate.js` | Pure row / series helpers shared by all Web snapshots |
-| `cache.js` | Versioned cache, serialized atomic saves and disposable timers |
-| `endpoints.js` | Endpoint registry from live configEditor data plus optional pins |
-| `routes.js` | Six authenticated Web routes |
+| `cache.js` | v12 fingerprint-bound cache, lossless pruning, serialized atomic saves and disposable timers |
+| `endpoints.js` | Endpoint registry from live configEditor data plus optional pins, and label-insensitive mapping fingerprint |
+| `scanner.js` | Scan state machine: failed/partial reporting, bounded retry backoff, explicit retry and transactional rebuild |
+| `revision.js` | In-process aggregate revision fan-out for SSE |
+| `routes.js` | Nine required-auth Web routes: today/history/sources/revision/audit/client-error/events/retry/rebuild |
 | `client-error.js` | Rate-limited, newline-stripped client report writer |
 | `client.js` | Client half: strip, panel, model ranking, two-level endpoint/model table, chart, sidebar icon |
 | `locale/*.json` | Plugin Manager title and description |

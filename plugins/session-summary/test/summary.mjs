@@ -130,7 +130,7 @@ const events = [
   },
 ]
 
-const result = summarizeSession({ events, inheritedEventCount: 2 })
+const result = summarizeSession({ events, inheritedEventCount: 1 })
 
 assert.equal(result.goal.length, 1, 'only direct human prompts become goals')
 assert.equal(result.goal[0], '调研边缘 NPU 上的智能体推理优化', 'goal text is trimmed and injected context is excluded')
@@ -150,7 +150,59 @@ assert.equal(result.stats.directMessages, 1, 'direct message count')
 assert.equal(result.stats.assistantMessages, 1, 'assistant message count')
 assert.equal(result.stats.toolCalls, 6, 'tool call count')
 assert.equal(result.stats.toolResults, 5, 'tool result count')
-assert.equal(result.stats.inheritedEvents, 2, 'inherited event count is retained')
+assert.equal(result.stats.inheritedEvents, 1, 'inherited event count is retained')
+assert.equal(result.stats.excludedInheritedEvents, 1, 'excluded inherited count is reported')
+assert.equal(result.changes.length, 0, 'no workspace change event was present in this fixture')
+
+// Fork/rewind boundaries and the effective surface are applied by default.
+const inherited = summarizeSession({
+  inheritedEventCount: 2,
+  events: [
+    { seq: 0, type: 'user/message', data: { content: '父会话目标', source: { kind: 'user' } } },
+    { seq: 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '父会话答复' }] } } },
+    { seq: 2, type: 'user/message', data: { content: '当前目标', source: { kind: 'user' } } },
+    { seq: 3, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '已压缩旧答复' }] } } },
+    { seq: 4, type: 'turn/start', data: { turn: 1 } },
+    { seq: 5, type: 'workspace/changes', data: { turn: 1 } },
+    { seq: 6, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  ],
+}, { visibleSeqs: new Set([2, 5, 6]) })
+assert.deepEqual(inherited.goal, ['当前目标'], 'inherited goals are excluded by default')
+assert.deepEqual(inherited.recentReplies, [], 'hidden surface replies are excluded')
+assert.deepEqual(inherited.changes, [{ turn: 1, seq: 5 }], 'latest workspace change seq is kept')
+const inheritedMarkdown = toMarkdown(inherited, { sessionId: 'fork', scope: 'current' })
+assert.match(inheritedMarkdown, /已排除继承前缀，共 2 条事件/u, 'markdown states the current-only scope')
+const withInherited = summarizeSession({
+  inheritedEventCount: 2,
+  events: [
+    { seq: 0, type: 'user/message', data: { content: '父会话目标', source: { kind: 'user' } } },
+    { seq: 2, type: 'user/message', data: { content: '当前目标', source: { kind: 'user' } } },
+  ],
+}, { includeInherited: true })
+assert.deepEqual(withInherited.goal, ['父会话目标', '当前目标'], 'explicit inherited scope keeps both')
+assert.match(toMarkdown(withInherited, { sessionId: 'fork', scope: 'inherited' }), /包含继承历史/u,
+  'markdown labels the inherited scope')
+
+// DSH readSurface contains message nodes but not tool/call or workspace/changes.
+// Visible tool results must keep their calls (and their turn's change marker),
+// even when those ancillary seqs are absent from visibleSeqs.
+const realSurface = summarizeSession({
+  inheritedEventCount: 0,
+  events: [
+    { seq: 0, type: 'turn/start', data: { turn: 1 } },
+    { seq: 1, type: 'user/message', data: { content: '改文件', source: { kind: 'user' } } },
+    { seq: 2, type: 'tool/call', data: { turn: 1, callId: 'c1', name: 'edit', arguments: '{"file_path":"notes/a.md"}' } },
+    { seq: 3, type: 'workspace/changes', data: { turn: 1 } },
+    { seq: 4, type: 'tool/result', data: { turn: 1, message: { source: { kind: 'tool', callId: 'c1' }, content: [{ type: 'text', text: 'ok' }] } } },
+    { seq: 5, type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '完成' }] } } },
+    { seq: 6, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  ],
+}, { visibleSeqs: new Set([1, 4, 5]) })
+assert.deepEqual(realSurface.tools, ['edit × 1'], 'visible tool result keeps its non-surface tool call')
+assert.deepEqual(realSurface.files, ['notes/a.md'], 'file changes survive the real surface filter')
+assert.deepEqual(realSurface.changes, [{ turn: 1, seq: 3 }], 'change marker follows its visible turn')
+assert.equal(realSurface.stats.toolCalls, 1, 'visible tool call is counted')
+assert.equal(realSurface.stats.toolResults, 1, 'visible tool result is counted')
 
 const empty = summarizeSession({})
 assert.deepEqual(empty.goal, [], 'empty log has no goals')

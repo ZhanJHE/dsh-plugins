@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 32
+export const CONTRACT_VERSION = 33
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -206,7 +206,7 @@ export const PRESETS = Object.freeze([
 export const SUBPACKAGES = Object.freeze([
   {
     id: 'turn-chime', rowId: 'turn-chime', dir: 'turn-chime', client: true, togglable: true,
-    surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/status', 'AudioContext / Notification APIs'],
+    surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/activity debounce', 'AudioContext / Notification APIs'],
   },
   {
     id: 'prompt-quickfill', rowId: 'prompt-quickfill', dir: 'prompt-quickfill', client: true, togglable: true,
@@ -216,16 +216,19 @@ export const SUBPACKAGES = Object.freeze([
   {
     id: 'token-usage', rowId: 'token-usage', dir: 'token-usage', client: true, togglable: true,
     surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes',
-      'revision route', 'sessionProjections contract', 'storage cache v11', 'shell.bottom single slot priority'],
+      'revision route', 'sessionProjections contract', 'sessionProjections.onEventChanged',
+      'storage cache v12 and mapping fingerprint', 'scan failed/partial state', 'SSE /dsh-token-usage/events',
+      'shell.bottom single slot priority'],
   },
   {
     id: 'skills-manager', rowId: 'skills-manager', dir: 'skills-manager', client: true, togglable: true,
-    surfaces: ['skills service', 'settings namespace', 'webServer route', 'setEnabled frontmatter', 'desktopFiles/open Remote'],
+    surfaces: ['skills service list({ cwd })', 'settings namespace', 'webServer route',
+      'yaml Document AST invocation rewrite', 'skill-overrides.json', 'desktopFiles/open Remote'],
   },
   {
     id: 'skill-pack', rowId: 'skill-pack', dir: 'skill-pack', client: false, togglable: true,
     surfaces: ['skills service', 'skills.registerProvider', 'BUNDLED_SKILL_RANK 600', 'skills/ pack root',
-      'skill frontmatter contract'],
+      'skill frontmatter contract', 'skill-overrides.json', 'ck-plugin-suite/skill-overrides-changed'],
   },
   {
     id: 'ps-inventory', rowId: 'ps-inventory', dir: 'ps-inventory', client: true, togglable: true,
@@ -241,7 +244,9 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'session-summary', rowId: 'session-summary', dir: 'session-summary', client: false, togglable: true,
-    surfaces: ['sessionQuery.readSession', 'sessionQuery.readTitle', 'secure route /ck-suite/session-summary', 'DSH_HOME session-summaries JSON store', 'handoff Markdown files'],
+    surfaces: ['sessionQuery.readSession', 'sessionQuery.readSurface', 'sessionQuery.readTitle',
+      'secure route /ck-suite/session-summary', 'DSH_HOME session-summaries JSON store',
+      'handoff Markdown latest and snapshot files', 'delete and clearAll retention'],
   },
   {
     id: 'session-export', rowId: 'session-export', dir: 'session-export', client: true, togglable: true,
@@ -252,15 +257,17 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'agent-memory', rowId: 'agent-memory', dir: 'agent-memory', client: false, togglable: true,
-    surfaces: ['AGENTS.md managed block', 'DSH_HOME AGENTS.md path', 'shared ~/.agents/AGENTS.md budget',
+    surfaces: ['memory.json independent store', 'systemPrompt.section Agent scope',
+      'replacement and retirement notices', 'ctx.agents.list and agent/created',
       'memory tool registration', 'tools.guard agent identity policy', 'agent/created wisher tools.restrict',
-      'secure route /ck-suite/memory', 'tool result render contract'],
+      'secure route /ck-suite/memory', 'tool result render contract', 'legacy AGENTS.md one-time migration'],
   },
   {
     id: 'remote-relay', rowId: 'remote-relay', dir: 'remote-relay', client: true, togglable: true,
     surfaces: ['sessionController list/create/rename/prompt', 'sessionQuery readSession/readTitle',
       'workspaceRegistry.archivedSessionIds', 'agent/created and session/event listeners',
-      'per-agent tools.restrict/register and systemPrompt.section',
+      'agent/inbox/claimed and agent/inbox/spliced',
+      'per-agent tools.restrict/register and systemPrompt.section', 'remote-relay-requests.json and feed epoch/cursor/gap',
       'exclude side/subagent/archived relay targets', 'terminal control-sequence sanitization',
       'loopback token bridge and DSH_HOME runtime files', 'UU remote terminal dsh-remote CLI',
       'rpcId prompt request correlation', 'secure route /ck-suite/remote-relay',
@@ -273,7 +280,8 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'terminal-cli', rowId: 'terminal-cli', dir: 'terminal-cli', client: true, togglable: true,
-    surfaces: ['loopback terminal bridge and dsh-tui launcher', 'sessionController list/create/prompt/cancel/rename/fork/selectModel/follow',
+    surfaces: ['loopback terminal bridge and dsh-tui launcher', 'explicit session open takeover default false',
+      'exec requestId to rpcId turn ownership and inbox cancel', 'sessionController list/create/prompt/cancel/rename/fork/selectModel/follow',
       'approval/request and user-questions/request waterfalls', 'commands registry and agent presets',
       'permissionPresets, sandboxPolicy, modelController',
       'attachments, skills, connectors and worktrees services',
@@ -288,7 +296,9 @@ export const SUBPACKAGES = Object.freeze([
   },
   {
     id: 'ck-control', rowId: 'ck-plugin-suite', dir: 'ck-control', client: true, togglable: false,
-    surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'multi-level list UI', 'raw GitHub index fetch', 'pluginManager.updateBundle'],
+    surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'multi-level list UI',
+      'raw GitHub index fetch', 'active and yanked release lists', 'update-state.json',
+      'pluginManager.updateBundle', 'offline dsh plugin rollback command'],
   },
 ])
 

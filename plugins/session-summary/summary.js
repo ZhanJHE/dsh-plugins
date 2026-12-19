@@ -124,25 +124,79 @@ function turnEndText(turn, reason) {
 /**
  * Build a deterministic summary from one durable session log.
  * @param {{ events?: unknown[], inheritedEventCount?: number }} log
+ * @param {{ includeInherited?: boolean, visibleSeqs?: Set<number> | number[] | null }} options
  * @returns {{
  *   goal: string[], recentReplies: string[], tools: string[], files: string[],
  *   errors: string[], unfinished: string[], stats: Record<string, number>
  * }}
  */
-export function summarizeSession(log = {}) {
+export function summarizeSession(log = {}, options = {}) {
   const events = Array.isArray(log?.events) ? log.events : []
   const inheritedEvents = Number.isInteger(log?.inheritedEventCount)
     ? Math.max(0, log.inheritedEventCount)
     : 0
+  const includeInherited = options.includeInherited === true
+  const visible = options.visibleSeqs instanceof Set
+    ? options.visibleSeqs
+    : Array.isArray(options.visibleSeqs) ? new Set(options.visibleSeqs) : null
+  // DSH's current surface contains message nodes, but tool/call and
+  // workspace/changes are ancillary events and never appear in readSurface.
+  // Keep them when their visible result/turn proves they belong to the
+  // current surface instead of dropping every tool call from real summaries.
+  const visibleCallIds = new Set()
+  const visibleTurns = new Set()
+  if (visible !== null) {
+    let currentTurn = 0
+    for (const event of events) {
+      if (!isObject(event)) continue
+      const seq = Number(event.seq)
+      if (event.type === 'turn/start') {
+        const started = Number(event.data?.turn)
+        if (Number.isInteger(started) && started > 0) currentTurn = started
+      }
+      if (!includeInherited && Number.isFinite(seq) && seq < inheritedEvents) continue
+      if (!visible.has(seq)) continue
+      const data = isObject(event.data) ? event.data : {}
+      if (event.type === 'tool/call') {
+        if (data.callId !== undefined && data.callId !== null) visibleCallIds.add(String(data.callId))
+        continue
+      }
+      if (event.type === 'tool/result') {
+        const resultCallId = data.message?.source?.callId ?? data.message?.source?.callSource?.callId
+          ?? data.message?.callSource?.callId ?? data.callId
+        if (resultCallId !== undefined && resultCallId !== null) visibleCallIds.add(String(resultCallId))
+      }
+      const explicitTurn = Number(data.turn)
+      const turn = Number.isInteger(explicitTurn) && explicitTurn > 0 ? explicitTurn : currentTurn
+      if (turn > 0) visibleTurns.add(turn)
+    }
+  }
+  const selected = events.filter(event => {
+    if (!isObject(event)) return false
+    const seq = Number(event.seq)
+    if (!includeInherited && Number.isFinite(seq) && seq < inheritedEvents) return false
+    if (visible === null || visible.has(seq)) return true
+    const data = isObject(event.data) ? event.data : {}
+    if (event.type === 'tool/call') {
+      return data.callId !== undefined && data.callId !== null && visibleCallIds.has(String(data.callId))
+    }
+    if (event.type === 'workspace/changes') {
+      const turn = Number(data.turn)
+      return Number.isInteger(turn) && visibleTurns.has(turn)
+    }
+    if (event.type === 'user/message' || event.type === 'assistant/message' || event.type === 'tool/result') return false
+    return true
+  })
   const summary = {
     goal: [],
     recentReplies: [],
     tools: [],
     files: [],
+    filesSource: 'tool-calls',
     errors: [],
     unfinished: [],
     stats: {
-      events: events.length,
+      events: selected.length,
       directMessages: 0,
       assistantMessages: 0,
       toolCalls: 0,
@@ -150,14 +204,16 @@ export function summarizeSession(log = {}) {
       errors: 0,
       unfinished: 0,
       inheritedEvents,
+      excludedInheritedEvents: includeInherited ? 0 : Math.min(inheritedEvents, events.length),
     },
+    changes: [],
   }
   const toolCounts = new Map()
   const pendingCalls = new Map()
   const openTurns = new Set()
+  const changesByTurn = new Map()
 
-  for (const event of events) {
-    if (!isObject(event)) continue
+  for (const event of selected) {
     const type = typeof event.type === 'string' ? event.type : ''
     const data = isObject(event.data) ? event.data : {}
 
@@ -172,6 +228,14 @@ export function summarizeSession(log = {}) {
     if (type === 'assistant/message') {
       summary.stats.assistantMessages += 1
       pushBounded(summary.recentReplies, oneLine(contentText(data.message?.content), MAX_REPLY_CHARS), MAX_REPLIES)
+      continue
+    }
+
+    if (type === 'workspace/changes') {
+      const turn = Number(event.data?.turn)
+      if (Number.isInteger(turn) && turn > 0 && Number.isSafeInteger(event.seq) && event.seq >= 0) {
+        changesByTurn.set(turn, event.seq)
+      }
       continue
     }
 
@@ -232,6 +296,9 @@ export function summarizeSession(log = {}) {
     .slice(0, MAX_TOOL_NAMES)
     .map(([name, count]) => `${name} × ${count}`)
   summary.stats.unfinished = summary.unfinished.length
+  summary.changes = [...changesByTurn.entries()]
+    .sort((left, right) => left[0] - right[0])
+    .map(([turn, seq]) => ({ turn, seq }))
   return summary
 }
 
@@ -249,10 +316,14 @@ export function toMarkdown(summary, meta = {}) {
   const title = typeof meta.title === 'string' && meta.title.trim() !== ''
     ? `- 标题：${oneLine(meta.title, 300)}\n`
     : ''
+  const inherited = meta.scope === 'inherited'
+  const scopeLine = inherited
+    ? '- 范围：当前有效会话，并包含继承历史（单独标出的继承内容不属于本会话工作）\n'
+    : `- 范围：当前有效会话（已排除继承前缀${Number(stats.excludedInheritedEvents) > 0 ? `，共 ${Number(stats.excludedInheritedEvents)} 条事件` : ''}）\n`
   return `# 会话交接
 
 - 会话：${oneLine(meta.sessionId || 'unknown', 300)}
-${title}- 生成时间：${oneLine(meta.createdAt || new Date().toISOString(), 100)}
+${title}${scopeLine}- 生成时间：${oneLine(meta.createdAt || new Date().toISOString(), 100)}
 - 事件数：${Number(stats.events) || 0}
 
 ## 目标
@@ -266,6 +337,9 @@ ${markdownList(summary?.tools)}
 
 ## 修改文件
 ${markdownList(summary?.files)}
+${summary?.filesSource === 'tool-calls'
+  ? '\n> 文件清单来自成功完成的 write/edit/apply_patch 工具调用，可能漏掉 shell 命令产生的改动。\n'
+  : ''}
 
 ## 错误
 ${markdownList(summary?.errors)}
@@ -276,5 +350,6 @@ ${markdownList(summary?.unfinished)}
 ## 说明
 - 本文件由本地会话日志自动提取，未使用模型改写。
 - 关键决策、下一步和未写入日志的内容需要人工补充。
+- 文件清单不等同于工作区全部 diff；需要精确统计时请以会话内的「已编辑文件」卡片为准。
 `
 }

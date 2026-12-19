@@ -2,8 +2,9 @@
  * Client half of `@local/skills-manager`.
  *
  * One `main` panel plus a `sidebar.panellist` entry. The panel reads the Host
- * route on mount and on refresh, manages `customSkillDirs`, toggles the two
- * invocation flags, and delegates "Open" to DSH's own session Remote so the
+ * route for the global catalog or the current workspace, renders two
+ * independent invocation switches from Host truth, shows read-only reasons and
+ * same-name shadowing, and delegates "Open" to DSH's own session Remote so the
  * skill file is opened with the system default application.
  */
 window.__ModuleLoader__.load({
@@ -24,17 +25,28 @@ window.__ModuleLoader__.load({
         refresh: 'Refresh',
         total: 'Total skills',
         withPath: 'With file path',
-        enabled: 'Enabled',
-        disabled: 'Disabled',
-        enable: 'Enable',
-        disable: 'Disable',
-        enabledCount: 'Enabled skills',
+        modelCount: 'Model auto-invocable',
+        userCount: 'User manual',
         noPath: 'No file path',
         rootsTitle: 'Custom skill directories',
         rootsHint: 'Configured in the profile. The filesystem provider watches these directories for changes.',
         noRoots: 'No custom directories yet',
         rootsUnsupported: 'This DSH release does not expose customSkillDirs as an editable setting. Add skill-filesystem customSkillDirs in the profile configuration; the list below is read-only.',
-        builtinReadonly: 'Built-in · read-only',
+        scopeWorkspace: 'Current workspace',
+        scopeGlobal: 'Global',
+        scopeHintGlobal: 'Global: custom roots and user roots',
+        scopeHintWorkspace: 'Current workspace: project skills, custom roots and user roots; project skills win same-name conflicts',
+        noCurrentSession: 'No current session is selected. Switch to Global or open a conversation, then refresh.',
+        workspacePath: 'Workspace',
+        globalBaselineCount: 'Global baseline',
+        shadowedGlobal: 'Shadows a same-name global skill',
+        shadowedGlobalList: 'Global skills hidden by a same-name workspace skill',
+        shadowsNone: 'No same-name shadowing in this view',
+        projectBadge: 'Project skill',
+        overrideBadge: 'Override-backed',
+        readonlyNoPath: 'Read-only · no file path',
+        readonlyFile: 'Read-only · file is not writable',
+        readonlyGeneric: 'Read-only',
         skillsTitle: 'Skills',
         open: 'Open',
         opening: 'Opening…',
@@ -44,7 +56,11 @@ window.__ModuleLoader__.load({
         loading: 'Loading skills…',
         on: 'On',
         off: 'Off',
-        note: 'The switch writes both disable-model-invocation and user-invocable in the YAML frontmatter. Built-in skills and skills without a file path cannot be toggled.',
+        saving: 'Saving…',
+        saved: 'Saved. The switches show the state returned by the skill registry.',
+        modelInvocable: 'Model auto-invocation',
+        userInvocable: 'User manual invocation',
+        note: 'Model auto-invocation and user manual invocation are independent switches. Writable skills update their YAML frontmatter; repository-pack skills store an override in the user config directory without changing checked-in files. After a switch, the registry returns the effective values shown here.',
         searchPlaceholder: 'Search name, description or path',
         filterAll: 'All sources',
         builtinGroup: 'Built-in',
@@ -56,7 +72,6 @@ window.__ModuleLoader__.load({
         truncated: 'Truncated at 8000 characters',
         closePreview: 'Close',
         scope: 'Scope',
-        scopeGlobal: 'Global: custom roots and user roots',
         panelFailed: 'The skills panel could not be displayed. Reload the page.',
         actionFailed: 'The request could not be completed. Reload and try again.',
       },
@@ -65,17 +80,28 @@ window.__ModuleLoader__.load({
         refresh: '刷新',
         total: '技能总数',
         withPath: '有文件路径',
-        enabled: '已启用',
-        disabled: '已停用',
-        enable: '启用',
-        disable: '停用',
-        enabledCount: '已启用技能',
+        modelCount: '模型可自动调用',
+        userCount: '用户可手动调用',
         noPath: '无文件路径',
         rootsTitle: '自定义技能目录',
         rootsHint: '在配置文件中设置。文件系统 provider 会监听这些目录的变化。',
         noRoots: '还没有自定义目录',
         rootsUnsupported: '当前 DSH 版本不提供可编辑的 customSkillDirs 设置。请在配置文件中配置 skill-filesystem 的 customSkillDirs；下方列表只读。',
-        builtinReadonly: '内置 · 只读',
+        scopeWorkspace: '当前工作区',
+        scopeGlobal: '全局',
+        scopeHintGlobal: '全局：自定义目录与用户目录',
+        scopeHintWorkspace: '当前工作区：项目技能、自定义目录与用户目录；同名时项目技能优先',
+        noCurrentSession: '当前没有选中的会话。请切换到全局，或打开会话后刷新。',
+        workspacePath: '工作区',
+        globalBaselineCount: '全局基线',
+        shadowedGlobal: '遮蔽同名全局技能',
+        shadowedGlobalList: '被当前工作区同名技能遮蔽的全局技能',
+        shadowsNone: '当前范围没有同名遮蔽',
+        projectBadge: '项目技能',
+        overrideBadge: '覆盖表',
+        readonlyNoPath: '只读 · 无文件路径',
+        readonlyFile: '只读 · 文件不可写',
+        readonlyGeneric: '只读',
         skillsTitle: '技能列表',
         open: '打开',
         opening: '打开中…',
@@ -85,7 +111,11 @@ window.__ModuleLoader__.load({
         loading: '正在读取技能…',
         on: '开',
         off: '关',
-        note: '切换会修改技能的启用标记。内置技能与没有文件的技能不可切换。',
+        saving: '正在保存…',
+        saved: '已保存。开关显示技能注册表返回的实际状态。',
+        modelInvocable: '模型自动调用',
+        userInvocable: '用户可手动调用',
+        note: '「模型自动调用」与「用户可手动调用」是两个独立开关。可写技能改写 YAML frontmatter；仓库随包技能只写入用户目录下的覆盖表，不改仓库文件。切换成功后以技能注册表返回的实际值为准。',
         searchPlaceholder: '搜索名称、描述或路径',
         filterAll: '全部来源',
         builtinGroup: '内置',
@@ -97,7 +127,6 @@ window.__ModuleLoader__.load({
         truncated: '已截断到 8000 字符',
         closePreview: '关闭',
         scope: '范围',
-        scopeGlobal: '全局：自定义目录与用户目录',
         panelFailed: '技能面板无法显示，请刷新页面。',
         actionFailed: '请求未完成，请刷新后重试。',
       },
@@ -331,6 +360,10 @@ window.__ModuleLoader__.load({
         whiteSpace: 'nowrap',
       },
       skillActions: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: 'auto' },
+      switchGroup: { display: 'flex', flexDirection: 'column', gap: '5px', width: '100%' },
+      switchRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' },
+      switchLabel: { color: 'var(--dsw-alias-label-primary)', fontSize: '11px', lineHeight: '16px' },
+      scopeBar: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' },
       toggleOn: {
         padding: '3px 9px',
         border: 'none',
@@ -394,12 +427,24 @@ window.__ModuleLoader__.load({
     function ToggleButton(props) {
       return h('button', {
         type: 'button',
+        role: 'switch',
         style: props.on ? S.toggleOn : S.toggleOff,
-        'aria-pressed': props.on ? 'true' : 'false',
+        'aria-checked': props.on ? 'true' : 'false',
         'aria-label': props.ariaLabel,
         disabled: !!props.disabled,
         onClick: props.onClick,
-      }, props.on ? props.labelOn : props.labelOff)
+      }, props.label)
+    }
+
+    function readCurrentSessionId(observable) {
+      try {
+        const snapshot = observable && typeof observable.getSnapshot === 'function'
+          ? observable.getSnapshot()
+          : undefined
+        return snapshot && typeof snapshot.key === 'string' ? snapshot.key : ''
+      } catch {
+        return ''
+      }
     }
 
     function PanelIcon({ size, active }) {
@@ -435,12 +480,34 @@ window.__ModuleLoader__.load({
         const [query, setQuery] = useState('')
         const [sourceFilter, setSourceFilter] = useState('')
         const [preview, setPreview] = useState(null)
+        const [scopeMode, setScopeMode] = useState('global')
+        const sessionObservable = ctx.uiSession && ctx.uiSession.adapter
+          ? ctx.uiSession.adapter.current
+          : undefined
+        const [currentSessionId, setCurrentSessionId] = useState(() => readCurrentSessionId(sessionObservable))
+
+        useEffect(() => {
+          if (!sessionObservable || typeof sessionObservable.subscribe !== 'function') return undefined
+          const update = () => setCurrentSessionId(readCurrentSessionId(sessionObservable))
+          update()
+          return sessionObservable.subscribe(update)
+        }, [sessionObservable])
 
         const load = useCallback(async () => {
+          if (scopeMode === 'workspace' && currentSessionId === '') {
+            setData(null)
+            setLoading(false)
+            setError(label('noCurrentSession'))
+            return
+          }
           setLoading(true)
           setError('')
           try {
-            const response = await fetch(API, { credentials: 'same-origin', cache: 'no-store' })
+            let url = API
+            if (scopeMode === 'workspace') {
+              url = `${API}?${new URLSearchParams({ sessionId: currentSessionId }).toString()}`
+            }
+            const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' })
             let body
             try {
               body = await response.json()
@@ -448,15 +515,16 @@ window.__ModuleLoader__.load({
               body = {}
             }
             if (!response.ok || !body || body.ok !== true) {
-              throw new Error(label('actionFailed'))
+              throw new Error((body && typeof body.error === 'string' && body.error) || label('actionFailed'))
             }
             setData(body)
           } catch (cause) {
+            setData(null)
             setError(errorMessage(cause))
           } finally {
             setLoading(false)
           }
-        }, [])
+        }, [scopeMode, currentSessionId])
 
         useEffect(() => { void load() }, [load])
 
@@ -497,30 +565,92 @@ window.__ModuleLoader__.load({
         const roots = data && data.roots && Array.isArray(data.roots.customSkillDirs)
           ? data.roots.customSkillDirs
           : []
-        const isEnabled = skill => skill.modelInvocable === true && skill.userInvocable === true
+        const view = data && data.view && typeof data.view === 'object' ? data.view : null
+        const isWorkspace = !!view && view.mode === 'workspace'
+        const viewPath = view && typeof view.cwd === 'string' ? view.cwd : ''
+        const shadows = data && Array.isArray(data.shadows) ? data.shadows : []
+        const shadowByName = new Map(shadows
+          .filter(item => item && typeof item.name === 'string')
+          .map(item => [item.name, item]))
+        const globalCount = data && Array.isArray(data.globalSkills) ? data.globalSkills.length : 0
 
-        const toggle = (skill) => {
-          const enabled = !isEnabled(skill)
-          void run(`toggle:${skill.name}`, async () => {
-            await post({ action: 'setEnabled', name: skill.name, enabled })
+        const isReadOnly = skill => skill.readOnly === true
+          || (skill.readOnly === undefined && skill.writable !== true && skill.overrideSupported !== true)
+        const canToggle = skill => !isReadOnly(skill)
+          && (skill.writable === true || skill.overrideSupported === true)
+        const readOnlyText = skill => skill.readOnlyReason === 'no-path'
+          ? label('readonlyNoPath')
+          : (skill.readOnlyReason === 'not-writable' || skill.writable !== true)
+            ? label('readonlyFile')
+            : label('readonlyGeneric')
+
+        const scopeFields = () => {
+          const loadedMode = view && view.mode === 'workspace' ? 'workspace' : 'global'
+          if (loadedMode !== 'workspace') return { scope: 'global' }
+          const sessionId = view && typeof view.sessionId === 'string' && view.sessionId
+            ? view.sessionId
+            : currentSessionId
+          return sessionId ? { scope: 'workspace', sessionId } : { scope: 'workspace' }
+        }
+
+        const toggle = (skill, field) => {
+          if (!canToggle(skill)) return
+          const next = skill[field] !== true
+          const switchKey = `toggle:${skill.path || skill.name}:${field}`
+          void run(switchKey, async () => {
+            const result = await post({
+              action: 'setInvocation',
+              name: skill.name,
+              ...(typeof skill.path === 'string' && skill.path.length > 0 ? { path: skill.path } : {}),
+              ...(field === 'modelInvocable' ? { modelInvocable: next } : { userInvocable: next }),
+              ...scopeFields(),
+            })
+            const policy = result && result.invocation
+            if (!policy || typeof policy.modelInvocable !== 'boolean' || typeof policy.userInvocable !== 'boolean') {
+              throw new Error(label('actionFailed'))
+            }
+            const resultName = typeof result.name === 'string' ? result.name : skill.name
+            const resultPath = typeof result.path === 'string' ? result.path : ''
+            const updateRows = rows => Array.isArray(rows) ? rows.map(item => {
+              if (!item || item.name !== resultName) return item
+              if (resultPath.length > 0 && item.path !== resultPath) return item
+              return {
+                ...item,
+                invocation: { modelInvocable: policy.modelInvocable, userInvocable: policy.userInvocable },
+                modelInvocable: policy.modelInvocable,
+                userInvocable: policy.userInvocable,
+              }
+            }) : rows
             setData(current => {
-              if (!current || !Array.isArray(current.skills)) return current
+              if (!current) return current
               return {
                 ...current,
-                skills: current.skills.map(item => item.name === skill.name
-                  ? { ...item, modelInvocable: enabled, userInvocable: enabled }
-                  : item),
+                skills: updateRows(current.skills),
+                globalSkills: updateRows(current.globalSkills),
+                customSkills: updateRows(current.customSkills),
+                projectSkills: updateRows(current.projectSkills),
               }
             })
-          })
+          }, label('saved'))
+        }
+
+        const chooseScope = mode => {
+          if (busy || mode === scopeMode) return
+          setScopeMode(mode)
+          setSourceFilter('')
+          setPreview(null)
+          setNotice('')
+          setError('')
+          setData(null)
+          setLoading(true)
         }
 
         const open = (skill) => {
-          void run(`open:${skill.name}`, async () => {
+          void run(`open:${skill.path || skill.name}`, async () => {
             if (!ctx.remote || !ctx.remote.desktopFiles || typeof ctx.remote.desktopFiles.open !== 'function') {
               throw new Error(label('remoteUnavailable'))
             }
-            const body = await post({ action: 'open', path: skill.path })
+            const body = await post({ action: 'open', path: skill.path, ...scopeFields() })
             const result = await ctx.remote.desktopFiles.open(
               { path: body.path },
               new AbortController().signal,
@@ -531,8 +661,8 @@ window.__ModuleLoader__.load({
 
         const showPreview = (skill) => {
           setPreview({ name: skill.name, content: '', loading: true, truncated: false })
-          void run(`preview:${skill.name}`, async () => {
-            const body = await post({ action: 'read', name: skill.name })
+          void run(`preview:${skill.path || skill.name}`, async () => {
+            const body = await post({ action: 'read', name: skill.name, ...scopeFields() })
             setPreview({
               name: skill.name,
               content: typeof body.content === 'string' ? body.content : '',
@@ -544,7 +674,8 @@ window.__ModuleLoader__.load({
 
         const total = skills.length
         const withPath = skills.filter(skill => typeof skill.path === 'string' && skill.path.length > 0).length
-        const enabledCount = skills.filter(isEnabled).length
+        const modelCount = skills.filter(skill => skill.modelInvocable === true).length
+        const userCount = skills.filter(skill => skill.userInvocable === true).length
         const sources = [...new Set(skills.map(skill => skill.source).filter(Boolean))].sort()
         const descriptions = new Map(skills.map(skill => [skill.name, describeSkill(skill)]))
         const groupOf = skill => {
@@ -590,7 +721,8 @@ window.__ModuleLoader__.load({
           }, error || notice || ''),
           h('div', { key: 'stats', style: S.stats }, [
             h(Stat, { key: 'total', label: label('total'), value: total, accent: true }),
-            h(Stat, { key: 'enabled', label: label('enabledCount'), value: enabledCount }),
+            h(Stat, { key: 'model', label: label('modelCount'), value: modelCount }),
+            h(Stat, { key: 'user', label: label('userCount'), value: userCount }),
             h(Stat, { key: 'withPath', label: label('withPath'), value: withPath }),
           ]),
           h('section', { key: 'roots', style: S.card }, [
@@ -607,7 +739,43 @@ window.__ModuleLoader__.load({
           ]),
           h('section', { key: 'skills', style: S.card }, [
             h('div', { key: 'title', style: S.cardTitle }, label('skillsTitle')),
-            h('div', { key: 'scope', style: S.cardHint }, `${label('scope')}: ${label('scopeGlobal')}`),
+            h('div', { key: 'scopeBar', style: S.scopeBar }, [
+              h('span', { key: 'label', style: S.cardHint }, label('scope')),
+              h('button', {
+                key: 'workspace',
+                type: 'button',
+                style: {
+                  ...S.smallButton,
+                  ...(busy ? S.buttonDisabled : {}),
+                  background: scopeMode === 'workspace' ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
+                },
+                'aria-pressed': scopeMode === 'workspace',
+                disabled: !!busy,
+                onClick: () => chooseScope('workspace'),
+              }, label('scopeWorkspace')),
+              h('button', {
+                key: 'global',
+                type: 'button',
+                style: {
+                  ...S.smallButton,
+                  ...(busy ? S.buttonDisabled : {}),
+                  background: scopeMode === 'global' ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
+                },
+                'aria-pressed': scopeMode === 'global',
+                disabled: !!busy,
+                onClick: () => chooseScope('global'),
+              }, label('scopeGlobal')),
+              isWorkspace ? h('span', { key: 'baseline', style: S.pill },
+                `${label('globalBaselineCount')} ${globalCount}`) : null,
+            ]),
+            h('div', { key: 'scopeHint', style: S.cardHint },
+              isWorkspace
+                ? `${label('scopeHintWorkspace')}${viewPath ? ` · ${label('workspacePath')}: ${viewPath}` : ''}`
+                : label('scopeHintGlobal')),
+            isWorkspace ? h('div', { key: 'shadowList', style: S.note },
+              shadows.length > 0
+                ? `${label('shadowedGlobalList')}: ${shadows.map(item => item.name).join(', ')}`
+                : label('shadowsNone')) : null,
             h('div', {
               key: 'filters',
               style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' },
@@ -637,14 +805,19 @@ window.__ModuleLoader__.load({
               : visibleSkills.length === 0
                 ? h('div', { key: 'empty', style: S.emptyText }, label('noSkills'))
                 : h('div', { key: 'grid', style: S.cardGrid }, visibleSkills.map((skill, index) => {
-                    const enabled = isEnabled(skill)
+                    const inactive = skill.modelInvocable !== true && skill.userInvocable !== true
+                    const readOnly = isReadOnly(skill)
+                    const shadowInfo = shadowByName.get(skill.name)
+                    const switchDisabled = !!busy || !canToggle(skill)
+                    const modelBusy = busy === `toggle:${skill.path || skill.name}:modelInvocable`
+                    const userBusy = busy === `toggle:${skill.path || skill.name}:userInvocable`
                     const summary = descriptions.get(skill.name)?.summary || label('noDescription')
                     const extra = skill.description && skill.description !== summary
                       ? skill.description
                       : (skill.whenToUse || '')
                     return h('article', {
-                      key: `${index}:${skill.name}`,
-                      style: enabled ? S.skillCard : { ...S.skillCard, ...S.skillCardOff },
+                      key: `${index}:${skill.path || skill.name}`,
+                      style: inactive ? { ...S.skillCard, ...S.skillCardOff } : S.skillCard,
                     }, [
                       h('div', { key: 'top', style: S.skillTop }, [
                         h('div', {
@@ -659,40 +832,66 @@ window.__ModuleLoader__.load({
                       ]),
                       extra ? h('div', { key: 'desc', style: S.skillMeta }, extra) : null,
                       h('div', { key: 'meta', style: S.skillMetaRow }, [
-                        h('span', { key: 'state', style: enabled ? S.toggleOn : S.toggleOff },
-                          enabled ? label('enabled') : label('disabled')),
+                        skill.bucket === 'project'
+                          ? h('span', { key: 'project', style: S.pill }, label('projectBadge'))
+                          : null,
+                        skill.shadowedGlobal === true || (isWorkspace && shadowInfo)
+                          ? h('span', { key: 'shadow', style: S.pill }, label('shadowedGlobal'))
+                          : null,
                         h('span', { key: 'source', style: S.pill }, skill.source || '—'),
                         h('span', { key: 'provider', style: S.pill }, skill.provider || '—'),
+                        skill.overrideSupported === true
+                          ? h('span', { key: 'override', style: S.pill }, label('overrideBadge'))
+                          : null,
                         !skill.path ? h('span', { key: 'noPath', style: S.pill }, label('noPath')) : null,
-                        skill.source === 'bundled'
-                          ? h('span', { key: 'readonly', style: S.pill }, label('builtinReadonly'))
+                        readOnly
+                          ? h('span', { key: 'readonly', style: S.pill }, readOnlyText(skill))
                           : null,
                       ]),
                       skill.path ? h('div', { key: 'path', style: S.skillId, title: skill.path }, skill.path) : null,
                       h('div', { key: 'actions', style: S.skillActions }, [
-                        h(ToggleButton, {
-                          key: 'switch',
-                          on: enabled,
-                          disabled: !!busy || !skill.writable,
-                          ariaLabel: `${skill.name}: ${enabled ? label('enabled') : label('disabled')}`,
-                          labelOn: label('disable'),
-                          labelOff: label('enable'),
-                          onClick: () => toggle(skill),
-                        }),
-                        h('button', {
-                          key: 'preview',
-                          type: 'button',
-                          style: busy ? { ...S.smallButton, ...S.buttonDisabled } : S.smallButton,
-                          disabled: !!busy,
-                          onClick: () => showPreview(skill),
-                        }, label('preview')),
-                        h('button', {
-                          key: 'open',
-                          type: 'button',
-                          style: busy || !skill.writable ? { ...S.smallButton, ...S.buttonDisabled } : S.smallButton,
-                          disabled: !!busy || !skill.writable,
-                          onClick: () => open(skill),
-                        }, busy === `open:${skill.name}` ? label('opening') : label('open')),
+                        h('div', { key: 'switches', style: S.switchGroup }, [
+                          h('div', { key: 'model', style: S.switchRow }, [
+                            h('span', { key: 'label', style: S.switchLabel }, label('modelInvocable')),
+                            h(ToggleButton, {
+                              key: 'toggle',
+                              on: skill.modelInvocable === true,
+                              disabled: switchDisabled,
+                              ariaLabel: `${skill.name}: ${label('modelInvocable')}`,
+                              label: modelBusy ? label('saving')
+                                : (skill.modelInvocable === true ? label('on') : label('off')),
+                              onClick: () => toggle(skill, 'modelInvocable'),
+                            }),
+                          ]),
+                          h('div', { key: 'user', style: S.switchRow }, [
+                            h('span', { key: 'label', style: S.switchLabel }, label('userInvocable')),
+                            h(ToggleButton, {
+                              key: 'toggle',
+                              on: skill.userInvocable === true,
+                              disabled: switchDisabled,
+                              ariaLabel: `${skill.name}: ${label('userInvocable')}`,
+                              label: userBusy ? label('saving')
+                                : (skill.userInvocable === true ? label('on') : label('off')),
+                              onClick: () => toggle(skill, 'userInvocable'),
+                            }),
+                          ]),
+                        ]),
+                        h('div', { key: 'buttons', style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, [
+                          h('button', {
+                            key: 'preview',
+                            type: 'button',
+                            style: busy ? { ...S.smallButton, ...S.buttonDisabled } : S.smallButton,
+                            disabled: !!busy,
+                            onClick: () => showPreview(skill),
+                          }, label('preview')),
+                          h('button', {
+                            key: 'open',
+                            type: 'button',
+                            style: busy || skill.writable !== true ? { ...S.smallButton, ...S.buttonDisabled } : S.smallButton,
+                            disabled: !!busy || skill.writable !== true,
+                            onClick: () => open(skill),
+                          }, busy === `open:${skill.path || skill.name}` ? label('opening') : label('open')),
+                        ]),
                       ]),
                     ])
                   })),
@@ -730,9 +929,8 @@ window.__ModuleLoader__.load({
         ])
       }
     }
-
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.desktopFiles'],
+      inject: ['slots', 'locale', 'remote', 'remote.desktopFiles', 'uiSession'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
 

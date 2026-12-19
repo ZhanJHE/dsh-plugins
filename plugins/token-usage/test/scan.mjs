@@ -16,6 +16,8 @@ const {
   addSums,
   PROJECTION_VERSION,
   RETRY_EVENT,
+  dayKeyOf,
+  splitBucket,
 } = await load('scan.js')
 const { normalizeAddress } = await load('endpoints.js')
 
@@ -66,10 +68,32 @@ function retry(seq, turn = 1, step = 0) {
   return { seq, time: TIME, type: RETRY_EVENT, data: { turn, step } }
 }
 
+function header(seq, provider, model) {
+  return {
+    seq,
+    time: TIME,
+    type: 'request/header',
+    data: { header: { config: { provider, model } } },
+  }
+}
+
+function selection(seq, provider, model) {
+  return { seq, time: TIME, type: 'model/selection', data: { provider, model } }
+}
+
 function totalsOf(folded) {
   const totals = emptySums()
   for (const [, sums] of folded.days) addSums(totals, sums)
   return totals
+}
+
+function bucketsOfFolded(folded) {
+  const result = new Map()
+  for (const [key, sums] of folded.days) {
+    const parts = splitBucket(key)
+    result.set(`${parts.endpoint}\u0000${parts.model}`, { ...sums, day: parts.day })
+  }
+  return result
 }
 
 // 1. Basic four-bucket accounting: cacheWriteTokens belongs in the total.
@@ -120,9 +144,9 @@ function totalsOf(folded) {
 // 5. One session switching provider/model splits into two buckets.
 {
   const folded = foldEvents([
-    assistant(1, 'p1', 'm1', usage(10, 0, 0, 0)),
-    assistant(2, 'p2', 'm1', usage(20, 0, 0, 0)),
-    assistant(3, 'p2', 'm2', usage(30, 0, 0, 0)),
+    assistant(1, 'p1', 'm1', usage(10, 0, 0, 0), 1, 1),
+    assistant(2, 'p2', 'm1', usage(20, 0, 0, 0), 1, 2),
+    assistant(3, 'p2', 'm2', usage(30, 0, 0, 0), 1, 3),
   ], { usageFromSeq: 0 })
   check(folded.days.size === 3, 'day x endpoint x model splits correctly')
 }
@@ -142,8 +166,8 @@ function totalsOf(folded) {
   const events = [
     attempt(1, usage(10, 0, 5, 1)),
     retry(2),
-    assistant(3, 'p1', 'm1', usage(20, 0, 10, 2)),
-    assistant(4, 'p2', 'm2', usage(5, 5, 5, 0)),
+    assistant(3, 'p1', 'm1', usage(20, 0, 10, 2), 1, 1),
+    assistant(4, 'p2', 'm2', usage(5, 5, 5, 0), 1, 2),
   ]
   const projection = createTokenUsageProjection()
   let state = projection.init({}, 0)
@@ -151,7 +175,7 @@ function totalsOf(folded) {
   const cold = totalsOf(foldEvents(events, { usageFromSeq: 0 }))
   const live = emptySums()
   for (const [, sums] of Object.entries(state.days)) addSums(live, sums)
-  check(PROJECTION_VERSION === 2, 'projection stateVersion is 2')
+  check(PROJECTION_VERSION === 3, 'projection stateVersion is 3')
   check(totalOf(live) === totalOf(cold) && live.n === cold.n, 'live projection matches cold fold')
   check(projection.wire.view(state).tokens === totalOf(cold), 'wire.view totals include cacheWriteTokens')
   const view = projection.wire.view(state)
@@ -169,8 +193,135 @@ function totalsOf(folded) {
   check(normalizeAddress('not a url') === null, 'invalid addresses are rejected')
 }
 
+// 9. Failed attempts inherit the active request/header source, and a retry can
+// switch source without losing the first endpoint/model bucket.
+{
+  const events = [
+    header(1, 'p1', 'm1'),
+    attempt(2, usage(10, 0, 5, 0), 1, 1),
+    retry(3, 1, 1),
+    header(4, 'p2', 'm2'),
+    attempt(5, usage(20, 0, 10, 0), 1, 1),
+    retry(6, 1, 1),
+    assistant(7, 'p2', 'm2', usage(30, 0, 15, 0), 1, 1),
+  ]
+  const folded = foldEvents(events, { usageFromSeq: 0 })
+  const buckets = bucketsOfFolded(folded)
+  const p1 = buckets.get('p1\u0000m1')
+  const p2 = buckets.get('p2\u0000m2')
+  check(p1?.m === 10 && p1?.o === 5 && p1?.n === 1, 'first failed attempt is attributed to the p1/m1 header bucket')
+  check(p2?.m === 50 && p2?.o === 25 && p2?.n === 2, 'retried attempt and final message are attributed to the p2/m2 bucket')
+  check(!buckets.has('unknown\u0000unknown'), 'attributed attempts do not leak into unknown buckets')
+  check(folded.unattributedAttempts === 0, 'header-attributed attempts are not counted as unattributed')
+  const totals = totalsOf(folded)
+  check(totals.m === 60 && totals.o === 30 && totals.n === 3 && totalOf(totals) === 90,
+    'source inheritance keeps the independent token and request totals')
+}
+
+// 10. model/selection is the fallback when there is no request header.
+{
+  const folded = foldEvents([
+    selection(1, 'ps', 'ms'),
+    attempt(2, usage(11, 0, 4, 0), 2, 1),
+  ], { usageFromSeq: 0 })
+  const row = bucketsOfFolded(folded).get('ps\u0000ms')
+  check(row?.m === 11 && row?.o === 4 && row?.n === 1, 'failed attempt inherits the same-session model selection')
+  check(folded.unattributedAttempts === 0, 'selected source counts as attributed')
+}
+
+// 11. A final assistant/message can provide the missing source for a failed
+// attempt in the same (turn, step); retroactive attribution changes only the
+// source bucket, never the total or request count.
+{
+  const events = [
+    attempt(1, usage(10, 0, 5, 0), 2, 3),
+    retry(2, 2, 3),
+    assistant(3, 'p2', 'm2', usage(20, 0, 10, 0), 2, 3),
+  ]
+  const folded = foldEvents(events, { usageFromSeq: 0 })
+  const buckets = bucketsOfFolded(folded)
+  const row = buckets.get('p2\u0000m2')
+  check(row?.m === 30 && row?.o === 15 && row?.n === 2, 'same-step assistant/message source retroactively attributes the failed attempt')
+  check(!buckets.has('unknown\u0000unknown'), 'retroactively attributed attempt leaves no unknown residual bucket')
+  check(folded.unattributedAttempts === 0, 'retroactively resolved attempt is no longer unattributed')
+  check(totalsOf(folded).n === 2 && totalOf(totalsOf(folded)) === 45, 'retroactive attribution leaves totals unchanged')
+  const projection = createTokenUsageProjection()
+  let state = projection.init({}, 0)
+  for (const event of events) state = projection.apply(state, event)
+  const view = projection.wire.view(state)
+  check(view.requests === 2 && view.tokens === 45 && view.unattributedAttempts === 0,
+    'live projection agrees with cold fold on retroactive attribution')
+}
+
+// 12. With no evidence at all, history stays unknown and is counted separately.
+{
+  const folded = foldEvents([attempt(1, usage(9, 0, 3, 0), 3, 1)], { usageFromSeq: 0 })
+  const buckets = bucketsOfFolded(folded)
+  const unknown = buckets.get('unknown\u0000unknown')
+  check(unknown?.m === 9 && unknown?.o === 3 && unknown?.n === 1, 'truly sourceless attempt remains in the unknown bucket')
+  check(folded.unattributedAttempts === 1, 'unattributed attempt is counted separately')
+  const projection = createTokenUsageProjection()
+  let state = projection.init({}, 0)
+  state = projection.apply(state, attempt(1, usage(9, 0, 3, 0), 3, 1))
+  check(projection.wire.view(state).unattributedAttempts === 1, 'wire.view exposes unattributedAttempts')
+  check(projection.wire.view(state).tokens === 12, 'unattributed tokens remain in the total')
+}
+
+// 13. Same-slot replacement can move a previously unknown sample to the
+// attributed bucket without changing request count or tokens.
+{
+  const events = [
+    attempt(1, usage(10, 0, 5, 0), 4, 2),
+    assistant(2, 'p4', 'm4', usage(10, 0, 5, 0), 4, 2),
+  ]
+  const folded = foldEvents(events, { usageFromSeq: 0 })
+  const buckets = bucketsOfFolded(folded)
+  check(buckets.get('p4\u0000m4')?.m === 10 && buckets.get('p4\u0000m4')?.n === 1, 'same-slot final source replaces the unknown bucket')
+  check(!buckets.has('unknown\u0000unknown') && folded.unattributedAttempts === 0, 'no unknown residual remains after same-slot attribution')
+  check(totalsOf(folded).n === 1 && totalOf(totalsOf(folded)) === 15, 'same-slot attribution keeps deduplication semantics')
+  const projection = createTokenUsageProjection()
+  let state = projection.init({}, 0)
+  for (const event of events) state = projection.apply(state, event)
+  check(projection.wire.view(state).tokens === 15 && projection.wire.view(state).unattributedAttempts === 0,
+    'projection mirrors same-slot reattribution')
+}
+
+// 14. Cold fold and live projection agree on the complete attribution fixture.
+{
+  const events = [
+    attempt(0, usage(7, 0, 1, 0), 4, 9),
+    header(1, 'p1', 'm1'),
+    { seq: 2, time: TIME, type: 'user/message', data: { content: [{ text: 'question' }] } },
+    attempt(3, usage(10, 1, 2, 3), 5, 1),
+    retry(4, 5, 1),
+    attempt(5, usage(20, 2, 4, 5), 5, 1),
+    retry(6, 5, 1),
+    assistant(7, 'p1', 'm1', usage(40, 3, 8, 6), 5, 1),
+  ]
+  const cold = foldEvents(events, { usageFromSeq: 0 })
+  const projection = createTokenUsageProjection()
+  let state = projection.init({}, 0)
+  for (const event of events) state = projection.apply(state, event)
+  const live = emptySums()
+  for (const [, sums] of Object.entries(state.days)) addSums(live, sums)
+  const coldTotals = totalsOf(cold)
+  check(totalOf(live) === totalOf(coldTotals) && live.n === coldTotals.n, 'live/cold totals match on mixed attribution fixture')
+  check(state.unattributedAttempts === cold.unattributedAttempts && state.unattributedAttempts === 1,
+    'live/cold unattributed attempt count matches')
+  const coldMap = bucketsOfFolded(cold)
+  for (const [key, sums] of Object.entries(state.days)) {
+    const parts = splitBucket(key)
+    const row = coldMap.get(`${parts.endpoint}\u0000${parts.model}`)
+    check(Boolean(row && row.m === sums.m && row.h === sums.h && row.o === sums.o && row.cw === sums.cw && row.n === sums.n),
+      `live bucket ${parts.endpoint}/${parts.model} matches cold fold`)
+  }
+  check(coldMap.get('p1\u0000m1')?.n === 3 && coldMap.get('unknown\u0000unknown')?.n === 1,
+    'attributed retries and a sourceless later step are separated correctly')
+  check(dayKeyOf(TIME).length === 10, 'day key helper remains stable')
+}
+
 if (failures.length) {
   for (const message of failures) console.error(`FAIL ${message}`)
   process.exit(1)
 }
-console.log('OK — scan fold, retry slot, cacheWrite, inherited cut, surface replace and URL redaction checks passed')
+console.log('OK — scan fold, retry slot, cacheWrite, inherited cut, source attribution, surface replace and URL redaction checks passed')

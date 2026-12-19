@@ -43,17 +43,29 @@ export async function bridgeFetch(endpoint, pathname, options = {}) {
   if (!response.ok || body?.ok !== true) {
     const error = new Error(typeof body?.message === 'string' ? body.message : `HTTP ${response.status}`)
     error.status = response.status
+    if (typeof body?.code === 'string') error.code = body.code
     throw error
   }
   return body
 }
 
-export function getStatus(endpoint) {
-  return bridgeFetch(endpoint, '/v1/status')
+/**
+ * Read bridge status. With `{ epoch, cursor }` the host also returns the feed
+ * handshake for that previous client cursor (reset/gap/events).
+ */
+export function getStatus(endpoint, handshake) {
+  if (handshake === undefined) return bridgeFetch(endpoint, '/v1/status')
+  const query = new URLSearchParams()
+  if (handshake.epoch !== undefined) query.set('epoch', String(handshake.epoch))
+  if (handshake.cursor !== undefined) query.set('after', String(handshake.cursor))
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  return bridgeFetch(endpoint, `/v1/status${suffix}`)
 }
 
-export function getUpdates(endpoint, after) {
-  return bridgeFetch(endpoint, `/v1/updates?after=${encodeURIComponent(String(after))}`)
+export function getUpdates(endpoint, after, epoch) {
+  const query = new URLSearchParams({ after: String(after) })
+  if (epoch !== undefined) query.set('epoch', String(epoch))
+  return bridgeFetch(endpoint, `/v1/updates?${query.toString()}`)
 }
 
 export function sendMessage(endpoint, text) {

@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     // Tunables stay inside this subpackage; no shared Config is touched.
     const TURNS_PATH = '/dsh-turn-chime/turns'
-    const SIGNAL_DELAY_MS = 150
+    const ACTIVITY_DEBOUNCE_MS = 500
     const PULL_RETRY_MS = 300
     const MAX_PULL_RETRIES = 2
     const MAX_SEEN_KEYS = 400
@@ -238,16 +238,31 @@ window.__ModuleLoader__.load({
         };
 
         ctx.effect(() => {
-          const stop = ctx.remote.$on('api-session/status', (sessionId, running) => {
-            if (running !== false) return;
-            later(() => { void pullTurns(sessionId, 0); }, SIGNAL_DELAY_MS);
-          });
+          // Activity marks durable log writes and is forwarded to the browser.
+          // Debounce per Session so streaming updates do not cause many pulls;
+          // completion is still decided only by a durable turn/end record.
+          const activityTimers = new Map()
+          const stop = ctx.remote.$on('api-session/activity', sessionId => {
+            const previous = activityTimers.get(sessionId)
+            if (previous !== undefined) {
+              clearTimeout(previous)
+              timers.delete(previous)
+            }
+            const timer = setTimeout(() => {
+              timers.delete(timer)
+              activityTimers.delete(sessionId)
+              void pullTurns(sessionId, 0)
+            }, ACTIVITY_DEBOUNCE_MS)
+            timers.add(timer)
+            activityTimers.set(sessionId, timer)
+          })
           return () => {
-            stop();
-            for (const timer of timers) clearTimeout(timer);
-            timers.clear();
-          };
-        }, 'turn-chime: completion signal');
+            stop()
+            activityTimers.clear()
+            for (const timer of timers) clearTimeout(timer)
+            timers.clear()
+          }
+        }, 'turn-chime: completion signal')
       },
     };
   },

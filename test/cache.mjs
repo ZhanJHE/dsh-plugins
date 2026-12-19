@@ -1,5 +1,6 @@
 /**
- * Cache invariants: legacy migration and no lost updates during an atomic save.
+ * Cache invariants: v12 mapping generation, legacy invalidation, lossless
+ * payload fields and no lost updates during an atomic save.
  * Run: node test/cache.mjs
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -13,14 +14,16 @@ const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 const flush = () => new Promise(done => setImmediate(done))
 
-function entry(now) {
+function entry(now, days = new Map()) {
   return {
-    days: new Map(),
+    days,
     sizeBytes: 10,
     seen: now,
     surface: undefined,
     assistantMessages: 1,
     noUsageMessages: 0,
+    inherited: 0,
+    unattributedAttempts: 0,
   }
 }
 
@@ -31,40 +34,83 @@ const now = Date.now()
 
 try {
   const { createCache, CACHE_VERSION } = await import(`${asUrl('plugins/token-usage/cache.js')}?cache-test=${Date.now()}`)
+  check(CACHE_VERSION === 12, 'cache version is 12')
 
-  // v8 (and v7/v9) files migrate instead of being discarded.
-  for (const version of [7, 8, 9]) {
+  // Every older generation is discarded: its buckets may have been folded
+  // under the old cw clipping / attribution rules and cannot be mixed with v12.
+  for (const version of [7, 8, 9, 10, 11]) {
     writeFileSync(file, JSON.stringify({
       version,
-      sessions: { legacy: { z: 1, s: now, a: 1, u: 0, d: {} } },
-      endpoints: {},
+      fingerprint: 'old-generation',
+      sessions: { stale: { z: 1, s: now, a: 1, u: 0, ua: 4, d: {} } },
+      endpoints: { 'https://api.example.com': { l: 'Example', a: 'https://api.example.com', p: ['p1'] } },
     }))
     const state = { sessions: new Map(), dirtyIds: new Set(), dirty: false }
-    const cache = createCache(null, { state, home })
+    const cache = createCache(null, { state, home, fingerprint: () => 'fp-live', buildEndpoints: () => ({}) })
     const loaded = await cache.load()
-    check(loaded?.migrated === true, `v${version} cache is accepted as legacy`)
-    check(loaded?.sessions.has('legacy') === true, `v${version} sessions are kept`)
-    check(CACHE_VERSION === 11, 'cache version is 11')
+    check(loaded?.migrated === true && loaded?.fromVersion === version, `v${version} is reported as a legacy migration`)
+    check(loaded?.invalidated === 'version', `v${version} is invalidated as a whole generation`)
+    check(loaded?.sessions.size === 0, `v${version} session buckets are discarded`)
+    check(loaded?.endpoints?.['https://api.example.com']?.l === 'Example', `v${version} endpoint registry is kept for display`)
+    check(loaded?.fingerprint === 'fp-live', `v${version} load returns the live generation`)
   }
 
-  // v10 was folded with the undercounting (no retry, no cacheWrite) projection;
-  // its session buckets are dropped so the new accounting is never mixed with
-  // old numbers, while the endpoint registry is retained for a full rescan.
-  writeFileSync(file, JSON.stringify({
-    version: 10,
-    sessions: { stale: { z: 1, s: now, a: 1, u: 0, d: {} } },
-    endpoints: { 'https://api.example.com': 'Example' },
-  }))
-  const state10 = { sessions: new Map(), dirtyIds: new Set(), dirty: false }
-  const cache10 = createCache(null, { state: state10, home, buildEndpoints: () => ({}) })
-  const loaded10 = await cache10.load()
-  check(loaded10?.sessions.has('stale') === false, 'v10 session buckets are discarded')
-  check(loaded10?.endpoints?.['https://api.example.com'] === 'Example', 'v10 endpoint registry is kept for full rescan')
+  // A v12 file is reusable only for the same key/address/pin fingerprint.
+  const day = '2026-12-19'
+  const cwOnlyKey = `${day}\tp1\tcw-only`
+  const zeroKey = `${day}\tp1\tzero-token-request`
+  const cwOnly = { m: 0, h: 0, o: 0, cw: 7, ic: 0, oc: 0, n: 0 }
+  const zero = { m: 0, h: 0, o: 0, cw: 0, ic: 0, oc: 0, n: 1 }
+  const stateA = { sessions: new Map(), dirtyIds: new Set(), dirty: true, fingerprint: 'fp-a' }
+  const entryA = entry(now, new Map([[cwOnlyKey, cwOnly], [zeroKey, zero]]))
+  entryA.unattributedAttempts = 3
+  stateA.sessions.set('s1', entryA)
+  stateA.dirtyIds.add('s1')
+  const cacheA = createCache(null, {
+    state: stateA,
+    home,
+    fingerprint: () => 'fp-a',
+    buildEndpoints: () => ({ p1: { l: 'Provider One', a: 'https://api.example.com', p: ['p1'] } }),
+  })
+  await cacheA.save()
+  const raw = JSON.parse(readFileSync(file, 'utf8'))
+  check(raw.version === 12 && raw.fingerprint === 'fp-a', 'v12 save stores version and mapping fingerprint')
+  check(raw.sessions?.s1?.d?.[cwOnlyKey]?.cw === 7 && raw.sessions?.s1?.d?.[cwOnlyKey]?.n === 0,
+    'cacheWriteTokens-only sample survives payload pruning')
+  check(raw.sessions?.s1?.d?.[zeroKey]?.n === 1, 'zero-token request with n=1 survives payload pruning')
+  check(raw.sessions?.s1?.ua === 3, 'unattributed attempt count is persisted')
+
+  const stateB = { sessions: new Map(), dirtyIds: new Set(), dirty: false }
+  const cacheB = createCache(null, { state: stateB, home, fingerprint: () => 'fp-a', buildEndpoints: () => ({}) })
+  const loadedB = await cacheB.load()
+  check(loadedB?.invalidated === undefined && loadedB?.sessions?.has('s1'), 'v12 with matching fingerprint is reused')
+  const restored = loadedB?.sessions?.get('s1')
+  check(restored?.days?.[cwOnlyKey]?.cw === 7 && restored?.days?.[cwOnlyKey]?.n === 0 && restored?.days?.[cwOnlyKey]?.m === 0,
+    'save -> load round trip preserves cacheWriteTokens sample')
+  check(restored?.days?.[zeroKey]?.n === 1, 'save -> load round trip preserves zero-token request')
+  check(restored?.unattributedAttempts === 3, 'save -> load round trip preserves unattributed count')
+
+  // Same sizeBytes cannot make an older mapping generation valid.
+  const stateC = { sessions: new Map(), dirtyIds: new Set(), dirty: false }
+  const cacheC = createCache(null, { state: stateC, home, fingerprint: () => 'fp-b', buildEndpoints: () => ({}) })
+  const loadedC = await cacheC.load()
+  check(loadedC?.invalidated === 'fingerprint' && loadedC?.sessions?.size === 0,
+    'fingerprint mismatch discards v12 session buckets even when sizeBytes would match')
+  check(loadedC?.endpoints?.p1?.l === 'Provider One', 'fingerprint invalidation keeps the endpoint registry')
+
+  // A v12 file without a fingerprint is not trusted either.
+  delete raw.fingerprint
+  writeFileSync(file, JSON.stringify(raw))
+  const stateD = { sessions: new Map(), dirtyIds: new Set(), dirty: false }
+  const cacheD = createCache(null, { state: stateD, home, fingerprint: () => 'fp-a', buildEndpoints: () => ({}) })
+  const loadedD = await cacheD.load()
+  check(loadedD?.invalidated === 'fingerprint' && loadedD?.sessions?.size === 0,
+    'v12 without a fingerprint is invalidated')
 
   // A session recorded while writeFile/rename is in flight must not be lost.
-  writeFileSync(file, JSON.stringify({ version: CACHE_VERSION, sessions: {}, endpoints: {} }))
-  const state = { sessions: new Map(), dirtyIds: new Set(), dirty: false }
-  const cache = createCache(null, { state, home, buildEndpoints: () => ({}) })
+  writeFileSync(file, JSON.stringify({ version: CACHE_VERSION, fingerprint: 'fp-a', sessions: {}, endpoints: {} }))
+  const state = { sessions: new Map(), dirtyIds: new Set(), dirty: false, fingerprint: 'fp-a' }
+  const cache = createCache(null, { state, home, fingerprint: () => 'fp-a', buildEndpoints: () => ({}) })
   state.sessions.set('first', entry(now))
   state.dirty = true
   state.dirtyIds.add('first')
@@ -91,4 +137,4 @@ if (failures.length) {
   for (const message of failures) console.error(`FAIL ${message}`)
   process.exit(1)
 }
-console.log('OK — cache migration and save race checks passed')
+console.log('OK — cache v12 fingerprint, legacy invalidation, cw/n round trip and save race checks passed')

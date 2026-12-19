@@ -15,6 +15,9 @@ import { dshHome } from '../../shared/compat.js'
 import { registerSecureRoute, sendFailure, sendJson, STATUS_BY_CODE } from '../../shared/http.js'
 import { startBridge } from './bridge.js'
 import { analyzeRequest, contentText } from './events.js'
+import {
+  createRelayStore, feedHandshake, LEDGER_FILE, FEED_FILE, pruneRecords,
+} from './store.js'
 
 export const inject = ['webServer', 'sessionController', 'sessionQuery', 'workspaceRegistry', 'tools', 'systemPrompt', 'agents']
 
@@ -58,6 +61,8 @@ function dataPaths() {
     bin,
     state: join(dir, 'remote-relay-state.json'),
     endpoint: join(dir, 'remote-relay-endpoint.json'),
+    requests: join(dir, LEDGER_FILE),
+    feed: join(dir, FEED_FILE),
   }
 }
 
@@ -173,6 +178,11 @@ export function apply(ctx) {
   let ensuringRelay
   let lastCliSeenAt = 0
   const relayEpoch = randomBytes(8).toString('hex')
+  const store = createRelayStore({
+    dir: paths.dir,
+    epoch: relayEpoch,
+    logger: { error: (...args) => { if (!stopped) console.error(...args) } },
+  })
 
   const markCliSeen = () => { lastCliSeenAt = Date.now() }
   const connectionState = () => {
@@ -204,11 +214,52 @@ export function apply(ctx) {
     }
   }
 
+  const saveLedger = () => {
+    const promise = store.saveLedger([...pending.values()])
+    promise.catch(error => console.error('[remote-relay] ledger save failed:', error?.message ?? error))
+    return promise
+  }
+
+  const saveFeed = () => {
+    const promise = store.saveFeed(feed, feedSeq)
+    promise.catch(error => console.error('[remote-relay] feed save failed:', error?.message ?? error))
+    return promise
+  }
+
   const pushFeed = event => {
     const item = { id: ++feedSeq, at: new Date().toISOString(), ...event }
     feed.push(item)
     if (feed.length > MAX_FEED_ITEMS) feed.splice(0, feed.length - MAX_FEED_ITEMS)
+    void saveFeed()
     return item
+  }
+
+  const prunePending = (now = Date.now()) => {
+    const kept = pruneRecords([...pending.values()], now)
+    if (kept.length !== pending.size) {
+      const keepIds = new Set(kept.map(record => record.requestId))
+      for (const requestId of [...pending.keys()]) {
+        if (!keepIds.has(requestId)) pending.delete(requestId)
+      }
+    }
+    return pending
+  }
+
+  const feedView = () => ({ epoch: relayEpoch, cursor: feedSeq, events: feed })
+
+  const ensureCompletionFeed = (record, text) => {
+    const existing = feed.find(event => event.kind === 'completion' && event.requestId === record.requestId)
+    record.notifiedCli = true
+    if (existing !== undefined) return existing
+    return pushFeed({
+      kind: 'completion',
+      requestId: record.requestId,
+      sessionId: record.targetSessionId,
+      title: record.title,
+      status: record.status,
+      reason: record.reason || '',
+      text: text ?? record.resultText ?? '',
+    })
   }
 
   const targetSessions = async signal => {
@@ -264,9 +315,10 @@ export function apply(ctx) {
 
   const notifyRelay = async record => {
     const sessionId = await ensureRelaySession()
+    const label = record.status === 'completed' ? '完成' : record.status === 'cancelled' ? '已取消' : '结束'
     const text = [
       '【远程中转系统通知】',
-      `目标会话《${record.title || record.targetSessionId}》（${record.targetSessionId}）的请求 ${record.requestId} 已${record.status === 'completed' ? '完成' : '结束'}（${record.reason || 'unknown'}）。`,
+      `目标会话《${record.title || record.targetSessionId}》（${record.targetSessionId}）的请求 ${record.requestId} 已${label}（${record.reason || 'unknown'}）。`,
       '结果摘要：',
       clip(record.resultText || '（无文本回复）', MAX_RESULT_CHARS),
       '',
@@ -280,34 +332,51 @@ export function apply(ctx) {
     }, new AbortController().signal)
   }
 
+  const fallbackTerminalText = record => {
+    if (typeof record.resultText === 'string' && record.resultText !== '') return record.resultText
+    switch (record.status) {
+      case 'cancelled': return '（请求已取消，未进入回合）'
+      case 'rejected': return '（请求投递失败，未进入目标会话）'
+      case 'unknown': return '（无法确认该请求的结果）'
+      default: return record.reason ? `（回合已结束：${record.reason}）` : '（无文本回复）'
+    }
+  }
+
+  const notifyInFlight = new Map()
+  const notifyRelayOnce = record => {
+    if (!record || !record.completed || record.notifiedRelay || record.observedByRelay) return Promise.resolve()
+    const running = notifyInFlight.get(record.requestId)
+    if (running !== undefined) return running
+    const task = (async () => {
+      try {
+        if (record.resultText === undefined || record.resultText === '') {
+          record.resultText = fallbackTerminalText(record)
+        }
+        await notifyRelay(record)
+        // Only a resolved prompt call proves the notice was delivered; a crash
+        // or rejection before this point leaves it pending for recovery.
+        record.notifiedRelay = true
+        void saveLedger()
+      } catch (error) {
+        console.error('[remote-relay] relay notification failed:', error?.message ?? error)
+      }
+    })().finally(() => { notifyInFlight.delete(record.requestId) })
+    notifyInFlight.set(record.requestId, task)
+    return task
+  }
+
   const finishRecord = (record, analysis) => {
     if (record.completed) return record
     record.completed = true
+    record.admitted = record.admitted === true || analysis?.admitted === true
     record.status = analysis.status
     record.reason = analysis.reason || ''
     record.resultText = clip(analysis.text || '', MAX_RESULT_CHARS)
     record.completedAt = Date.now()
-    record.notifiedCli = true
-    pushFeed({
-      kind: 'completion',
-      requestId: record.requestId,
-      sessionId: record.targetSessionId,
-      title: record.title,
-      status: record.status,
-      reason: record.reason,
-      text: record.resultText,
-    })
-    if (!record.observedByRelay) {
-      record.notifiedRelay = true
-      void notifyRelay(record).catch(error => {
-        console.error('[remote-relay] relay notification failed:', error?.message ?? error)
-      })
-    }
-    while (pending.size > MAX_PENDING) {
-      const oldest = [...pending.values()].find(item => item.completed)
-      if (!oldest) break
-      pending.delete(oldest.requestId)
-    }
+    ensureCompletionFeed(record)
+    prunePending()
+    void saveLedger()
+    if (!record.observedByRelay && !record.notifiedRelay) void notifyRelayOnce(record)
     wakeCompletionWaiter(record.requestId)
     return record
   }
@@ -351,22 +420,156 @@ export function apply(ctx) {
     })
   }
 
+  const readTargetEvents = async sessionId => {
+    const log = await ctx.sessionQuery.readSession(sessionId)
+    return Array.isArray(log?.events) ? log.events : []
+  }
+
+  const isMissingTargetError = error => {
+    const code = typeof error?.code === 'string' ? error.code.toLowerCase() : ''
+    const message = typeof error?.message === 'string' ? error.message.toLowerCase() : ''
+    return /not[-_ ]?found|enoent/.test(code) || /not[-_ ]?found|enoent|不存在/.test(message)
+  }
+
   const checkPendingForSession = async sessionId => {
     const relevant = [...pending.values()].filter(record =>
       !record.completed && record.targetSessionId === sessionId)
     if (relevant.length === 0) return
     let events
     try {
-      const log = await ctx.sessionQuery.readSession(sessionId)
-      events = Array.isArray(log?.events) ? log.events : []
-    } catch {
+      events = await readTargetEvents(sessionId)
+    } catch (error) {
+      if (!isMissingTargetError(error)) return
+      for (const record of relevant) {
+        if (record.completed) continue
+        finishRecord(record, {
+          status: 'unknown', admitted: false, completed: true, reason: 'target-missing',
+          text: '（目标会话不存在或无法读取，无法确认该请求的结果）',
+        })
+      }
       return
     }
+    let stateChanged = false
     for (const record of relevant) {
+      if (record.completed) continue
       const analysis = analyzeRequest(events, record.requestId)
-      if (analysis.completed) finishRecord(record, analysis)
-      else if (analysis.admitted && record.status !== 'running') record.status = 'running'
+      if (analysis.completed) {
+        finishRecord(record, analysis)
+        continue
+      }
+      if (!analysis.found) continue
+      const nextStatus = analysis.status === 'running' || analysis.admitted === true ? 'running' : 'queued'
+      if (record.status !== nextStatus) {
+        record.status = nextStatus
+        stateChanged = true
+      }
+      if (analysis.admitted === true && record.admitted !== true) {
+        record.admitted = true
+        stateChanged = true
+      }
     }
+    if (stateChanged) void saveLedger()
+  }
+
+  const sessionChecks = new Map()
+  const scheduleSessionCheck = sessionId => {
+    const current = sessionChecks.get(sessionId)
+    if (current !== undefined) {
+      current.rerun = true
+      return
+    }
+    const state = { rerun: false }
+    state.promise = Promise.resolve().then(async () => {
+      do {
+        state.rerun = false
+        try {
+          await checkPendingForSession(sessionId)
+        } catch (error) {
+          console.error('[remote-relay] completion check failed:', error?.message ?? error)
+        }
+      } while (state.rerun && !stopped)
+    }).finally(() => { sessionChecks.delete(sessionId) })
+    sessionChecks.set(sessionId, state)
+  }
+
+  const trackedSession = sessionId => {
+    for (const record of pending.values()) {
+      if (!record.completed && record.targetSessionId === sessionId) return true
+    }
+    return false
+  }
+
+  const reconstructResultText = async record => {
+    try {
+      const events = await readTargetEvents(record.targetSessionId)
+      const analysis = analyzeRequest(events, record.requestId)
+      if (analysis.completed) return clip(analysis.text || '', MAX_RESULT_CHARS)
+    } catch { /* target unreadable: use the status-based fallback */ }
+    return fallbackTerminalText(record)
+  }
+
+  const recoverRecords = async () => {
+    prunePending()
+    for (const record of [...pending.values()]) {
+      if (stopped) break
+      if (!record.completed) {
+        let events
+        try {
+          events = await readTargetEvents(record.targetSessionId)
+        } catch (error) {
+          // Only a confirmed missing target is a terminal unknown outcome.
+          // A transient read/IO error during activation must stay pending so a
+          // later event or wait can still observe the real completion.
+          if (!isMissingTargetError(error)) continue
+          if (record.completed) continue
+          finishRecord(record, {
+            status: 'unknown', admitted: false, completed: true, reason: 'target-missing',
+            text: '（目标会话不存在或无法读取，无法确认该请求的结果）',
+          })
+          await notifyRelayOnce(record)
+          continue
+        }
+        if (record.completed) continue
+        const analysis = analyzeRequest(events, record.requestId)
+        if (analysis.completed) {
+          finishRecord(record, analysis)
+          await notifyRelayOnce(record)
+          continue
+        }
+        if (analysis.found) {
+          record.status = analysis.status === 'running' || analysis.admitted === true ? 'running' : 'queued'
+          record.admitted = record.admitted === true || analysis.admitted === true
+        } else {
+          finishRecord(record, {
+            status: 'unknown', admitted: false, completed: true, reason: 'not-found',
+            text: '（在目标会话日志中未找到该请求，无法确认投递或执行结果）',
+          })
+          await notifyRelayOnce(record)
+          continue
+        }
+      } else if ((record.resultText === undefined || record.resultText === '')
+          && (!feed.some(event => event.kind === 'completion' && event.requestId === record.requestId)
+            || (!record.observedByRelay && !record.notifiedRelay))) {
+        // Reconstruct only what recovery still needs to deliver; other
+        // terminal results are reconstructed lazily if relay_wait_session asks.
+        record.resultText = await reconstructResultText(record)
+      }
+      if (record.completed) {
+        const existing = feed.find(event => event.kind === 'completion' && event.requestId === record.requestId)
+        if (!record.notifiedCli) {
+          if (existing !== undefined) record.notifiedCli = true
+          else ensureCompletionFeed(record, record.resultText || fallbackTerminalText(record))
+        }
+        // A persisted notifiedCli survives feed-window eviction. Do not mint a
+        // new feed id and replay an already delivered notification after 200
+        // later events were retained.
+        if (!record.observedByRelay && !record.notifiedRelay) await notifyRelayOnce(record)
+      }
+    }
+    prunePending()
+    try { await saveLedger() } catch { /* saveLedger already reported the failure */ }
+    void saveFeed()
+    await store.flush()
   }
 
   const listTool = {
@@ -433,9 +636,17 @@ export function apply(ctx) {
       if (!target) throw safeError('目标会话不存在、已归档、是子代理，或当前不可用。', 'target-unavailable')
       const title = await titleOf(sessionId) || '（无标题）'
       const requestId = `relay-request-${randomUUID()}`
+      prunePending()
       if (pending.size >= MAX_PENDING) {
-        const oldestCompleted = [...pending.values()].find(item => item.completed)
-        if (oldestCompleted !== undefined) pending.delete(oldestCompleted.requestId)
+        let oldestCompleted = null
+        for (const item of pending.values()) {
+          if (!item.completed) continue
+          if (oldestCompleted === null
+              || (item.completedAt ?? item.createdAt ?? 0) < (oldestCompleted.completedAt ?? oldestCompleted.createdAt ?? 0)) {
+            oldestCompleted = item
+          }
+        }
+        if (oldestCompleted !== null) pending.delete(oldestCompleted.requestId)
         else throw safeError(`等待中的远程请求已达 ${MAX_PENDING} 条，请稍后再试。`, 'pending-limit')
       }
       const record = {
@@ -444,14 +655,30 @@ export function apply(ctx) {
         observedByRelay: false, notifiedCli: false, notifiedRelay: false,
       }
       pending.set(requestId, record)
+      // The ledger record is durable before the prompt can reach the target.
+      try {
+        await store.saveLedger([...pending.values()])
+      } catch (error) {
+        pending.delete(requestId)
+        console.error('[remote-relay] ledger write failed:', error?.message ?? error)
+        throw safeError('远程请求台账暂时无法写入，未投递到目标会话，请稍后再试。', 'ledger-unavailable')
+      }
       try {
         await prompt({
           requestId, sessionId, mode: 'queue',
           content: [{ type: 'text', text: message }],
         }, exec.signal)
       } catch (error) {
-        pending.delete(requestId)
         console.error('[remote-relay] send failed:', error?.message ?? error)
+        // The relay tool call itself observes this delivery failure, so no
+        // separate system notification prompt is scheduled for it.
+        record.observedByRelay = true
+        const reason = typeof error?.code === 'string' && error.code !== '' ? error.code : 'prompt-failed'
+        finishRecord(record, {
+          status: 'rejected', admitted: false, completed: true, reason,
+          text: '（目标会话未能接收该请求）',
+        })
+        try { await saveLedger() } catch { /* saveLedger already reported the failure */ }
         throw safeError('目标会话当前无法接收消息，请稍后再试。', 'target-rejected')
       }
       return { ok: true, sessionId, title, requestId, message: '已投递到目标会话，等待其下一次工作回合。' }
@@ -476,8 +703,9 @@ export function apply(ctx) {
         if (value.status === 'completed') {
           return [{ type: 'text', text: `《${value.title || value.sessionId}》已完成（requestId: ${value.requestId}）：\n${value.text}` }]
         }
-        if (value.status === 'failed') {
-          return [{ type: 'text', text: `《${value.title || value.sessionId}》未正常完成（${value.reason || 'unknown'}）：\n${value.text}` }]
+        if (['failed', 'cancelled', 'rejected', 'unknown'].includes(value.status)) {
+          const label = value.status === 'cancelled' ? '已取消' : '未正常完成'
+          return [{ type: 'text', text: `《${value.title || value.sessionId}》${label}（${value.reason || value.status}）：\n${value.text}` }]
         }
         return [{ type: 'text', text: `《${value.title || value.sessionId}》仍在${value.status === 'queued' ? '排队' : '运行'}中；可以稍后再用同一 requestId 查询，或等待系统完成通知。` }]
       },
@@ -490,24 +718,51 @@ export function apply(ctx) {
       const deadline = Date.now() + seconds * 1000
       while (true) {
         if (record.completed) {
-          record.observedByRelay = true
-          return { ok: record.status === 'completed', requestId, sessionId: record.targetSessionId, title: record.title, status: record.status, reason: record.reason || '', text: record.resultText || '' }
+          if (record.resultText === undefined || record.resultText === '') {
+            record.resultText = await reconstructResultText(record)
+          }
+          if (record.observedByRelay !== true) {
+            record.observedByRelay = true
+            void saveLedger()
+          }
+          await store.flush()
+          return waitPayload(record)
         }
-        let events = []
+        let events
         try {
-          const log = await ctx.sessionQuery.readSession(record.targetSessionId)
-          events = Array.isArray(log?.events) ? log.events : []
+          events = await readTargetEvents(record.targetSessionId)
         } catch (error) {
+          if (isMissingTargetError(error)) {
+            record.observedByRelay = true
+            finishRecord(record, {
+              status: 'unknown', admitted: false, completed: true, reason: 'target-missing',
+              text: '（目标会话不存在或无法读取，无法确认该请求的结果）',
+            })
+            try { await saveLedger() } catch { /* saveLedger already reported the failure */ }
+            return waitPayload(record)
+          }
           // A transient read failure waits for the next durable-event wakeup or the deadline.
           events = []
         }
+        if (record.completed) continue
         const analysis = analyzeRequest(events, requestId)
-        if (analysis.admitted) record.status = analysis.completed ? analysis.status : 'running'
         if (analysis.completed) {
           record.observedByRelay = true
-          record.admitted = true
+          if (analysis.admitted === true) record.admitted = true
           finishRecord(record, analysis)
-          return { ok: record.status === 'completed', requestId, sessionId: record.targetSessionId, title: record.title, status: record.status, reason: record.reason, text: record.resultText }
+          try { await saveLedger() } catch { /* saveLedger already reported the failure */ }
+          return waitPayload(record)
+        }
+        if (analysis.found) {
+          const nextStatus = analysis.status === 'running' || analysis.admitted === true ? 'running' : 'queued'
+          if (record.status !== nextStatus) {
+            record.status = nextStatus
+            void saveLedger()
+          }
+          if (analysis.admitted === true && record.admitted !== true) {
+            record.admitted = true
+            void saveLedger()
+          }
         }
         if (Date.now() >= deadline) break
         await waitForCompletion(record, deadline - Date.now(), exec.signal)
@@ -516,6 +771,15 @@ export function apply(ctx) {
       return { ok: false, requestId, sessionId: record.targetSessionId, title: record.title, status: record.status === 'running' ? 'running' : 'queued', reason: '', text: '' }
     },
   }
+  const waitPayload = record => ({
+    ok: record.status === 'completed',
+    requestId: record.requestId,
+    sessionId: record.targetSessionId,
+    title: record.title,
+    status: record.status,
+    reason: record.reason || '',
+    text: record.resultText || '',
+  })
   const relayTools = [listTool, sendTool, waitTool]
 
   const createRelayToolRoot = tools => {
@@ -597,19 +861,18 @@ export function apply(ctx) {
     if (live) installRelayAgent(live)
   }
 
+  const CHECK_EVENT_TYPES = new Set([
+    'turn/start', 'turn/end', 'step/start', 'user/message',
+    'agent/inbox/spliced', 'agent/inbox/claimed', 'agent/inbox/discarded',
+  ])
   ctx.effect(() => ctx.on('session/event', (session, event) => {
-    if (!session || !event) return
+    if (!session || !event || stopped) return
     if (relaySessionId && session.id === relaySessionId && event.type === 'assistant/message') {
       const text = contentText(event.data?.message?.content).trim()
       if (text !== '') pushFeed({ kind: 'assistant', text: clip(text, FEED_TEXT_CHARS) })
     }
-    if (event.type === 'turn/end' && pending.size > 0) {
-      const sessionId = session.id
-      queueMicrotask(() => {
-        void checkPendingForSession(sessionId).catch(error => {
-          console.error('[remote-relay] completion check failed:', error?.message ?? error)
-        })
-      })
+    if (CHECK_EVENT_TYPES.has(event.type) && pending.size > 0 && trackedSession(session.id)) {
+      scheduleSessionCheck(session.id)
     }
   }), 'remote-relay: session events')
 
@@ -628,8 +891,18 @@ export function apply(ctx) {
         relaySessionId: relaySessionId || null,
         launcherPath: launcherPath(),
       }
+      const hasEpoch = url.searchParams.has('epoch')
+      const clientEpoch = hasEpoch ? (url.searchParams.get('epoch') ?? '') : undefined
+      if (hasEpoch && clientEpoch.length > 128) {
+        sendFailure(res, STATUS_BY_CODE.badRequest, 'bad-epoch', 'epoch is too long.')
+        return
+      }
       if (url.searchParams.get('status') === '1') {
-        sendJson(res, 200, { ...base, cursor: feedSeq })
+        sendJson(res, 200, {
+          ...base,
+          cursor: feedSeq,
+          oldestEventId: feed.length > 0 ? feed[0].id : feedSeq + 1,
+        })
         return
       }
       const rawAfter = url.searchParams.get('after')
@@ -641,18 +914,9 @@ export function apply(ctx) {
           return
         }
       }
-      const oldestEventId = feed.length > 0 ? feed[0].id : feedSeq + 1
-      let reset = false
-      if (after > feedSeq || (after > 0 && after < oldestEventId - 1)) {
-        after = 0
-        reset = true
-      }
       sendJson(res, 200, {
         ...base,
-        cursor: feedSeq,
-        oldestEventId,
-        reset,
-        events: feed.filter(event => event.id > after),
+        ...feedHandshake(feedView(), clientEpoch, after),
       })
     },
   }, { label: 'remote-relay: local UI feed' })
@@ -673,14 +937,41 @@ export function apply(ctx) {
       if (current?.token === bridge?.token) unlinkSync(paths.endpoint)
     } catch { /* already absent or replaced */ }
     await closingBridge
+    await Promise.allSettled([...sessionChecks.values()].map(state => state.promise))
+    await Promise.allSettled([...notifyInFlight.values()])
+    await store.flush()
   }, 'remote-relay: teardown')
 
   const boot = async () => {
+    const loaded = await store.load()
+    if (stopped) return
+    for (const record of loaded.records) {
+      if (!pending.has(record.requestId)) pending.set(record.requestId, record)
+    }
+    for (const item of loaded.events) feed.push(item)
+    feedSeq = Math.max(loaded.cursor, feedSeq)
+    if (feed.length > MAX_FEED_ITEMS) feed.splice(0, feed.length - MAX_FEED_ITEMS)
+    await recoverRecords()
+    if (stopped) {
+      await store.flush()
+      return
+    }
     const started = await startBridge({
-      async getStatus() {
+      async getStatus(handshake) {
         markCliSeen()
         const sessionId = await ensureRelaySession()
-        return { relaySessionId: sessionId, cursor: feedSeq }
+        if (handshake && (handshake.epoch !== undefined || handshake.after !== undefined)) {
+          return {
+            relaySessionId: sessionId,
+            ...feedHandshake(feedView(), handshake.epoch, handshake.after ?? 0),
+          }
+        }
+        return {
+          relaySessionId: sessionId,
+          epoch: relayEpoch,
+          cursor: feedSeq,
+          oldestEventId: feed.length > 0 ? feed[0].id : feedSeq + 1,
+        }
       },
       async sendMessage(text) {
         markCliSeen()
@@ -694,9 +985,9 @@ export function apply(ctx) {
         pushFeed({ kind: 'user', text: clip(text, FEED_TEXT_CHARS) })
         return { requestId, sessionId }
       },
-      async getUpdates(after) {
+      async getUpdates(handshake = {}) {
         markCliSeen()
-        return { events: feed.filter(item => item.id > after), cursor: feedSeq }
+        return feedHandshake(feedView(), handshake.epoch, handshake.after ?? 0)
       },
     })
     if (stopped) {

@@ -10,8 +10,12 @@
  */
 import { registerSecureRoute, readJsonBody, sendJson, sendRequestBodyFailure, STATUS_BY_CODE } from '../../shared/http.js'
 import { MODULES } from '../../shared/modules.js'
-import { dshVersionStatus } from '../../shared/compat.js'
+import { dshHome, dshVersionStatus } from '../../shared/compat.js'
 import { RECOMMENDED_DSH_VERSION } from '../../shared/catalog.js'
+import { MAX_HISTORY, MAX_REMINDERS, createUpdateStateStore } from './update-state.js'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const inject = ['webServer', 'pluginManager', 'settings', 'configEditor', 'profileContext']
 
@@ -33,14 +37,6 @@ const BUNDLE_ID = 'ck-plugin-suite'
 const SETTINGS_NS = 'ck-control'
 const REMINDED_KEY = 'remindedVersions'
 const CHECK_TIMEOUT_MS = 8000
-
-/**
- * Versions whose reminder write was started in this process. Writing the
- * ck-control config field restarts the plugin (the field is an ordinary, not
- * volatile, config field), so an in-memory copy must survive that restart to
- * keep "once per version" true even if a fresh descriptor is momentarily stale.
- */
-const PERSISTED_HERE = new Set()
 
 function configEditorOf(ctx) {
   const editor = ctx.configEditor
@@ -80,37 +76,68 @@ function isNewer(latest, current) {
   return false
 }
 
+function releaseEntry(item, { requireStable = true } = {}) {
+  if (item === null || typeof item !== 'object' || Array.isArray(item)) return undefined
+  const version = String(item.version ?? '')
+  if (requireStable && semverParts(version) === null) return undefined
+  if (!requireStable && version.trim() === '') return undefined
+  const source = item.source
+  if (source?.type !== 'git' || source.url !== REPO_URL || !/^[0-9a-f]{40}$/u.test(source.commit ?? '')) return undefined
+  return {
+    version,
+    commit: source.commit,
+    spec: `git+${REPO_URL}#${source.commit}`,
+    recommendedDsh: typeof item.recommendedDsh === 'string'
+      ? item.recommendedDsh
+      : typeof item.engines?.dsh === 'string' ? item.engines.dsh : null,
+  }
+}
+
 /**
  * Validate the remote index. DSH version metadata is a recommendation shown
- * in the panel, never a filter: every valid newer release is offered.
+ * in the panel, never a filter. Yanked releases have been moved out of
+ * `versions`; old clients cannot select them, while this client also shows a
+ * warning when the installed version is listed in `yanked`.
  */
-function readLatest(text) {
+export function readLatest(text) {
   const index = JSON.parse(text)
   if (index?.format !== 1 || !Array.isArray(index.plugins)) throw new Error('invalid index format')
   const plugin = index.plugins.find(item => item?.name === BUNDLE_NAME)
   if (plugin === undefined || !Array.isArray(plugin.versions)) throw new Error('bundle entry missing')
-  let best
+  if (plugin.yanked !== undefined && !Array.isArray(plugin.yanked)) throw new Error('invalid yanked list')
+  const active = []
+  const yanked = []
+  const seen = new Set()
   for (const item of plugin.versions) {
-    if (semverParts(item?.version) === null) continue
-    const source = item.source
-    if (source?.type !== 'git' || source.url !== REPO_URL || !/^[0-9a-f]{40}$/u.test(source.commit ?? '')) continue
-    const entry = {
-      version: item.version,
-      commit: source.commit,
-      spec: `git+${REPO_URL}#${source.commit}`,
-      recommendedDsh: typeof item.recommendedDsh === 'string'
-        ? item.recommendedDsh
-        : typeof item.engines?.dsh === 'string' ? item.engines.dsh : null,
-    }
-    if (best === undefined || isNewer(item.version, best.version)) {
-      best = entry
-    }
+    const entry = releaseEntry(item)
+    if (entry === undefined) throw new Error('invalid active release entry')
+    if (seen.has(entry.version)) throw new Error('duplicate release version')
+    seen.add(entry.version)
+    active.push(entry)
   }
-  return { best: best ?? null }
+  for (const item of plugin.yanked ?? []) {
+    const entry = releaseEntry(item, { requireStable: false })
+    if (entry === undefined) throw new Error('invalid yanked release entry')
+    if (seen.has(entry.version)) throw new Error('release appears in both active and yanked lists')
+    seen.add(entry.version)
+    yanked.push({
+      ...entry,
+      yankedAt: typeof item.yankedAt === 'string' ? item.yankedAt : null,
+      reason: typeof item.reason === 'string' ? item.reason : '',
+      replacedBy: typeof item.replacedBy === 'string' ? item.replacedBy : null,
+    })
+  }
+  let best = null
+  for (const entry of active) {
+    if (best === null || isNewer(entry.version, best.version)) best = entry
+  }
+  return { best, active, yanked }
 }
 
 function errorCode(error) {
   if (error?.name === 'AbortError') return 'timeout'
+  if (error?.code === 'update-state-corrupt' || error?.code === 'store-corrupt') return 'state_corrupt'
+  if (error?.code === 'store-locked' || error?.code === 'store-conflict') return 'state_busy'
   if (Number.isInteger(error?.status)) return `http_${error.status}`
   if (error instanceof TypeError) return 'network'
   return 'invalid_index'
@@ -158,12 +185,8 @@ function reminderList(values) {
     : []
 }
 
-/**
- * Versions already shown to the user. The durable source is our own profile
- * config entry, edited through configEditor; the settings form fallback only
- * serves older runtimes (and mock tests) that expose a ck-control form.
- */
-function readReminders(ctx) {
+/** Legacy reminders in profile config/settings; merged when state is first read. */
+function readLegacyReminders(ctx) {
   const found = new Set(reminderList(ownConfig(ctx)))
   try {
     for (const row of ctx.settings?.describe?.() ?? []) {
@@ -174,45 +197,7 @@ function readReminders(ctx) {
   } catch {
     // The panel still works without the settings service.
   }
-  for (const version of PERSISTED_HERE) found.add(version)
   return found
-}
-
-async function persistReminder(ctx, version) {
-  if (PERSISTED_HERE.has(version)) return true
-  const editor = configEditorOf(ctx)
-  const entry = ctx.fiber?.entry
-  if (editor !== undefined && entry !== undefined) {
-    // Mark before the write: editing an ordinary config field restarts this
-    // plugin, and the new activation must not advertise the same version again.
-    PERSISTED_HERE.add(version)
-    try {
-      await editor.edit(entry, current => {
-        const values = current !== null && typeof current === 'object' && !Array.isArray(current) ? current : {}
-        const list = reminderList(values)
-        if (list.includes(version)) return current
-        return { ...values, [REMINDED_KEY]: [...list, version].slice(-20) }
-      })
-      return true
-    } catch (error) {
-      PERSISTED_HERE.delete(version)
-      throw error
-    }
-  }
-  // Legacy fallback for runtimes that only expose a settings form here.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const row = (ctx.settings?.describe?.() ?? []).find(item => item?.ns === SETTINGS_NS)
-    if (row === undefined) return false
-    const list = reminderList(row.value)
-    if (list.includes(version)) return true
-    try {
-      await ctx.settings.update(SETTINGS_NS, { [REMINDED_KEY]: [...list, version].slice(-20) }, row.revision)
-      return true
-    } catch (error) {
-      if (!isSettingsConflict(error) || attempt === 1) throw error
-    }
-  }
-  return false
 }
 
 /** Only publicMessage may reach the browser; the original error is logged. */
@@ -311,8 +296,10 @@ function validateOption(option, value) {
 }
 
 export function apply(ctx) {
+  const stateStore = createUpdateStateStore()
   const state = {
     current: null,
+    currentSource: '',
     latest: null,
     lastCheckAt: null,
     error: null,
@@ -321,6 +308,45 @@ export function apply(ctx) {
     inFlight: null,
     checked: false,
     reminded: new Set(),
+    active: [],
+    yanked: [],
+    yankedCurrent: null,
+    history: [],
+  }
+
+  function commitFromSource(source) {
+    const match = /#([0-9a-f]{40})$/u.exec(String(source ?? ''))
+    return match?.[1]
+  }
+
+  function rollbackCandidate() {
+    if (state.current === null || state.sourceKind !== 'git') return null
+    const candidates = new Map()
+    for (const entry of state.active) {
+      if (isNewer(state.current, entry.version)) {
+        candidates.set(entry.version, { version: entry.version, commit: entry.commit, spec: entry.spec })
+      }
+    }
+    for (const entry of state.history) {
+      const commit = commitFromSource(entry.source)
+      if (commit === undefined || !isNewer(state.current, entry.version)) continue
+      candidates.set(entry.version, { version: entry.version, commit, spec: `git+${REPO_URL}#${commit}` })
+    }
+    let best = null
+    for (const candidate of candidates.values()) {
+      if (best === null || isNewer(candidate.version, best.version)) best = candidate
+    }
+    if (best === null) return null
+    const profile = typeof ctx.profileContext?.name === 'string' ? ctx.profileContext.name : ''
+    const safeProfile = /^[A-Za-z0-9._-]+$/u.test(profile) ? profile : '<profile>'
+    const command = `dsh plugin --profile ${safeProfile} add ${best.spec}`
+    let prepareCommand = null
+    if (isNewer('0.8.0', best.version)
+      && existsSync(join(dshHome(), 'ck-plugin-suite', 'memory.json'))) {
+      const exporter = fileURLToPath(new URL('../../scripts/export-legacy-memory.mjs', import.meta.url))
+      prepareCommand = `node "${exporter}" --dsh-home "${dshHome()}"`
+    }
+    return { ...best, profile: safeProfile, command, prepareCommand }
   }
 
   function updateStatus() {
@@ -337,6 +363,13 @@ export function apply(ctx) {
       dshVersion: dsh.current,
       recommendedDshVersion: dsh.recommended,
       dshMatchesRecommendation: dsh.matchesRecommended,
+      yankedCurrent: state.yankedCurrent === null ? null : {
+        version: state.yankedCurrent.version,
+        reason: state.yankedCurrent.reason,
+        yankedAt: state.yankedCurrent.yankedAt,
+        replacedBy: state.yankedCurrent.replacedBy,
+      },
+      rollback: rollbackCandidate(),
     }
   }
 
@@ -345,10 +378,32 @@ export function apply(ctx) {
     const bundle = bundles.find(item => item?.name === BUNDLE_NAME)
     state.current = typeof bundle?.version === 'string' ? bundle.version : null
     const source = typeof bundle?.source === 'string' ? bundle.source : ''
+    state.currentSource = source
     state.updatable = bundle?.update === 'git'
     state.sourceKind = source.startsWith('link:') || source.startsWith('file:')
       ? 'link'
       : state.updatable ? 'git' : 'unknown'
+    state.yankedCurrent = state.yanked.find(item => item.version === state.current) ?? null
+  }
+
+  function appendHistory(history, previous) {
+    if (typeof previous?.version !== 'string' || typeof previous?.source !== 'string') return history
+    const withoutDuplicate = history.filter(item => item.version !== previous.version)
+    return [...withoutDuplicate, { version: previous.version, source: previous.source, recordedAt: new Date().toISOString() }]
+      .slice(-MAX_HISTORY)
+  }
+
+  async function reconcileSavedState() {
+    if (state.current === null) return
+    await stateStore.update(saved => {
+      const pending = saved.pendingUpdate
+      if (pending === null) return saved
+      if (state.current === pending.toVersion) {
+        return { ...saved, history: appendHistory(saved.history, pending.from), pendingUpdate: null }
+      }
+      if (state.current === pending.from.version) return { ...saved, pendingUpdate: null }
+      return { ...saved, pendingUpdate: null }
+    })
   }
 
   /**
@@ -367,20 +422,27 @@ export function apply(ctx) {
     }
     const task = (async () => {
       try {
-        state.reminded = readReminders(ctx)
         await refreshInstalled()
+        await reconcileSavedState()
+        const saved = await stateStore.read()
+        state.reminded = readLegacyReminders(ctx)
+        for (const version of saved.remindedVersions) state.reminded.add(version)
+        state.history = saved.history
         const found = await fetchLatestIndex()
-        const candidate = found.best !== null && isNewer(found.best.version, state.current) ? found.best : null
-        // Availability and reminder delivery are separate concerns. Persisting
-        // `remindedVersions` may restart this plugin, and a new activation must
-        // still reconstruct `latest` from the index rather than turn an
-        // already-reminded candidate into "no update available".
+        state.active = found.active
+        state.yanked = found.yanked
+        state.yankedCurrent = found.yanked.find(item => item.version === state.current) ?? null
+        const candidate = found.best !== null && state.current !== null && isNewer(found.best.version, state.current)
+          ? found.best : null
         state.latest = candidate
         if (candidate !== null && !state.reminded.has(candidate.version)) {
           try {
-            const persisted = await persistReminder(ctx, candidate.version)
+            const savedNext = await stateStore.update(current => ({
+              ...current,
+              remindedVersions: [...new Set([...current.remindedVersions, candidate.version])].slice(-MAX_REMINDERS),
+            }))
+            state.history = savedNext.history
             state.reminded.add(candidate.version)
-            if (!persisted) console.warn('[ck-control] update reminder stays in memory for this activation')
           } catch (error) {
             console.warn('[ck-control] could not persist the update reminder:', error?.code ?? 'internal')
           }
@@ -409,6 +471,19 @@ export function apply(ctx) {
         : '当前安装来源不支持一键更新。请先用 GitHub 固定版本重新安装。')
     }
     if (state.latest === null) throw publicError('没有可用的已提醒更新。')
+    if (state.yanked.some(item => item.version === state.latest.version)) {
+      throw publicError('该版本已被撤回，不能安装。')
+    }
+    const previous = { version: state.current, source: state.currentSource }
+    await stateStore.update(saved => ({
+      ...saved,
+      pendingUpdate: {
+        from: previous,
+        toVersion: state.latest.version,
+        toCommit: state.latest.commit,
+        startedAt: new Date().toISOString(),
+      },
+    }))
     const result = await ctx.pluginManager.updateBundle(BUNDLE_NAME, state.latest.version, {
       spec: state.latest.spec,
     })
@@ -421,6 +496,16 @@ export function apply(ctx) {
       // panel cannot offer the same version twice, and re-read what is
       // installed. A restart-required result stays explained by the notice.
       try {
+        const saved = await stateStore.update(current => ({
+          ...current,
+          history: appendHistory(current.history, previous),
+          pendingUpdate: null,
+        }))
+        state.history = saved.history
+      } catch (error) {
+        console.warn('[ck-control] could not persist update history:', error?.code ?? 'internal')
+      }
+      try {
         await refreshInstalled()
       } catch (error) {
         console.warn('[ck-control] could not refresh the installed bundle after update:', error?.code ?? 'internal')
@@ -430,6 +515,11 @@ export function apply(ctx) {
       const code = typeof change?.error?.code === 'string' ? `（${change.error.code}）` : ''
       if (result?.restore !== undefined && result.restore.application !== 'applied' && result.restore.application !== 'restart-required') {
         throw publicError('插件包更新失败，旧版本也未能恢复。请查看 DSH 插件页的状态。')
+      }
+      try {
+        await stateStore.update(current => ({ ...current, pendingUpdate: null }))
+      } catch (error) {
+        console.warn('[ck-control] could not clear pending update state:', error?.code ?? 'internal')
       }
       throw publicError(`插件包更新未生效${code}，请重试。`)
     }

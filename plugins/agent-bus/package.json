@@ -1,6 +1,6 @@
 {
   "name": "@local/agent-bus",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "本机 Agent 命令行广播总线：启用时安装 agent-bus 命令包装，停用或卸载时移除。",

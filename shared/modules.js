@@ -29,13 +29,13 @@ export const MODULES = Object.freeze([
   {
     id: 'skills-manager',
     name: '技能管理',
-    description: '卡片式浏览、启用或停用、打开本地技能，并管理自定义技能根目录。',
+    description: '按全局或当前工作区浏览技能，分别设置模型自动调用与用户手动调用；随包技能的选择保存在用户覆盖表，跨更新保留。',
     options: [],
   },
   {
     id: 'skill-pack',
     name: '仓库技能包',
-    description: '把本仓库 skills/ 目录注册成技能：分组技能与 329 个叶子技能随包走，git pull 即更新。',
+    description: '把本仓库 skills/ 目录注册成技能：分组技能与 329 个叶子技能随包走，git pull 即更新，并合并用户在覆盖表中的调用选择。',
     options: [],
   },
   {
@@ -53,26 +53,26 @@ export const MODULES = Object.freeze([
   {
     id: 'session-summary',
     name: '会话摘要',
-    description: '从本地会话日志生成结构化摘要，并保存可恢复的交接 Markdown。',
+    description: '从当前有效会话生成确定性的交接摘要，可在会话头部菜单复制或保存带时间戳的快照。',
     options: [],
   },
   {
     id: 'session-export',
     name: '导出会话',
-    description: '会话头部的「导出会话」按钮：把可见正文与状态、已编辑文件摘要导出为 Markdown 或长图到剪贴板。',
+    description: '会话头部「导出会话」菜单：复制正文 Markdown、Canvas 长图或交接摘要，保存交接文件快照到受管目录。',
     options: [],
   },
   {
     id: 'agent-memory',
     name: '智能体记忆',
-    description: '在 DSH 用户目录的 AGENTS.md 受管块中保存长期记忆；提供 memory 工具和面板管理。',
+    description: '长期记忆保存在独立 memory.json，只对合规主 Agent 以其作用域的 system prompt 段落注入；关闭即停止注入，重启保留记录。',
     editor: 'agent-memory',
     options: [],
   },
   {
     id: 'remote-relay',
     name: '远程中转',
-    description: '通过 UU远程终端里的 dsh-remote CLI 与本机 DSH 对话；侧栏有常驻入口与连接状态点，可只读查看终端交流；远程中转助理可调度所有非归档工作会话并接收完成通知。',
+    description: '通过 UU远程终端里的 dsh-remote CLI 与本机 DSH 对话；侧栏可只读查看终端交流；请求台账、完成通知与续读游标跨重载恢复，助理可调度非归档工作会话。',
     options: [],
   },
   {
@@ -84,7 +84,7 @@ export const MODULES = Object.freeze([
   {
     id: 'terminal-cli',
     name: '命令行模式',
-    description: 'dsh-tui 在终端操作与桌面端共用的会话、模型、权限和 MCP；一端打开会话时另一端实时禁用，可交互或 exec JSON 运行。',
+    description: 'dsh-tui 在终端操作与桌面端共用的会话、模型、权限和 MCP；交互打开显式接管，exec 默认不抢占并只返回自己的排队请求，可交互或 exec JSON 运行。',
     options: [],
   },
   {

@@ -16,8 +16,9 @@ export const UNKNOWN_MODEL = 'unknown'
 // Must not collide with @deepseek-ai/dsh-token-meter's `tokenUsage` projection:
 // sessionProjections refuses to share one key at two stateVersions.
 export const PROJECTION_KEY = 'localTokenUsage'
-// v2: retry slots + cacheWriteTokens changed the fold semantics.
-export const PROJECTION_VERSION = 2
+// v3: request-source attribution + unattributed attempt accounting. v2
+// persisted projection states lack the source tracker and must be rebuilt.
+export const PROJECTION_VERSION = 3
 export const RETRY_EVENT = 'llm/retry-started'
 
 export const SURFACE_TYPES = new Set([
@@ -97,25 +98,99 @@ export function totalOf(sums) {
   return sums.m + sums.h + sums.o + sums.cw
 }
 
-export function providerOfEvent(event) {
+/** Source fields carried by an event's own message, if any. */
+export function eventSource(event) {
   const data = event && event.data
-  if (!data || typeof data !== 'object') return UNKNOWN_SOURCE
+  if (!data || typeof data !== 'object') return {}
   const message = data.message && typeof data.message === 'object' ? data.message : null
   const source = message && message.source && typeof message.source === 'object' ? message.source : null
-  if (!source) return UNKNOWN_SOURCE
+  if (!source) return {}
   const replay = source.replayState && source.replayState.response
-  return textOf(source.provider) || textOf(replay && replay.provider) || UNKNOWN_SOURCE
+  return {
+    provider: textOf(source.provider) || textOf(replay && replay.provider),
+    model: textOf(source.model) || textOf(replay && replay.model)
+      || textOf(replay && replay.responseModel),
+  }
+}
+
+export function providerOfEvent(event) {
+  return eventSource(event).provider || UNKNOWN_SOURCE
 }
 
 export function modelOfEvent(event) {
+  return eventSource(event).model || UNKNOWN_MODEL
+}
+
+function normalizedSource(provider, model) {
+  const nextProvider = textOf(provider)
+  const nextModel = textOf(model)
+  if (nextProvider === undefined && nextModel === undefined) return null
+  return {
+    ...(nextProvider === undefined ? {} : { provider: nextProvider }),
+    ...(nextModel === undefined ? {} : { model: nextModel }),
+  }
+}
+
+function slotOf(event) {
   const data = event && event.data
-  if (!data || typeof data !== 'object') return UNKNOWN_MODEL
-  const message = data.message && typeof data.message === 'object' ? data.message : null
-  const source = message && message.source && typeof message.source === 'object' ? message.source : null
-  if (!source) return UNKNOWN_MODEL
-  const replay = source.replayState && source.replayState.response
-  return textOf(source.model) || textOf(replay && replay.model)
-    || textOf(replay && replay.responseModel) || UNKNOWN_MODEL
+  return `${data?.turn ?? ''}\u0000${data?.step ?? ''}`
+}
+
+function createAttribution() {
+  return { active: null, lastMessage: null, pending: [], nextPendingId: 1, unattributedAttempts: 0 }
+}
+
+function sameSource(left, right) {
+  return Boolean(left && right && left.provider === right.provider && left.model === right.model)
+}
+
+/** Evidence that can establish the request source, without per-request guesses. */
+function updateAttributionEvidence(attr, event, endpointKeyOf) {
+  const type = event && event.type
+  if (type === 'request/header') {
+    const config = event.data?.header?.config
+    const source = normalizedSource(config?.provider, config?.model)
+    if (source && !sameSource(attr.active, source)) attr.active = source
+    return
+  }
+  if (type === 'model/selection') {
+    const source = normalizedSource(event.data?.provider, event.data?.model)
+    if (source && !sameSource(attr.active, source)) attr.active = source
+    return
+  }
+  if (type === 'assistant/message') {
+    const source = normalizedSource(eventSource(event).provider, eventSource(event).model)
+    if (!source) return
+    attr.lastMessage = { slot: slotOf(event), ...source }
+  }
+}
+
+function resolvedUsageSource(attr, event) {
+  const own = normalizedSource(eventSource(event).provider, eventSource(event).model)
+  if (own && own.provider && own.model) return own
+  const slot = slotOf(event)
+  const fromMessage = attr.lastMessage && attr.lastMessage.slot === slot
+    ? normalizedSource(attr.lastMessage.provider, attr.lastMessage.model)
+    : null
+  const active = normalizedSource(attr.active?.provider, attr.active?.model)
+  // A message from this same turn/step is the closest durable evidence;
+  // otherwise the latest request header / model selection is the active
+  // request source. Partial evidence is filled field by field.
+  return {
+    ...(active || {}),
+    ...(fromMessage || {}),
+    ...(own || {}),
+  }
+}
+
+function sourceKey(event, source, endpointKeyOf) {
+  const provider = source.provider || UNKNOWN_SOURCE
+  const model = source.model || UNKNOWN_MODEL
+  return `${dayKeyOf(event.time)}${SEP}${endpointKeyOf(provider)}${SEP}${model}`
+}
+
+function isCompleteSource(source) {
+  return Boolean(source && source.provider && source.model)
 }
 
 function charsOfBlocks(blocks) {
@@ -209,10 +284,6 @@ function adjust(sums, buckets, sign, ic, oc) {
   return sums
 }
 
-function keyOfEvent(event, endpointKeyOf) {
-  return `${dayKeyOf(event.time)}${SEP}${endpointKeyOf(providerOfEvent(event))}${SEP}${modelOfEvent(event)}`
-}
-
 function sumsFor(days, key) {
   let sums = days.get(key)
   if (!sums) {
@@ -222,39 +293,131 @@ function sumsFor(days, key) {
   return sums
 }
 
+function cloneAttribution(attr) {
+  const source = attr || createAttribution()
+  return {
+    active: source.active ? { ...source.active } : null,
+    lastMessage: source.lastMessage ? { ...source.lastMessage } : null,
+    pending: (source.pending || []).map(record => ({ ...record, buckets: { ...record.buckets } })),
+    nextPendingId: source.nextPendingId || 1,
+    unattributedAttempts: source.unattributedAttempts || 0,
+  }
+}
+
+function removePending(attr, id) {
+  const index = attr.pending.findIndex(record => record.id === id)
+  if (index < 0) return
+  attr.pending.splice(index, 1)
+  attr.unattributedAttempts = Math.max(0, attr.unattributedAttempts - 1)
+}
+
+function subtractFrom(days, key, buckets, ic, oc) {
+  const sums = sumsFor(days, key)
+  adjust(sums, buckets, -1, ic, oc)
+  if (totalOf(sums) === 0 && sums.n === 0 && sums.ic === 0 && sums.oc === 0) days.delete(key)
+}
+
+/**
+ * A failed attempt may arrive before the final assistant/message carrying the
+ * real source for the same (turn, step). When such a message appears, move
+ * only the attempts that had no evidence of their own to the newly known
+ * provider/model. Buckets already backed by a request header or selection are
+ * left untouched.
+ */
+function reattributePending(days, attr, evidence, slot, endpointKeyOf, excludeId) {
+  for (let index = 0; index < attr.pending.length; index += 1) {
+    const record = attr.pending[index]
+    if (record.slot !== slot || record.id === excludeId) continue
+    const provider = record.provider || evidence.provider
+    const model = record.model || evidence.model
+    if (provider === record.provider && model === record.model) continue
+    const nextKey = sourceKey({ time: record.time }, { provider, model }, endpointKeyOf)
+    if (nextKey !== record.key) {
+      subtractFrom(days, record.key, record.buckets, record.ic, record.oc)
+      adjust(sumsFor(days, nextKey), record.buckets, 1, record.ic, record.oc)
+    }
+    if (provider && model) {
+      attr.pending.splice(index, 1)
+      index -= 1
+      attr.unattributedAttempts = Math.max(0, attr.unattributedAttempts - 1)
+    } else {
+      attr.pending[index] = { ...record, provider, model, key: nextKey }
+    }
+  }
+}
+
+/**
+ * Shared mutable step used by both folds. `days` is always a Map here;
+ * the projection converts its plain object to a Map for this call and back.
+ * Surfaces are advanced by callers after usage is measured at call time.
+ */
+function applyMutableUsage(days, surface, event, countUsage, endpointKeyOf, last, attr) {
+  let counted = false
+  let nextLast = last
+  if (!event) return { counted, last: nextLast }
+  updateAttributionEvidence(attr, event)
+  if (countUsage && event.type === RETRY_EVENT && nextLast
+    && nextLast.turn === event.data?.turn && nextLast.step === event.data?.step) {
+    nextLast = null
+  }
+  if (event.type === 'assistant/message') {
+    const evidence = normalizedSource(eventSource(event).provider, eventSource(event).model)
+    if (evidence) {
+      reattributePending(days, attr, evidence, slotOf(event), endpointKeyOf, nextLast?.pendingId)
+    }
+  }
+  const usage = usageOfEvent(event)
+  if (!countUsage || !usage) return { counted, last: nextLast }
+
+  const buckets = bucketsOf(usage)
+  const turn = event.data && event.data.turn
+  const step = event.data && event.data.step
+  const source = resolvedUsageSource(attr, event)
+  const key = sourceKey(event, source, endpointKeyOf)
+  const sameSlot = nextLast && nextLast.turn === turn && nextLast.step === step
+  if (!(sameSlot && sameBuckets(nextLast.buckets, buckets) && nextLast.key === key)) {
+    if (sameSlot) {
+      subtractFrom(days, nextLast.key, nextLast.buckets, nextLast.ic, nextLast.oc)
+      if (nextLast.pendingId !== undefined) removePending(attr, nextLast.pendingId)
+    }
+    const ic = surface.chars
+    const oc = charsOfEvent(event)
+    adjust(sumsFor(days, key), buckets, 1, ic, oc)
+    nextLast = { turn, step, buckets, key, ic, oc }
+    if (!isCompleteSource(source)) {
+      const record = {
+        id: attr.nextPendingId,
+        slot: slotOf(event),
+        turn,
+        step,
+        time: event.time,
+        key,
+        buckets: { ...buckets },
+        ic,
+        oc,
+        provider: source.provider,
+        model: source.model,
+      }
+      attr.nextPendingId += 1
+      attr.pending.push(record)
+      attr.unattributedAttempts += 1
+      nextLast.pendingId = record.id
+    }
+    counted = true
+  }
+  return { counted, last: nextLast }
+}
+
 /**
  * 把一个已解码事件折进 Map 形式的 day 桶，返回本次是否计入 usage 以及新的替换槽。
  * last 为同一 (turn, step) 的上一份 usage；llm/retry-started 会关闭它。
+ * 独立调用只做单事件折叠；跨事件的来源跟踪由 foldEvents / 投影持有。
  */
 export function foldEvent(days, surface, event, countUsage, endpointKeyOf = provider => provider, last = null) {
-  let counted = false
-  let nextLast = last
-  if (countUsage && event) {
-    if (event.type === RETRY_EVENT && nextLast
-      && nextLast.turn === event.data?.turn && nextLast.step === event.data?.step) {
-      nextLast = null
-    }
-    const usage = usageOfEvent(event)
-    if (usage) {
-      const buckets = bucketsOf(usage)
-      const turn = event.data && event.data.turn
-      const step = event.data && event.data.step
-      const sameSlot = nextLast && nextLast.turn === turn && nextLast.step === step
-      if (!(sameSlot && sameBuckets(nextLast.buckets, buckets))) {
-        if (sameSlot) {
-          adjust(sumsFor(days, nextLast.key), nextLast.buckets, -1, nextLast.ic, nextLast.oc)
-        }
-        const key = keyOfEvent(event, endpointKeyOf)
-        const ic = surface.chars
-        const oc = charsOfEvent(event)
-        adjust(sumsFor(days, key), buckets, 1, ic, oc)
-        nextLast = { turn, step, buckets, key, ic, oc }
-        counted = true
-      }
-    }
-  }
+  const attr = createAttribution()
+  const result = applyMutableUsage(days, surface, event, countUsage, endpointKeyOf, last, attr)
   if (event && SURFACE_TYPES.has(event.type)) applySurfaceNode(surface, event)
-  return { counted, last: nextLast }
+  return { counted: result.counted, last: result.last, unattributedAttempts: attr.unattributedAttempts }
 }
 
 /** 冷读专用：事件数组 → day 桶、surface、usage 计数与继承边界。 */
@@ -266,15 +429,25 @@ export function foldEvents(events, options = {}) {
   let assistantMessages = 0
   let noUsageMessages = 0
   let last = null
+  const attr = createAttribution()
   for (const event of events) {
     if (event && event.type === 'assistant/message') {
       assistantMessages += 1
       if (!usageOfEvent(event)) noUsageMessages += 1
     }
-    const result = foldEvent(days, surface, event, Number(event.seq) >= usageFromSeq, endpointKeyOf, last)
+    const result = applyMutableUsage(days, surface, event, Number(event.seq) >= usageFromSeq, endpointKeyOf, last, attr)
     last = result.last
+    if (event && SURFACE_TYPES.has(event.type)) applySurfaceNode(surface, event)
   }
-  return { days, surface, assistantMessages, noUsageMessages, last, inherited: usageFromSeq }
+  return {
+    days,
+    surface,
+    assistantMessages,
+    noUsageMessages,
+    last,
+    inherited: usageFromSeq,
+    unattributedAttempts: attr.unattributedAttempts,
+  }
 }
 
 /**
@@ -297,7 +470,7 @@ const viewSchema = plainSchema((value) => {
  * 注册用投影定义：apply 纯同步，无关事件原样返回 state 引用。
  * endpointKeyOf 在注册时注入，因此 apply 内不做任何服务调用或 I/O。
  */
-export function createTokenUsageProjection(endpointKeyOf = provider => provider) {
+export function createTokenUsageProjection(endpointKeyOf = provider => provider, stateVersion = PROJECTION_VERSION) {
   /**
    * wire.view 的引用缓存：同一 state 引用返回同一 view，抑制重复发布。
    * 缓存随这次投影实例创建与释放，不跨插件卸载存活。
@@ -330,6 +503,7 @@ export function createTokenUsageProjection(endpointKeyOf = provider => provider)
       outputChars: totals.oc,
       assistantMessages: state.assistantMessages,
       assistantMessagesWithoutUsage: state.noUsageMessages,
+      unattributedAttempts: state.unattributedAttempts || 0,
       endpoints: [...endpoints.entries()]
         .map(([key, row]) => ({ key, tokens: row.tokens, requests: row.requests }))
         .sort((left, right) => right.tokens - left.tokens),
@@ -340,7 +514,7 @@ export function createTokenUsageProjection(endpointKeyOf = provider => provider)
 
   return {
     key: PROJECTION_KEY,
-    stateVersion: PROJECTION_VERSION,
+    stateVersion,
     stateSchema,
     init: (_header, inheritedEventCount) => {
       const inherited = Number(inheritedEventCount)
@@ -351,6 +525,8 @@ export function createTokenUsageProjection(endpointKeyOf = provider => provider)
         assistantMessages: 0,
         noUsageMessages: 0,
         last: null,
+        unattributedAttempts: 0,
+        attribution: createAttribution(),
       }
     },
     apply: (state, event) => {
@@ -358,11 +534,22 @@ export function createTokenUsageProjection(endpointKeyOf = provider => provider)
       const type = event.type
       const relevant = SURFACE_TYPES.has(type) || type === 'assistant/message'
         || type === 'assistant/attempt' || type === RETRY_EVENT
+        || type === 'request/header' || type === 'model/selection'
       if (!relevant) return state
 
       if (type === RETRY_EVENT && state.last
         && state.last.turn === event.data?.turn && state.last.step === event.data?.step) {
         return { ...state, last: null }
+      }
+      if (type === RETRY_EVENT) return state
+
+      if (type === 'request/header' || type === 'model/selection') {
+        const previous = state.attribution || createAttribution()
+        const attr = cloneAttribution(previous)
+        updateAttributionEvidence(attr, event)
+        return sameSource(previous.active, attr.active)
+          ? state
+          : { ...state, attribution: attr }
       }
 
       let next = state
@@ -375,27 +562,29 @@ export function createTokenUsageProjection(endpointKeyOf = provider => provider)
         }
       }
 
-      const usage = usageOfEvent(event)
-      let last = next.last
-      let days = next.days
-      if (usage && Number(event.seq) >= next.inherited) {
-        const buckets = bucketsOf(usage)
-        const turn = event.data && event.data.turn
-        const step = event.data && event.data.step
-        const sameSlot = last && last.turn === turn && last.step === step
-        if (!(sameSlot && sameBuckets(last.buckets, buckets))) {
-          days = { ...days }
-          if (sameSlot) {
-            const previous = days[last.key] ? { ...days[last.key] } : emptySums()
-            days[last.key] = adjust(previous, last.buckets, -1, last.ic, last.oc)
-          }
-          const key = keyOfEvent(event, endpointKeyOf)
-          const target = days[key] ? { ...days[key] } : emptySums()
-          days[key] = adjust(target, buckets, 1, state.surface.chars, charsOfEvent(event))
-          last = { turn, step, buckets, key, ic: state.surface.chars, oc: charsOfEvent(event) }
+      const needsUsage = type === 'assistant/message' || type === 'assistant/attempt'
+      if (needsUsage) {
+        const attr = cloneAttribution(state.attribution)
+        const workingDays = new Map()
+        for (const [key, sums] of Object.entries(state.days || {})) workingDays.set(key, { ...sums })
+        const countUsage = Number(event.seq) >= next.inherited
+        const result = applyMutableUsage(
+          workingDays,
+          state.surface,
+          event,
+          countUsage,
+          endpointKeyOf,
+          next.last,
+          attr,
+        )
+        next = {
+          ...next,
+          days: Object.fromEntries(workingDays),
+          last: result.last,
+          attribution: attr,
+          unattributedAttempts: attr.unattributedAttempts,
         }
       }
-      if (days !== next.days || last !== next.last) next = { ...next, days, last }
 
       if (SURFACE_TYPES.has(type)) {
         next = { ...next, surface: surfaceAfter(next.surface, event) }

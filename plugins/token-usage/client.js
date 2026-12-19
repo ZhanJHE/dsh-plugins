@@ -15,22 +15,23 @@ window.__ModuleLoader__.load({
     const NS = 'token-usage'
     const ROUTE_TODAY = '/dsh-token-usage/today'
     const ROUTE_SOURCES = '/dsh-token-usage/sources'
-    const ROUTE_REVISION = '/dsh-token-usage/revision'
+    const ROUTE_EVENTS = '/dsh-token-usage/events'
+    const ROUTE_RETRY = '/dsh-token-usage/retry'
+    const ROUTE_REBUILD = '/dsh-token-usage/rebuild'
     const PANEL_KEY = 'token-usage'
     // `shell.bottom` is a single slot. The official experimental-inspector
     // registers there at the default priority 0. A higher priority lets both
     // coexist: the lowest-priority live entry renders (Inspector when its
     // Client is connected), otherwise this strip renders; equal priority throws.
     const SHELL_BOTTOM_PRIORITY = 100
-    // Durable-ish session events drive refresh; the revision probe is only a
-    // low-frequency safety net for sessions whose completion event is missed.
+    // Durable session events drive visible refresh; the Host's authenticated
+    // SSE revision feed covers Host-side scans/retries without browser polling.
     const REFRESH_DEBOUNCE_MS = 120
-    const REVISION_POLL_MS = 5_000
     const SELECT_SEP = '\t'
 
-    // One debounced signal shared by the strip and the panel: any session
-    // settling a turn asks every mounted consumer to read the host aggregate
-    // once. A 5s revision probe only covers missed completion events.
+    // One debounced signal shared by the strip and the panel: any durable
+    // turn/end, SSE revision or visibility change asks every mounted consumer
+    // to read the Host aggregate once.
     const refreshListeners = new Set()
     let refreshTimer
     function requestRefresh() {
@@ -81,7 +82,18 @@ window.__ModuleLoader__.load({
         scanning: 'Scanning history',
         unavailable: 'Unavailable',
         panelFailed: 'Token usage panel failed',
-        remapHint: 'Provider mapping changed. History still uses the old mapping; reload the plugin to rescan.',
+        remapHint: 'Provider mapping changed. History still uses the old mapping; choose Rebuild now to rescan.',
+        scanFailed: 'History scan failed',
+        scanPartial: 'History scan is incomplete',
+        scanFailedAt: 'Failed at',
+        scanRetrying: 'Automatic retry scheduled',
+        scanRetryExhausted: 'Automatic retries exhausted; use Retry',
+        scanIncompleteCount: 'Failed sessions',
+        scanError: 'Error',
+        retry: 'Retry',
+        rebuild: 'Rebuild now',
+        unattributed: 'Unattributed attempts',
+        unattributedHint: 'Attempts without source evidence remain in totals but are excluded from the model ranking.',
         sessions: 'Sessions',
         range7: '7 days',
         range30: '30 days',
@@ -124,7 +136,18 @@ window.__ModuleLoader__.load({
         scanning: '正在统计历史',
         unavailable: '不可用',
         panelFailed: 'Token 用量面板渲染失败',
-        remapHint: '接入点映射已变更，历史仍按旧映射归组；重载插件后会重扫。',
+        remapHint: '接入点映射已变更，当前历史仍按旧映射归组；请点击“立即重建”重新扫描。',
+        scanFailed: '历史扫描失败',
+        scanPartial: '历史统计不完整',
+        scanFailedAt: '失败时间',
+        scanRetrying: '将自动重试',
+        scanRetryExhausted: '自动重试已用尽，请手动重试',
+        scanIncompleteCount: '失败会话',
+        scanError: '错误码',
+        retry: '重试',
+        rebuild: '立即重建',
+        unattributed: '未归因尝试',
+        unattributedHint: '缺少来源证据的尝试仍计入总数，但不进入模型排行。',
         sessions: '会话',
         range7: '近 7 天',
         range30: '近 30 天',
@@ -189,6 +212,28 @@ window.__ModuleLoader__.load({
 
     function shortDate(key) {
       return typeof key === 'string' && key.length >= 10 ? key.slice(5) : String(key)
+    }
+
+    function formatScanTime(value) {
+      const ms = Number(value)
+      if (!Number.isFinite(ms) || ms <= 0) return '—'
+      try {
+        return new Date(ms).toLocaleString()
+      } catch {
+        return String(ms)
+      }
+    }
+
+    function postUsageAction(path) {
+      try {
+        fetch(path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        }).catch(() => {}).finally(() => requestRefresh())
+      } catch {
+        requestRefresh()
+      }
     }
 
     const styles = {
@@ -561,6 +606,54 @@ window.__ModuleLoader__.load({
         }
         return this.props.children
       }
+    }
+
+    /** Shared status/action strip used by both the bottom strip and main panel. */
+    function ScanStatus({ data, label, inline }) {
+      const scan = (data && data.scan && typeof data.scan === 'object') ? data.scan : {}
+      const status = scan.status
+      const remap = Boolean(data && data.remapNeeded)
+      if (status !== 'failed' && status !== 'partial' && !remap) return null
+      const nodes = []
+      if (status === 'failed') {
+        nodes.push(h('span', { key: 'failed', style: { color: 'var(--dsw-alias-state-error-primary)', fontWeight: 600 } },
+          `${label('scanFailed')}${scan.error ? ` · ${label('scanError')} ${scan.error}` : ''}`))
+      } else if (status === 'partial') {
+        nodes.push(h('span', { key: 'partial', style: { color: 'var(--dsw-alias-state-warn-primary)', fontWeight: 600 } },
+          `${label('scanPartial')} · ${label('scanIncompleteCount')} ${Number(scan.failed) || 0}${scan.error ? ` · ${scan.error}` : ''}`))
+      }
+      if (status === 'failed' || status === 'partial') {
+        if (Number(scan.failedAt) > 0) {
+          nodes.push(h('span', { key: 'failedAt', style: { color: 'var(--dsw-alias-label-secondary)' } },
+            `${label('scanFailedAt')} ${formatScanTime(scan.failedAt)}`))
+        }
+        if (Number(scan.nextRetryAt) > 0) {
+          nodes.push(h('span', { key: 'retryAt', style: { color: 'var(--dsw-alias-label-secondary)' } },
+            `${label('scanRetrying')} · ${formatScanTime(scan.nextRetryAt)}`))
+        } else if (scan.retryExhausted) {
+          nodes.push(h('span', { key: 'exhausted', style: { color: 'var(--dsw-alias-state-warn-primary)' } }, label('scanRetryExhausted')))
+        }
+        nodes.push(h('button', {
+          key: 'retry',
+          type: 'button',
+          style: { ...styles.stripButton, marginLeft: 0 },
+          onClick: () => postUsageAction(ROUTE_RETRY),
+        }, label('retry')))
+      }
+      if (remap) {
+        nodes.push(h('span', { key: 'remap', style: { color: 'var(--dsw-alias-state-warn-primary)' } }, label('remapHint')))
+        nodes.push(h('button', {
+          key: 'rebuild',
+          type: 'button',
+          style: { ...styles.stripButton, marginLeft: 0 },
+          onClick: () => postUsageAction(ROUTE_REBUILD),
+        }, label('rebuild')))
+      }
+      return h('div', {
+        style: inline
+          ? { display: 'flex', alignItems: 'center', gap: '6px 10px', flexWrap: 'wrap', color: 'var(--dsw-alias-label-secondary)' }
+          : { display: 'flex', alignItems: 'center', gap: '6px 10px', flexWrap: 'wrap', padding: '6px 10px', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '10px', background: 'var(--dsw-alias-bg-layer-1)', fontSize: '12px', lineHeight: '18px' },
+      }, nodes)
     }
 
     function useLiveJson(url) {
@@ -1068,7 +1161,13 @@ window.__ModuleLoader__.load({
         const { data, failed } = useLiveJson(ROUTE_TODAY)
         const totals = data || {}
         const pending = !data
-        const title = data
+        const scan = (data && data.scan && typeof data.scan === 'object') ? data.scan : {}
+        // A cold list failure has updatedAt=0: do not present the zero-filled
+        // placeholder as "no usage". A warm failure keeps the last successful
+        // numbers visible together with the failure banner.
+        const unavailable = failed || (scan.status === 'failed' && !(Number(data && data.updatedAt) > 0))
+        const unattributed = Number(data && data.unattributedAttempts) || 0
+        const title = data && !unavailable
           ? [
               `${label('miss')} ${exact(totals.inputMiss)}`,
               `${label('hit')} ${exact(totals.inputHit)}`,
@@ -1092,15 +1191,26 @@ window.__ModuleLoader__.load({
             h('span', {
               key: 'v',
               style: item.total ? styles.stripTotal : styles.stripValue,
-            }, failed ? label('unavailable') : pending ? '…' : compact(item.value)),
+            }, unavailable ? label('unavailable') : pending ? '…' : compact(item.value)),
           ])),
           h('span', { key: 'ratio', style: styles.stripItem }, [
             h('span', { key: 'k', style: styles.stripKey }, label('tokensPerChar')),
-            h('span', { key: 'v', style: styles.stripValue }, pending || failed ? '—' : ratio(data.tokensPerChar)),
+            h('span', { key: 'v', style: styles.stripValue }, pending || unavailable ? '—' : ratio(data.tokensPerChar)),
           ]),
-          data && data.scanning
+          unattributed > 0
+            ? h('span', {
+                key: 'unattributed',
+                style: styles.stripItem,
+                title: label('unattributedHint'),
+              }, [
+                h('span', { key: 'k', style: { ...styles.stripKey, color: 'var(--dsw-alias-state-warn-primary)' } }, label('unattributed')),
+                h('span', { key: 'v', style: { ...styles.stripValue, color: 'var(--dsw-alias-state-warn-primary)' } }, exact(unattributed)),
+              ])
+            : null,
+          data && (data.scanning || scan.status === 'scanning')
             ? h('span', { key: 'scan', style: { color: 'var(--dsw-alias-state-warn-primary)' } }, label('scanning'))
             : null,
+          h(ScanStatus, { key: 'status', data, label, inline: true }),
           h('button', {
             key: 'open',
             type: 'button',
@@ -1129,6 +1239,13 @@ window.__ModuleLoader__.load({
         // Stats and charts always cover all APIs; a table row is only a highlight.
         const points = (data && data.points) || []
         const totals = (data && data.totals) || {}
+        const scan = (data && data.scan && typeof data.scan === 'object') ? data.scan : {}
+        const status = scan.status
+        // Keep warm numbers visible on a failed refresh, but never render the
+        // zero-filled cold placeholder as "no usage recorded".
+        const unavailable = failed || (status === 'failed' && !(Number(data && data.updatedAt) > 0))
+        const unattributed = Number(data && data.unattributedAttempts) || 0
+        const unattributedTokens = Number(data && data.unattributed && data.unattributed.tokens) || 0
 
         // Every state-dependent property is written in both states, so nothing is
         // ever "left over" from the previously selected chip. No border is drawn at
@@ -1184,7 +1301,7 @@ window.__ModuleLoader__.load({
                 }, label('clearHighlight'))
               : null,
             h('span', { key: 'spacer', style: styles.headerSpacer }),
-            data && data.scanning
+            data && (data.scanning || status === 'scanning')
               ? h('span', { key: 'scan', style: { fontSize: '12px', color: 'var(--dsw-alias-state-warn-primary)' } }, label('scanning'))
               : null,
             h('button', {
@@ -1194,39 +1311,49 @@ window.__ModuleLoader__.load({
               onClick: closePanel,
             }, label('close')),
           ]),
-          data && data.remapNeeded
+          h(ScanStatus, { key: 'scan-status', data, label }),
+          unattributed > 0
             ? h('div', {
-                key: 'remap',
+                key: 'unattributed',
                 style: { ...styles.note, color: 'var(--dsw-alias-state-warn-primary)' },
-              }, label('remapHint'))
+              }, `${label('unattributed')}: ${exact(unattributed)}${unattributedTokens > 0 ? ` · ${compact(unattributedTokens)} ${label('total')}` : ''} · ${label('unattributedHint')}`)
             : null,
           h('div', { key: 'chips', style: styles.chips }, chips),
           h('div', { key: 'stats', style: styles.stats }, stats.map((stat) => h(Stat, {
             key: stat.key,
             label: label(stat.key),
             accent: stat.accent,
-            value: failed
+            value: unavailable
               ? '—'
               : stat.formatted
                 ? ratio(stat.value)
                 : compact(stat.value),
           }))),
           h('div', { key: 'chart', style: styles.chartCard }, [
-            failed
+            unavailable
               ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
               : !data
                 ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
                 : points.length > 0 && (totals.total > 0)
                   ? h(BarChart, { key: 'bars', points, ariaLabel: label('total'), tr: label })
-                  : h('div', { key: 'empty', style: styles.emptyCard }, label('noData')),
+                  : status === 'failed'
+                    ? h('div', { key: 'failed-scan', style: { ...styles.emptyCard, color: 'var(--dsw-alias-state-error-primary)' } }, label('scanFailed'))
+                    : status === 'partial'
+                      ? h('div', { key: 'partial-scan', style: { ...styles.emptyCard, color: 'var(--dsw-alias-state-warn-primary)' } }, label('scanPartial'))
+                      : h('div', { key: 'empty', style: styles.emptyCard }, label('noData')),
           ]),
           h('div', { key: 'share', style: styles.pieCard }, [
             h('div', { key: 'title', style: styles.pieTitle }, label('shareTitle')),
-            failed
+            unavailable
               ? h('div', { key: 'failed', style: styles.emptyCard }, label('unavailable'))
               : !data
                 ? h('div', { key: 'loading', style: styles.emptyCard }, label('loading'))
-                : h(PieChart, { key: 'pie', rows: models, tr: label }),
+                : (status === 'failed' || status === 'partial') && models.length === 0
+                  ? h('div', {
+                      key: 'scan-empty',
+                      style: { ...styles.emptyCard, color: status === 'failed' ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-state-warn-primary)' },
+                    }, label(status === 'failed' ? 'scanFailed' : 'scanPartial'))
+                  : h(PieChart, { key: 'pie', rows: models, tr: label }),
             h('div', { key: 'shareNote', style: styles.note }, label('shareNote')),
           ]),
           h('div', { key: 'models', style: styles.sourceCard }, [
@@ -1239,13 +1366,16 @@ window.__ModuleLoader__.load({
                 style: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
               }, label('modelsTitle')),
             ]),
-            h(ModelRankTable, {
-              key: 'rank',
-              rows: models,
-              activeKey: selected,
-              onSelect: setSelected,
-              t,
-            }),
+            unavailable || (models.length === 0 && (status === 'failed' || status === 'partial'))
+              ? h('div', { key: 'rank-state', style: styles.emptyCard },
+                  failed ? label('unavailable') : label(status === 'partial' ? 'scanPartial' : 'scanFailed'))
+              : h(ModelRankTable, {
+                  key: 'rank',
+                  rows: models,
+                  activeKey: selected,
+                  onSelect: setSelected,
+                  t,
+                }),
             h('div', { key: 'modelNote', style: styles.note }, label('modelNote')),
           ]),
           h('div', { key: 'sources', style: styles.sourceCard }, [
@@ -1258,13 +1388,16 @@ window.__ModuleLoader__.load({
                 style: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
               }, label('sourcesTitle')),
             ]),
-            h(SourcesTable, {
-              key: 'table',
-              rows: endpoints,
-              activeKey: selected,
-              onSelect: setSelected,
-              t,
-            }),
+            unavailable || (endpoints.length === 0 && (status === 'failed' || status === 'partial'))
+              ? h('div', { key: 'table-state', style: styles.emptyCard },
+                  failed ? label('unavailable') : label(status === 'partial' ? 'scanPartial' : 'scanFailed'))
+              : h(SourcesTable, {
+                  key: 'table',
+                  rows: endpoints,
+                  activeKey: selected,
+                  onSelect: setSelected,
+                  t,
+                }),
             h('div', { key: 'sourceNote', style: styles.note }, label('sourceNote')),
           ]),
           h('div', { key: 'note', style: styles.note }, label('note')),
@@ -1295,43 +1428,70 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
 
         ctx.effect(() => {
-          // Host folding is driven by durable session/event; these signals only
-          // decide when the browser re-reads the aggregate. turn/end is preferred
-          // when the Client carrier forwards it; status/activity are fallbacks.
+          // Durable turn/end gives an immediate visible refresh when the Client
+          // carrier forwards it. Host-published aggregate revisions arrive over
+          // an authenticated EventSource; visibility covers a returning tab.
+          let stopped = false
+          let source = null
+          let lastSignal = -1
+          const onRevision = (event) => {
+            if (stopped || !event || typeof event.data !== 'string') return
+            let body
+            try {
+              body = JSON.parse(event.data)
+            } catch {
+              return
+            }
+            if (!body || typeof body !== 'object') return
+            const signal = Number.isFinite(Number(body.signal))
+              ? Number(body.signal)
+              : Number(body.revision) || 0
+            if (signal === lastSignal) return
+            lastSignal = signal
+            requestRefresh()
+          }
+          const connectSource = () => {
+            if (stopped || typeof EventSource === 'undefined') return
+            try {
+              source = new EventSource(ROUTE_EVENTS)
+              source.addEventListener('revision', onRevision)
+              source.onmessage = onRevision
+            } catch {
+              source = null
+            }
+          }
+          connectSource()
           let stopTurnEnd = () => {}
           try {
             if (typeof ctx.remote.$on === 'function') stopTurnEnd = ctx.remote.$on('turn/end', requestRefresh) || (() => {})
           } catch {
-            // Not forwarded in this DSH build; the status edge and probe cover it.
+            // Not forwarded in this DSH build; SSE revisions still cover it.
           }
-          const stopStatus = ctx.remote.$on('api-session/status', (_sessionId, running) => {
-            if (!running) requestRefresh()
+          const stopReset = ctx.on('connection/reset', () => {
+            requestRefresh()
+            if (!source) connectSource()
           })
-          const stopActivity = ctx.remote.$on('api-session/activity', () => requestRefresh())
-          const stopReset = ctx.on('connection/reset', requestRefresh)
-          // Low-cost probe: only re-read the aggregate when the Host revision moved.
-          let lastRevision = -1
-          const pollTimer = setInterval(() => {
-            fetch(ROUTE_REVISION, { cache: 'no-store' })
-              .then((response) => response.ok ? response.json() : null)
-              .then((body) => {
-                if (body && body.updatedAt !== lastRevision) {
-                  lastRevision = body.updatedAt
-                  requestRefresh()
-                }
-              })
-              .catch(() => {})
-          }, REVISION_POLL_MS)
           const onVisible = () => {
-            if (document.visibilityState === 'visible') requestRefresh()
+            if (stopped) return
+            if (document.visibilityState === 'visible') {
+              requestRefresh()
+              if (!source) connectSource()
+            }
           }
           document.addEventListener('visibilitychange', onVisible)
           return () => {
+            stopped = true
             stopTurnEnd()
-            stopStatus()
-            stopActivity()
             stopReset()
-            clearInterval(pollTimer)
+            if (source) {
+              try {
+                source.removeEventListener('revision', onRevision)
+                source.close()
+              } catch {
+                // The EventSource may already be closed by the host.
+              }
+              source = null
+            }
             document.removeEventListener('visibilitychange', onVisible)
             if (refreshTimer !== undefined) {
               clearTimeout(refreshTimer)

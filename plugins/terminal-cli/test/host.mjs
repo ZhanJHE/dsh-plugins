@@ -1,9 +1,39 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BridgeClient, endpointPath, newClientId, readEndpoint } from '../cli-lib.js'
-import { TerminalHost } from '../host.js'
+import { TerminalHost, UI_DISCONNECT_GRACE_MS } from '../host.js'
+
+function openUiStream(host, clientId) {
+  const req = new EventEmitter()
+  const res = new EventEmitter()
+  const received = []
+  req.method = 'GET'
+  req.url = `/ck-suite/terminal-cli/stream?clientId=${encodeURIComponent(clientId)}`
+  res.writableEnded = false
+  res.destroyed = false
+  res.statusCode = 0
+  res.headers = {}
+  res.setHeader = (name, value) => { res.headers[String(name).toLowerCase()] = value }
+  res.writeHead = (status, headers) => { res.statusCode = status; res.headers = headers ?? {}; return res }
+  res.write = chunk => { received.push(String(chunk)); return true }
+  res.end = () => {
+    if (res.writableEnded) return res
+    res.writableEnded = true
+    res.destroyed = true
+    res.emit('close')
+    return res
+  }
+  const ready = host.openUi(req, res, new URL(`http://localhost/ck-suite/terminal-cli/stream?clientId=${encodeURIComponent(clientId)}`))
+  return { req, res, received, ready }
+}
+
+function disconnectUiStream(stream) {
+  stream.res.destroyed = true
+  stream.res.emit('close')
+}
 
 const temp = mkdtempSync(join(tmpdir(), 'dsh-terminal-cli-'))
 const sessions = new Map()
@@ -83,7 +113,9 @@ const fake = {
   logger: { warn() {}, error() {} },
 }
 
-const host = new TerminalHost(fake, { home: temp, logger: fake.logger })
+const host = new TerminalHost(fake, { home: temp, logger: fake.logger, uiGraceMs: 60 })
+assert.equal(UI_DISCONNECT_GRACE_MS, 3000)
+assert.equal(host.uiGraceMs, 60)
 const waiters = []
 const events = []
 const waitWake = []
@@ -151,8 +183,19 @@ try {
   await waitFor(event => event.type === 'lease' && event.lease.ownerKind === 'ui')
   await assert.rejects(() => client.prompt(sessionId, cliId, 'blocked'), error => error.status === 423 && error.code === 'session-locked')
 
-  // Opening again from the terminal takes control back; the desktop tab waits.
-  const retaken = await client.open({ clientId: cliId, sessionId })
+  // The Host defaults a missing takeover to false: a desktop-owned session is
+  // not pre-empted without an explicit boolean true.
+  const denied = await client.open({ clientId: cliId, sessionId })
+  assert.equal(denied.granted, false)
+  assert.equal(host.manager.ownerOf(sessionId).kind, 'ui')
+  const deniedExplicit = await client.open({ clientId: cliId, sessionId, takeover: false })
+  assert.equal(deniedExplicit.granted, false)
+  assert.equal(host.manager.ownerOf(sessionId).kind, 'ui')
+  assert.equal(host.manager.isOwner(sessionId, 'ui', uiId), true)
+
+  // Opening again from the terminal with explicit takeover takes control back;
+  // the desktop tab waits.
+  const retaken = await client.open({ clientId: cliId, sessionId, takeover: true })
   assert.equal(retaken.granted, true)
   assert.equal(retaken.lease.waiters.some(item => item.kind === 'ui'), true)
   const requestId = newClientId('ask')
@@ -319,8 +362,68 @@ try {
   for (let attempt = 0; attempt < 20 && host.manager.ownerOf(sessionId); attempt += 1) await new Promise(resolveDelay => setTimeout(resolveDelay, 20))
   assert.equal(host.manager.ownerOf(sessionId), null)
 
-  console.log('OK — terminal-cli Host bridge: auth, shared services, leases, approval barrier, fail-closed, cleanup')
+  // A desktop stream disconnect grants ~3 seconds of reconnect grace: the
+  // same clientId cancels the timer and keeps ownership, while the waiter is
+  // only promoted after the grace expires.
+  const graceUi = newClientId('ui')
+  const graceWaiter = newClientId('cli')
+  const graceStream = openUiStream(host, graceUi)
+  await graceStream.ready
+  assert.equal(host.manager.acquire(sessionId, { kind: 'ui', id: graceUi, takeover: true }).granted, true)
+  assert.equal(host.manager.acquire(sessionId, { kind: 'cli', id: graceWaiter, takeover: false }).granted, false)
+  disconnectUiStream(graceStream)
+  assert.equal(host.uiStreams.has(graceUi), false)
+  await new Promise(resolveDelay => setTimeout(resolveDelay, 20))
+  assert.equal(host.manager.isOwner(sessionId, 'ui', graceUi), true, 'a short disconnect keeps the UI owner during grace')
+  assert.equal(host.manager.isOwner(sessionId, 'cli', graceWaiter), false)
+  const reconnected = openUiStream(host, graceUi)
+  await reconnected.ready
+  assert.equal(host.uiGraceTimers.has(graceUi), false, 'reconnecting the same clientId cancels the grace timer')
+  await new Promise(resolveDelay => setTimeout(resolveDelay, 120))
+  assert.equal(host.manager.isOwner(sessionId, 'ui', graceUi), true, 'the restored stream keeps the UI lease')
+  assert.equal(reconnected.received.join('').includes('"type":"snapshot"'), true)
+  disconnectUiStream(reconnected)
+  assert.equal(host.uiGraceTimers.has(graceUi), true)
+  await new Promise(resolveDelay => setTimeout(resolveDelay, 140))
+  assert.equal(host.manager.isOwner(sessionId, 'ui', graceUi), false, 'an expired grace disconnects the UI')
+  assert.equal(host.manager.isOwner(sessionId, 'cli', graceWaiter), true, 'the waiting terminal is promoted after grace')
+  host.manager.release(sessionId, { kind: 'cli', id: graceWaiter })
+
+  // A reconnect inside grace must not reclaim a lease that an explicit
+  // terminal takeover already displaced.
+  const stolenUi = newClientId('ui')
+  const takerCli = newClientId('cli')
+  const stolenStream = openUiStream(host, stolenUi)
+  await stolenStream.ready
+  assert.equal(host.manager.acquire(sessionId, { kind: 'ui', id: stolenUi, takeover: true }).granted, true)
+  disconnectUiStream(stolenStream)
+  assert.equal(host.uiGraceTimers.has(stolenUi), true)
+  assert.equal(host.manager.acquire(sessionId, { kind: 'cli', id: takerCli, takeover: true }).granted, true)
+  assert.equal(host.manager.ownerOf(sessionId).kind, 'cli')
+  const back = openUiStream(host, stolenUi)
+  await back.ready
+  assert.equal(host.uiGraceTimers.has(stolenUi), false)
+  assert.equal(host.manager.ownerOf(sessionId).kind, 'cli', 'reconnect does not steal back an explicitly displaced lease')
+  assert.equal(host.manager.isOwner(sessionId, 'ui', stolenUi), false)
+  await new Promise(resolveDelay => setTimeout(resolveDelay, 120))
+  assert.equal(host.manager.ownerOf(sessionId).kind, 'cli')
+  back.res.end()
+  host.cancelUiGrace(stolenUi)
+  host.manager.disconnect('ui', stolenUi)
+  host.manager.release(sessionId, { kind: 'cli', id: takerCli })
+  assert.equal(host.manager.ownerOf(sessionId), null)
+
+  // stop() clears any grace timer that is still pending.
+  const stopUi = newClientId('ui')
+  const stopStream = openUiStream(host, stopUi)
+  await stopStream.ready
+  assert.equal(host.manager.acquire(sessionId, { kind: 'ui', id: stopUi, takeover: true }).granted, true)
+  disconnectUiStream(stopStream)
+  assert.equal(host.uiGraceTimers.has(stopUi), true)
+
+  console.log('OK — terminal-cli Host bridge: auth, shared services, explicit takeover, approval barrier, UI grace, cleanup')
 } finally {
   await host.stop()
+  assert.equal(host.uiGraceTimers.size, 0, 'stop clears pending UI disconnect timers')
   rmSync(temp, { recursive: true, force: true })
 }

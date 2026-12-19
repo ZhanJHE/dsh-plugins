@@ -1,29 +1,34 @@
 /**
- * Host half of `@local/dsh-token-usage` — 只做装配。
+ * Host half of `@local/dsh-token-usage` — assembly only.
  *
- * 折叠在 scan.js（纯函数），缓存在 cache.js，接入点在 endpoints.js，
- * Web 路由在 routes.js。历史日志统一从 sessionPersistence.open(id,'read')
- * 读取，后端会解码并迁移历史格式；不再直读 rawlog，也不调用已废弃的
- * session.eventAt / snapshotEvents / ownEvents。
- *
- * 说明：@deepseek-ai/schemastery 无法从本插件目录 import，因此不声明 Config；
- * 可调值保留为下方常量，由装配层传给各模块。
+ * Folding is pure in scan.js, cache durability in cache.js, endpoint mapping
+ * and its fingerprint in endpoints.js, scan/retry state in scanner.js, and all
+ * authenticated routes in routes.js. The Client receives aggregate revision
+ * updates through an authenticated SSE route; no browser timer polls state.
  */
+import { createHash } from 'node:crypto'
 import { createCache, clientErrorFile } from './cache.js'
 import { createEndpoints } from './endpoints.js'
+import { createRevisionHub } from './revision.js'
 import { createRoutes } from './routes.js'
-import { createTokenUsageProjection, foldEvents } from './scan.js'
+import { createScanner, initialScanState } from './scanner.js'
+import { createTokenUsageProjection, PROJECTION_KEY, PROJECTION_VERSION } from './scan.js'
 
 export const inject = ['webServer', 'configEditor', 'sessionPersistence', 'sessionQuery', 'sessions', 'sessionProjections', 'timer']
 
 const DEFAULTS = Object.freeze({
   retentionDays: 400,
-  refreshIntervalMs: 30_000,
   historyDays: 400,
   sessionRetentionMs: 90 * 86_400_000,
   cacheTickMs: 30_000,
   saveDelayMs: 5_000,
+  retryDelaysMs: Object.freeze([1_000, 5_000, 30_000, 120_000]),
 })
+
+function projectionStateVersion(fingerprint) {
+  const digest = createHash('sha256').update(String(fingerprint || '')).digest()
+  return PROJECTION_VERSION * 1_000_000_000 + (digest.readUInt32BE(0) & 0x7fffffff)
+}
 
 export function apply(ctx) {
   const state = {
@@ -32,17 +37,22 @@ export function apply(ctx) {
     scanning: false,
     failures: 0,
     updatedAt: 0,
+    revision: 0,
+    signal: 0,
     dirty: false,
     remapNeeded: false,
-    scan: { live: 0, cached: 0, rescanned: 0, failed: 0, source: 'none', inheritedSessions: 0, inheritedEvents: 0 },
+    fingerprint: '',
+    scan: initialScanState(),
   }
 
   const endpoints = createEndpoints(undefined, ctx)
   const keyOf = provider => endpoints.keyOf(provider)
+  const hub = createRevisionHub()
   const cache = createCache(ctx, {
     state,
     retentionDays: DEFAULTS.retentionDays,
     sessionRetentionMs: DEFAULTS.sessionRetentionMs,
+    fingerprint: () => endpoints.fingerprint(),
     buildEndpoints: () => endpoints.entries(),
     statSize: async (id) => {
       const info = await ctx.sessionPersistence.stat(id)
@@ -51,6 +61,25 @@ export function apply(ctx) {
   })
 
   let projectionHandle
+  let disposed = false
+  let officialFeedActive = false
+  let stopOfficialFeed = null
+
+  function revisionPayload() {
+    return {
+      revision: state.revision || 0,
+      updatedAt: state.updatedAt || 0,
+      signal: state.signal || 0,
+      scanning: Boolean(state.scanning),
+      remapNeeded: Boolean(state.remapNeeded),
+      scan: state.scan,
+    }
+  }
+
+  function publishSignal() {
+    state.signal = (state.signal || 0) + 1
+    hub.publish(revisionPayload())
+  }
 
   function sessionEntry(id) {
     let entry = state.sessions.get(id)
@@ -63,6 +92,7 @@ export function apply(ctx) {
         assistantMessages: 0,
         noUsageMessages: 0,
         inherited: 0,
+        unattributedAttempts: 0,
       }
       state.sessions.set(id, entry)
     }
@@ -70,118 +100,73 @@ export function apply(ctx) {
   }
 
   function applyLoaded(loaded) {
-    if (!loaded) return
+    const live = endpoints.fingerprint()
+    if (!loaded) {
+      state.fingerprint = live
+      return
+    }
     endpoints.adoptLoaded(loaded.endpoints)
-    for (const [id, stored] of loaded.sessions) {
+    for (const [id, stored] of loaded.sessions || []) {
       state.sessions.set(id, stored)
     }
-    if (loaded.migrated) ctx.logger?.info?.('token-usage: cache migrated from legacy version')
-  }
-
-  async function readPersisted(id) {
-    const handle = await ctx.sessionPersistence.open(id, 'read')
-    try {
-      const result = await handle.read(0)
-      const inherited = Number(handle.inheritedEventCount)
-      return {
-        events: Array.isArray(result?.events) ? result.events : [],
-        inherited: Number.isFinite(inherited) && inherited > 0 ? inherited : 0,
-      }
-    } finally {
-      try {
-        await handle.close()
-      } catch {
-        // 关闭失败不改变已经折出的结果。
-      }
+    state.fingerprint = typeof loaded.fingerprint === 'string' ? loaded.fingerprint : live
+    if (loaded.migrated) {
+      ctx.logger?.info?.(`token-usage: cache migrated from v${loaded.fromVersion ?? 'legacy'}; session buckets require a full rescan`)
+    } else if (loaded.invalidated === 'fingerprint') {
+      ctx.logger?.info?.('token-usage: endpoint mapping fingerprint changed; discarding cached session buckets for a full rescan')
     }
   }
 
-  function adoptProjection(entry, projected, sizeBytes) {
-    entry.days = projected.days
-    entry.surface = projected.surface
-    entry.assistantMessages = projected.assistantMessages || 0
-    entry.noUsageMessages = projected.noUsageMessages || 0
-    entry.inherited = projected.inherited || 0
-    entry.sizeBytes = Number.isFinite(sizeBytes) ? sizeBytes : -1
-    entry.seen = Date.now()
+  function disposeProjection(handle) {
+    if (!handle) return Promise.resolve()
+    try {
+      if (typeof handle.dispose === 'function') return Promise.resolve(handle.dispose())
+      if (typeof handle === 'function') return Promise.resolve(handle())
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    return Promise.resolve()
   }
 
-  async function scanAll() {
-    if (state.scanning) return
-    state.scanning = true
-    state.scan = { live: 0, cached: 0, rescanned: 0, failed: 0, source: 'list', inheritedSessions: 0, inheritedEvents: 0 }
-    try {
-      let snapshots
-      try {
-        snapshots = await ctx.sessionPersistence.list()
-      } catch {
-        snapshots = undefined
-      }
-      if (!Array.isArray(snapshots)) snapshots = []
+  async function registerProjectionFor(fingerprint) {
+    const handle = await ctx.sessionProjections.register(
+      createTokenUsageProjection(keyOf, projectionStateVersion(fingerprint)),
+    )
+    if (disposed) {
+      await disposeProjection(handle).catch(() => {})
+      return undefined
+    }
+    return handle
+  }
 
-      const sizes = new Map()
-      for (const snapshot of snapshots) {
-        const id = snapshot && snapshot.header ? snapshot.header.id : undefined
-        if (!id) continue
-        sizes.set(id, Number.isFinite(snapshot.sizeBytes) ? snapshot.sizeBytes : -1)
-      }
+  async function resetProjection(fingerprint) {
+    const previous = projectionHandle
+    projectionHandle = undefined
+    if (previous) await disposeProjection(previous).catch(() => {})
+    if (disposed) return
+    projectionHandle = await registerProjectionFor(fingerprint || endpoints.fingerprint())
+  }
 
-      const liveIds = new Set()
-      if (projectionHandle) {
-        for (const session of ctx.sessions.list()) {
-          liveIds.add(session.id)
-          try {
-            adoptProjection(sessionEntry(session.id), projectionHandle.stateOf(session), sizes.get(session.id))
-            state.scan.live += 1
-          } catch (error) {
-            state.failures += 1
-            state.scan.failed += 1
-            ctx.logger?.warn?.(`token-usage: projection read failed for ${session.id}:`, error?.code || error?.message || error)
-          }
-        }
-      }
-
-      for (const snapshot of snapshots) {
-        const id = snapshot && snapshot.header ? snapshot.header.id : undefined
-        if (!id || liveIds.has(id)) continue
-        const sizeBytes = sizes.get(id) ?? -1
-        const cached = state.sessions.get(id)
-        if (cached && sizeBytes >= 0 && cached.sizeBytes === sizeBytes) {
-          cached.seen = Date.now()
-          state.scan.cached += 1
-          continue
-        }
-        try {
-          const read = await readPersisted(id)
-          const folded = foldEvents(read.events, { usageFromSeq: read.inherited, endpointKeyOf: keyOf })
-          adoptProjection(sessionEntry(id), folded, sizeBytes)
-          state.scan.rescanned += 1
-          if (read.inherited > 0) {
-            state.scan.inheritedSessions += 1
-            state.scan.inheritedEvents += read.inherited
-          }
-        } catch (error) {
-          state.failures += 1
-          state.scan.failed += 1
-          ctx.logger?.warn?.(`token-usage: persisted read failed for ${id}:`, error?.code || error?.message || error)
-        }
-      }
-
-      for (const [id, entry] of state.sessions) {
-        if (liveIds.has(id) || sizes.has(id)) continue
-        if (Date.now() - entry.seen > DEFAULTS.sessionRetentionMs) state.sessions.delete(id)
-      }
-      state.updatedAt = Date.now()
-    } finally {
-      state.scanning = false
+  const scanner = createScanner({
+    state,
+    endpoints,
+    ctx,
+    projectionOf: () => projectionHandle,
+    resetProjection: fingerprint => resetProjection(fingerprint),
+    retryDelaysMs: DEFAULTS.retryDelaysMs,
+    sessionRetentionMs: DEFAULTS.sessionRetentionMs,
+    notify: publishSignal,
+    onFinished: () => {
       state.dirty = true
       cache.scheduleSave(0)
-    }
-  }
+    },
+  })
 
   const routes = createRoutes(ctx, {
     state,
     endpoints,
+    scanner,
+    hub,
     sessionQuery: ctx.sessionQuery,
     maxHistoryDays: DEFAULTS.historyDays,
     clientErrorFile: clientErrorFile(),
@@ -189,92 +174,189 @@ export function apply(ctx) {
   routes.registerAll()
 
   ctx.effect(() => {
-    let disposed = false
+    let stage = 'endpoints.refresh'
     void (async () => {
-      let stage = 'endpoints.refresh'
       try {
         await endpoints.refresh()
+        if (disposed) return
+        stage = 'endpoints.configure'
+        endpoints.configure(ctx.configEditor)
         if (disposed) return
         stage = 'cache.load'
         const loaded = await cache.load()
         if (disposed) return
         applyLoaded(loaded)
-        stage = 'endpoints.fromConfig'
+        // Adopt the registry before re-applying live labels, so a display-only
+        // change made while the plugin was inactive is visible immediately.
         endpoints.configure(ctx.configEditor)
-        if (disposed) return
         stage = 'sessionProjections.register'
-        projectionHandle = await ctx.sessionProjections.register(createTokenUsageProjection(keyOf))
-        if (disposed) {
-          await projectionHandle.dispose()
-          return
-        }
+        projectionHandle = await registerProjectionFor(endpoints.fingerprint())
+        if (disposed) return
         stage = 'scanAll'
-        await scanAll()
+        await scanner.scanAll({ reason: 'initial' })
         if (disposed) return
         cache.startTicker(DEFAULTS.cacheTickMs)
       } catch (error) {
         state.failures += 1
-        ctx.logger?.warn?.(`token-usage initialization failed at ${stage}:`, error)
+        ctx.logger?.warn?.(`token-usage initialization failed at ${stage}:`, error?.code || error?.message || error)
+        if (state.scan?.status === 'idle' || state.scan?.status === 'scanning') {
+          const at = Date.now()
+          state.scanning = false
+          state.scan = {
+            ...initialScanState(),
+            attempts: (state.scan?.attempts || 0) + 1,
+            reason: stage,
+            status: 'failed',
+            error: 'init-failed',
+            failed: 1,
+            errors: [{
+              scope: 'init',
+              code: 'init-failed',
+              reason: typeof error?.code === 'string' && /^[A-Za-z0-9_.-]{1,64}$/u.test(error.code) ? error.code : 'error',
+            }],
+            failedAt: at,
+            completedAt: at,
+          }
+          state.dirty = true
+          cache.scheduleSave(0)
+          if (!disposed) publishSignal()
+        }
       }
     })()
     return () => {
       disposed = true
-      return Promise.allSettled([
-        Promise.resolve().then(() => cache.dispose()),
-        ...projectionHandle === undefined
-          ? []
-          : [Promise.resolve().then(() => projectionHandle.dispose())],
-      ]).then(() => undefined)
+      scanner.dispose()
+      routes.closeStreams()
+      const work = []
+      if (projectionHandle) {
+        const handle = projectionHandle
+        projectionHandle = undefined
+        work.push(Promise.resolve().then(() => disposeProjection(handle)))
+      }
+      work.push(Promise.resolve().then(() => cache.dispose()))
+      return Promise.allSettled(work).then(() => undefined)
+    }
+  })
+
+  // Prefer DSH's own sessionProjections publication feed for live aggregate
+  // revisions when the installed Host provides it. The session/event handler
+  // below remains a fallback for Host builds without that feed.
+  ctx.effect(() => {
+    try {
+      if (typeof ctx.sessionProjections.onEventChanged !== 'function') return undefined
+      const disposeFeed = ctx.sessionProjections.onEventChanged((session, changes) => {
+        if (disposed || !session) return
+        if (!Array.isArray(changes) || !changes.some(change => change && change.key === PROJECTION_KEY)) return
+        const entry = sessionEntry(session.id)
+        let changed = false
+        if (projectionHandle) {
+          try {
+            const projected = projectionHandle.stateOf(session)
+            if (projected !== undefined && projected !== entry.projectionState) {
+              entry.days = projected.days
+              entry.surface = projected.surface
+              entry.assistantMessages = projected.assistantMessages || 0
+              entry.noUsageMessages = projected.noUsageMessages || 0
+              entry.inherited = projected.inherited || 0
+              entry.unattributedAttempts = projected.unattributedAttempts || 0
+              entry.projectionState = projected
+              changed = true
+            }
+          } catch {
+            // A failed read is repaired by the next scan; never break the feed.
+          }
+        }
+        entry.seen = Date.now()
+        if (!changed) return
+        state.dirtyIds.add(session.id)
+        state.dirty = true
+        state.revision = (state.revision || 0) + 1
+        publishSignal()
+        cache.scheduleSave(DEFAULTS.saveDelayMs)
+      })
+      if (typeof disposeFeed === 'function') {
+        officialFeedActive = true
+        stopOfficialFeed = disposeFeed
+      }
+    } catch {
+      officialFeedActive = false
+      stopOfficialFeed = null
+    }
+    return () => {
+      officialFeedActive = false
+      if (typeof stopOfficialFeed === 'function') {
+        const stop = stopOfficialFeed
+        stopOfficialFeed = null
+        try { stop() } catch { /* disposal is best effort */ }
+      }
     }
   })
 
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     if (!session || !event) return
     const entry = sessionEntry(session.id)
-    if (projectionHandle) {
+    let changed = false
+    if (projectionHandle && !officialFeedActive) {
       try {
         const projected = projectionHandle.stateOf(session)
-        entry.days = projected.days
-        entry.surface = projected.surface
-        entry.assistantMessages = projected.assistantMessages || 0
-        entry.noUsageMessages = projected.noUsageMessages || 0
-        entry.inherited = projected.inherited || 0
+        if (projected !== undefined && projected !== entry.projectionState) {
+          entry.days = projected.days
+          entry.surface = projected.surface
+          entry.assistantMessages = projected.assistantMessages || 0
+          entry.noUsageMessages = projected.noUsageMessages || 0
+          entry.inherited = projected.inherited || 0
+          entry.unattributedAttempts = projected.unattributedAttempts || 0
+          entry.projectionState = projected
+          changed = true
+        }
       } catch {
-        // 投影还没就绪时只记录时间戳，下一次扫描会补齐。
+        // The projection may not be ready during registration; the scan path
+        // will catch up from durable events.
       }
     }
     entry.seen = Date.now()
+    if (!changed) return
     state.dirtyIds.add(session.id)
     state.dirty = true
+    state.revision = (state.revision || 0) + 1
+    publishSignal()
     cache.scheduleSave(DEFAULTS.saveDelayMs)
   }))
 
   ctx.effect(() => ctx.on('session/disposed', (session) => {
     const entry = session && state.sessions.get(session.id)
-    if (entry) entry.surface = undefined
+    if (entry) {
+      entry.surface = undefined
+      entry.projectionState = undefined
+    }
   }))
 
-  // D1: both events are emitted by the installed DSH (verified against the Host
-  // Event catalog). Re-read the live provider map, mark that historical buckets
-  // still use the old mapping, and let the panel ask for a rescan. Never rewrite
-  // already folded days here: changing user-visible history needs an explicit act.
-  async function remapEndpoints() {
-    try {
+  // Runtime mapping edits never rewrite already-folded history. A fingerprint
+  // change sets remapNeeded and keeps the old bucket fingerprint in the cache
+  // payload; the explicit rebuild action (or a reload, which invalidates the
+  // v12 cache by fingerprint) performs the full rescan. Label-only edits just
+  // update the registry and signal a display refresh.
+  let remapChain = Promise.resolve()
+  function remapEndpoints() {
+    remapChain = remapChain.then(async () => {
+      if (disposed) return
       await endpoints.refresh()
       endpoints.configure(ctx.configEditor)
-      state.remapNeeded = true
+      const live = endpoints.fingerprint()
+      const mappingChanged = live !== state.fingerprint
+      if (state.remapNeeded !== mappingChanged) state.remapNeeded = mappingChanged
       state.dirty = true
       cache.scheduleSave(0)
-    } catch (error) {
-      ctx.logger?.warn?.('token-usage: endpoint remap failed:', error?.code || error?.message || error)
-    }
+      publishSignal()
+    }).catch((error) => {
+      ctx.logger?.warn?.('token-usage: endpoint remap refresh failed:', error?.code || error?.message || error)
+    })
+    return remapChain
   }
 
-  const onRemapEvent = () => { void remapEndpoints() }
-
   ctx.effect(() => {
-    const stopSettings = ctx.on('settings/document-updated', onRemapEvent)
-    const stopAdapters = ctx.on('llm/adapters-updated', onRemapEvent)
+    const stopSettings = ctx.on('settings/document-updated', () => { void remapEndpoints() })
+    const stopAdapters = ctx.on('llm/adapters-updated', () => { void remapEndpoints() })
     return () => {
       stopSettings()
       stopAdapters()

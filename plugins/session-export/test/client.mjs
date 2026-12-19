@@ -206,6 +206,15 @@ assert.deepEqual(parsedBlocks[2].items, [
 assert.equal(parsedBlocks[3].text, '<script>bad()</script>')
 assert.deepEqual(parsedBlocks[4].aligns, ['left', 'right'])
 assert.deepEqual(parsedBlocks[4].rows, [['1', '2']])
+const nested = T.parseMarkdownBlocks('3. third\n   - child\n     - grand\n   - second\n4) fourth')
+assert.equal(nested.length, 1)
+assert.deepEqual(nested[0].itemMeta, [
+  { level: 0, marker: 'ordered', number: 3, delimiter: '.' },
+  { level: 1, marker: 'bullet', number: null, delimiter: '' },
+  { level: 2, marker: 'bullet', number: null, delimiter: '' },
+  { level: 1, marker: 'bullet', number: null, delimiter: '' },
+  { level: 0, marker: 'ordered', number: 4, delimiter: ')' },
+])
 
 // Canvas layout uses measured widths only; no DOM, SVG or third-party renderer.
 const stubMeasure = (text, fontSpec) => {
@@ -235,6 +244,24 @@ for (const expected of [
 }
 assert.equal(visibleText.includes('**'), false)
 assert.equal(visibleText.includes('## 结论'), false)
+
+// Ordered-list start numbers and indentation survive the Canvas rendering path.
+const nestedView = T.buildView({
+  version: 1,
+  session: { id: 'nested', title: 'Nested list', cwd: null, createdAt: null },
+  turns: [{
+    turn: 1,
+    status: 'completed',
+    durationMs: 1000,
+    messages: [{ role: 'assistant', text: '3. third\n   - child\n   - second\n4) fourth' }],
+    changesSeq: null,
+  }],
+})
+const nestedOps = T.layoutExportView(nestedView, stubMeasure).ops.filter(op => op.kind === 'text')
+const markerOps = nestedOps.filter(op => ['3.', '4)', '•'].includes(op.text))
+assert.deepEqual(markerOps.map(op => op.text), ['3.', '•', '•', '4)'])
+assert.ok(markerOps[1].x > markerOps[0].x, 'nested bullet is indented relative to its parent')
+assert.equal(markerOps[1].x, markerOps[2].x, 'siblings at the same depth align')
 
 // Long words and CJK split without losing characters; wide lines stay within bounds.
 const longText = '这是一个很长的中文段落，用来检查 Canvas 的换行逻辑。\nSupercalifragilisticexpialidocious'
@@ -669,6 +696,49 @@ assert.equal(controller.getState().busy, false)
 // Image rendering cannot run without a browser document; it fails with render.
 {
   await assert.rejects(() => T.renderLongImageBlob(view), error => error?.code === 'render')
+}
+
+// The same header menu also drives the deterministic handoff summary.
+{
+  const clipboard = makeClipboard({ deferred: false })
+  const calls = []
+  const summaryFetcher = async (url, init) => {
+    calls.push({ url, method: init.method, body: JSON.parse(init.body) })
+    return { ok: true, status: 200, json: async () => ({ ok: true, markdown: '# 会话交接\n\n- 范围：当前有效会话\n' }) }
+  }
+  const controller = controllerFor({ clipboard, fetcher: summaryFetcher })
+  await controller.runSummary('s1', 'generate')
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].url.startsWith('/ck-suite/session-summary?session=s1'))
+  assert.equal(calls[0].method, 'POST')
+  assert.deepEqual(calls[0].body, { action: 'generate' })
+  assert.equal(clipboard.calls.resolved.length, 1)
+  assert.ok(clipboard.calls.resolved[0].text.includes('# 会话交接'))
+  assert.equal(controller.getState().notice.key, 'toastSummaryCopied')
+  assert.equal(controller.getState().notice.tone, 'success')
+}
+{
+  const clipboard = makeClipboard({ available: false })
+  const controller = controllerFor({
+    clipboard,
+    fetcher: async (_url, init) => {
+      assert.deepEqual(JSON.parse(init.body), { action: 'handoff' })
+      return { ok: true, status: 200, json: async () => ({ ok: true, file: '/managed/handoffs/s1.md' }) }
+    },
+  })
+  await controller.runSummary('s1', 'handoff')
+  assert.equal(controller.getState().notice.key, 'toastSummarySaved')
+  assert.deepEqual(controller.getState().notice.params, { path: '/managed/handoffs/s1.md' })
+  assert.equal(clipboard.calls.resolved.length, 0, 'saving a Host handoff file does not require clipboard access')
+}
+{
+  const controller = controllerFor({
+    clipboard: makeClipboard({ available: false }),
+    fetcher: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+  })
+  await controller.runSummary('s1', 'handoff')
+  assert.equal(controller.getState().notice.key, 'errorSummaryUnavailable')
+  assert.equal(controller.getState().notice.tone, 'error')
 }
 
 // Interleaved user/assistant messages keep durable order in both renderings.

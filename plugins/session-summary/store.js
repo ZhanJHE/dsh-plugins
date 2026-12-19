@@ -7,8 +7,8 @@
  * untouched; it is never silently rebuilt.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { dshHome } from '../../shared/compat.js'
 import { STATUS_BY_CODE } from '../../shared/http.js'
 
@@ -17,6 +17,8 @@ export const CACHE_NAME = 'session-summaries.json'
 export const HANDOFF_SUBDIR = 'handoffs'
 export const MAX_RECORDS = 200
 export const MAX_SESSION_ID = 512
+export const MAX_HANDOFFS = 100
+export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
 /** A request/storage failure with a stable public code and message. */
 export class SessionSummaryError extends Error {
@@ -61,6 +63,15 @@ function safeStem(sessionId) {
 /** The path of a session's handoff file. The hash keeps distinct odd ids apart. */
 export function handoffFile(sessionId, dir = handoffDirectory()) {
   return join(dir, `${safeStem(sessionId)}.md`)
+}
+
+function handoffPrefix(sessionId) {
+  return `${safeStem(sessionId)}-`
+}
+
+function snapshotFile(sessionId, dir, at) {
+  const stamp = new Date(at).toISOString().replace(/[-:.]/gu, '')
+  return join(dir, `${safeStem(sessionId)}-${stamp}-${randomUUID().slice(0, 8)}.md`)
 }
 
 function isObject(value) {
@@ -134,12 +145,24 @@ export async function writeCache(file, records) {
 }
 
 /** Keep the newest records when the cache exceeds its bound. */
-function trimRecords(records) {
-  if (records.length <= MAX_RECORDS) return records
+function trimRecords(records, maxRecords = MAX_RECORDS) {
+  if (records.length <= maxRecords) return records
   return records
     .slice()
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
-    .slice(0, MAX_RECORDS)
+    .slice(0, maxRecords)
+}
+
+async function writeAtomicDocument(file, markdown) {
+  const temp = join(dirname(file), `${basename(file)}.${process.pid}.${randomUUID()}.tmp`)
+  try {
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    await writeFile(temp, markdown, { encoding: 'utf8', mode: 0o600 })
+    await rename(temp, file)
+  } catch (error) {
+    try { await unlink(temp) } catch { /* the temp file may already be gone */ }
+    throw error
+  }
 }
 
 /**
@@ -150,6 +173,10 @@ function trimRecords(records) {
 export function createSummaryStore({
   cacheFile = cacheFilePath(),
   handoffDir = handoffDirectory(),
+  now = () => Date.now(),
+  retentionMs = RETENTION_MS,
+  maxRecords = MAX_RECORDS,
+  maxHandoffs = MAX_HANDOFFS,
 } = {}) {
   let chain = Promise.resolve()
   const serialize = (operation) => {
@@ -157,6 +184,51 @@ export function createSummaryStore({
     chain = run.then(() => undefined, () => undefined)
     return run
   }
+
+  async function removeHandoffFiles(sessionId) {
+    const direct = new Set([basename(handoffFile(sessionId, handoffDir))])
+    const prefix = handoffPrefix(sessionId)
+    let names = []
+    try {
+      names = await readdir(handoffDir)
+    } catch (error) {
+      if (error?.code === 'ENOENT') return 0
+      throw new SessionSummaryError(STATUS_BY_CODE.internal, 'handoff-delete-failed', '会话交接文件清理失败。')
+    }
+    let removed = 0
+    for (const name of names) {
+      if (!direct.has(name) && !(name.startsWith(prefix) && name.endsWith('.md'))) continue
+      await unlink(join(handoffDir, name))
+      removed += 1
+    }
+    return removed
+  }
+
+  async function cleanupHandoffs() {
+    let names = []
+    try {
+      names = (await readdir(handoffDir)).filter(name => name.endsWith('.md'))
+    } catch (error) {
+      if (error?.code === 'ENOENT') return
+      throw error
+    }
+    const entries = []
+    for (const name of names) {
+      try {
+        const info = await stat(join(handoffDir, name))
+        entries.push({ name, mtimeMs: info.mtimeMs })
+      } catch { /* a concurrent cleanup may already have removed it */ }
+    }
+    entries.sort((left, right) => right.mtimeMs - left.mtimeMs)
+    const cutoff = now() - retentionMs
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]
+      if (index >= maxHandoffs || entry.mtimeMs < cutoff) {
+        try { await unlink(join(handoffDir, entry.name)) } catch { /* best effort cleanup */ }
+      }
+    }
+  }
+
   return {
     cacheFile,
     handoffDir,
@@ -174,30 +246,57 @@ export function createSummaryStore({
       }
       return serialize(async () => {
         const cache = await readCache(cacheFile)
-        const records = cache.records.filter(item => item.sessionId !== record.sessionId)
+        const cutoff = now() - retentionMs
+        const records = cache.records.filter(item => item.sessionId !== record.sessionId
+          && Date.parse(item.createdAt) >= cutoff)
         records.push(record)
-        await writeCache(cacheFile, trimRecords(records))
+        await writeCache(cacheFile, trimRecords(records, maxRecords))
         return record
       })
     },
     writeHandoff(sessionId, markdown) {
       return serialize(async () => {
         const file = handoffFile(sessionId, handoffDir)
+        const snapshot = snapshotFile(sessionId, handoffDir, now())
         try {
-          await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-          const temp = join(dirname(file), `${safeStem(sessionId)}.${process.pid}.${randomUUID()}.tmp`)
-          try {
-            await writeFile(temp, markdown, { encoding: 'utf8', mode: 0o600 })
-            await rename(temp, file)
-          } catch (error) {
-            try { await unlink(temp) } catch { /* the temp file may already be gone */ }
-            throw error
-          }
+          await writeAtomicDocument(snapshot, markdown)
+          await writeAtomicDocument(file, markdown)
         } catch (error) {
           if (error instanceof SessionSummaryError) throw error
           throw new SessionSummaryError(STATUS_BY_CODE.internal, 'handoff-write-failed', '交接 Markdown 保存失败，请重试。')
         }
+        await cleanupHandoffs()
         return file
+      })
+    },
+    remove(sessionId) {
+      return serialize(async () => {
+        const cache = await readCache(cacheFile)
+        const records = cache.records.filter(item => item.sessionId !== sessionId)
+        const removedRecord = records.length !== cache.records.length
+        if (removedRecord) await writeCache(cacheFile, records)
+        const removedFiles = await removeHandoffFiles(sessionId)
+        return { removedRecord, removedFiles }
+      })
+    },
+    clearAll() {
+      return serialize(async () => {
+        const cache = await readCache(cacheFile)
+        const removedRecords = cache.records.length
+        await writeCache(cacheFile, [])
+        let removedFiles = 0
+        try {
+          for (const name of await readdir(handoffDir)) {
+            if (!name.endsWith('.md')) continue
+            await unlink(join(handoffDir, name))
+            removedFiles += 1
+          }
+        } catch (error) {
+          if (error?.code !== 'ENOENT') {
+            throw new SessionSummaryError(STATUS_BY_CODE.internal, 'handoff-delete-failed', '会话交接文件清理失败。')
+          }
+        }
+        return { removedRecords, removedFiles }
       })
     },
   }

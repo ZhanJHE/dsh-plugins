@@ -1,6 +1,6 @@
 # session-export（导出会话）
 
-在会话头部现有 utility 最左侧显示「导出会话」按钮，点击弹出「导出会话正文为Markdown」「导出会话正文为长图片」两项。两种输出共用同一份结构化文档，只写入系统剪贴板：Markdown 为 `text/plain`，长图为 `image/png`。
+在会话头部现有 utility 最左侧显示「导出会话」按钮。菜单含「导出会话正文为Markdown」「导出会话正文为长图片」「复制交接摘要（Markdown）」「保存交接文件并显示路径」：前两项把同一结构化文档以 `text/plain` / `image/png` 写入系统剪贴板；摘要两项调用 `session-summary` 的鉴权路由，复制 Markdown 或保存 Host 受管交接文件。保存文件不要求剪贴板权限；摘要功能关闭/路由 404 时提示不可用。
 
 ## 入口与交互
 
@@ -39,6 +39,7 @@
 - 固定 800 CSS px 宽，高度随内容增长；浅色文档风格：标题、元信息、用户消息圆角块、状态行、Markdown 标题/段落/项目符号与编号列表/代码块/引用/表格/分隔线、改动文件卡片。
 - 行内 Markdown 标记会去掉并显示其可见文字（链接保留标签，图片保留 alt 文字，行内代码保留内容）；原始 HTML 作为文本绘制，不解释执行。
 - 倍率依次尝试 `2 → 1.5 → 1`；要求画布单边不超过 30,000 px、面积不超过 160,000,000 像素。都放不下时返回「过长」错误并提示改用 Markdown，不会静默截断。
+- 列表项保留每项的嵌套层级、圆点/数字类型、有序起始编号和分隔符（例如 `3.`、`4)`）；缩进依据原始空白栈确定，兄弟项对齐，子项缩进绘制。
 - 输出 PNG（无透明背景）写入剪贴板。
 
 ## 剪贴板与错误处理
@@ -46,6 +47,7 @@
 - 支持 `ClipboardItem` 且 `navigator.clipboard.write` 可用时，在点击处理后立即发起延迟写入（`ClipboardItem` 的值是 Promise<Blob>），保留用户激活；写入失败时用已生成的文本或 PNG 再尝试 `writeText`/`write`。
 - 不支持延迟写入时先生成结果，再写剪贴板。
 - 同一时刻只执行一次导出；进行中的重复触发返回同一个 Promise。选另一项不会中断当前导出。
+- 复制摘要仍使用同一剪贴板控制器并报告 `toastSummaryCopied`/`errorClipboard`；保存交接文件不占剪贴板，成功提示携带 Host 返回路径（`toastSummarySaved`）并自动消失，路径过长时在提示中换行。
 - 结果提示键：`toastMarkdown`、`toastImage`、`errorRead`、`errorEmpty`、`errorTooLarge`、`errorRender`、`errorClipboard`；仅最后成功写入才显示成功。
 - 插件销毁时中止读取（`AbortController`），不显示迟到的成功/失败提示。
 

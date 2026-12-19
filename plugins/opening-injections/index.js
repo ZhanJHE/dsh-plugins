@@ -38,6 +38,16 @@ const PREVIEW_LIMIT = 240
 /** How many post-opening injections are listed at all. */
 const LATER_LIMIT = 60
 
+/** Durable append length plus last sequence; changes whenever the log grows. */
+function revisionOf(events) {
+  let last = -1
+  for (const event of events) {
+    const seq = Number(event?.seq)
+    if (Number.isSafeInteger(seq) && seq > last) last = seq
+  }
+  return `${events.length}:${last}`
+}
+
 /** Message sources that are not injections, so they stay out of the injection list. */
 const INPUT_KINDS = new Set(['user', 'model', 'tool', 'system-prompt'])
 
@@ -97,6 +107,7 @@ async function inspectSession(ctx, sessionId) {
   const log = await ctx.sessionQuery.readSession(sessionId)
   const events = Array.isArray(log.events) ? log.events : []
   const inheritedEventCount = Number(log.inheritedEventCount ?? 0)
+  let lastSeq = -1
 
   let turn = 0
   let step = 0
@@ -107,6 +118,7 @@ async function inspectSession(ctx, sessionId) {
   let headerSeen = false
   let model
   let tools = []
+  let toolSchemaChars = 0
   let contextSnapshot
   const injections = []
   const later = []
@@ -114,6 +126,7 @@ async function inspectSession(ctx, sessionId) {
 
   for (const event of events) {
     const seq = Number(event.seq)
+    if (Number.isSafeInteger(seq) && seq > lastSeq) lastSeq = seq
     if (event.type === 'turn/start') {
       turn = Number(event.data && event.data.turn) || turn
     } else if (event.type === 'step/start') {
@@ -136,9 +149,18 @@ async function inspectSession(ctx, sessionId) {
           model: typeof config.model === 'string' ? config.model : '',
           reason: typeof event.data.reason === 'string' ? event.data.reason : '',
         }
-        tools = header && Array.isArray(header.tools)
-          ? header.tools.map(tool => (tool && typeof tool.name === 'string' ? tool.name : '')).filter(Boolean)
-          : []
+        const rawTools = header && Array.isArray(header.tools) ? header.tools : []
+        tools = rawTools.map(tool => (tool && typeof tool.name === 'string' ? tool.name : '')).filter(Boolean)
+        // Measure the complete schema before discarding it. Counting the name
+        // array alone omits every description and parameter definition.
+        for (const tool of rawTools) {
+          if (!tool || typeof tool !== 'object') continue
+          try {
+            toolSchemaChars += JSON.stringify(tool).length
+          } catch {
+            // Values decoded from JSON are serializable; keep this defensive.
+          }
+        }
       }
     } else if (event.type === 'system/message') {
       const message = event.data && event.data.message
@@ -212,7 +234,7 @@ async function inspectSession(ctx, sessionId) {
     ? 0
     : contextSnapshot.reduce((total, section) => total + section.text.length, 0)
   const injectionChars = injections.reduce((total, item) => total + item.chars, 0)
-  const toolChars = tools.length === 0 ? 0 : JSON.stringify(tools).length
+  const toolChars = toolSchemaChars
 
   return {
     session: {
@@ -232,6 +254,7 @@ async function inspectSession(ctx, sessionId) {
     /** 'pending' means no request/header exists yet, so there is no opening. */
     openingState: openingBoundary === null ? 'pending' : 'captured',
     openingBoundary,
+    revision: lastSeq,
     model,
     systemPrompt: systemPrompt === undefined
       ? undefined
@@ -339,20 +362,21 @@ async function handleContext(ctx, req, res, cache) {
         sendJson(res, 404, { error: 'step not found' })
         return
       }
-      sendJson(res, 200, { session, ...detail })
+      sendJson(res, 200, { session, revision: revisionOf(events), ...detail })
       return
     }
 
     const cached = cache.get(sessionId)
     let report
-    if (cached !== undefined && cached.eventsLength === events.length) {
+    const revision = revisionOf(events)
+    if (cached !== undefined && cached.revision === revision) {
       report = cached.report
     } else {
       report = buildContextReport(events)
-      cache.set(sessionId, { eventsLength: events.length, report })
+      cache.set(sessionId, { revision, report })
       while (cache.size > 20) cache.delete(cache.keys().next().value)
     }
-    sendJson(res, 200, { session, ...report })
+    sendJson(res, 200, { session, revision, ...report })
   } catch (error) {
     console.error(`[${CONTEXT_ROUTE}]`, error)
     sendJson(res, 500, { error: 'Unable to read this Session context.' })

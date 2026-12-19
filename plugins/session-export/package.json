@@ -1,6 +1,6 @@
 {
   "name": "@local/session-export",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Export the current Session's visible conversation body as Markdown or a long PNG image from the Session header.",

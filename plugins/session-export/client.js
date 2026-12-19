@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'session-export'
     const EXPORT_ROUTE = '/ck-suite/session-export'
+    const SUMMARY_ROUTE = '/ck-suite/session-summary'
     const CHANGES_ROUTE = 'api/changes.summary'
     const MODEL_VERSION = 1
     const IMAGE_WIDTH = 800
@@ -31,8 +32,14 @@ window.__ModuleLoader__.load({
         menuLabel: '导出会话选项',
         menuMarkdown: '导出会话正文为Markdown',
         menuImage: '导出会话正文为长图片',
+        menuSummaryCopy: '复制交接摘要（Markdown）',
+        menuSummarySave: '保存交接文件并显示路径',
         toastMarkdown: '会话正文已导出为 Markdown',
         toastImage: '会话正文已导出为长图',
+        toastSummaryCopied: '交接摘要已复制到剪贴板',
+        toastSummarySaved: '交接文件已保存：{path}',
+        errorSummary: '无法生成会话摘要，请稍后重试',
+        errorSummaryUnavailable: '会话摘要功能未启用或不可用',
         errorRead: '无法读取会话，请稍后重试',
         errorEmpty: '当前会话没有可导出的内容',
         errorTooLarge: '会话内容过长，无法生成单张长图，请改用 Markdown 导出',
@@ -63,8 +70,14 @@ window.__ModuleLoader__.load({
         menuLabel: 'Export conversation options',
         menuMarkdown: 'Export conversation body as Markdown',
         menuImage: 'Export conversation body as a long image',
+        menuSummaryCopy: 'Copy handoff summary (Markdown)',
+        menuSummarySave: 'Save handoff file and show path',
         toastMarkdown: 'Conversation body exported as Markdown',
         toastImage: 'Conversation body exported as a long image',
+        toastSummaryCopied: 'Handoff summary copied to the clipboard',
+        toastSummarySaved: 'Handoff file saved: {path}',
+        errorSummary: 'Could not generate the session summary. Try again.',
+        errorSummaryUnavailable: 'Session summary is disabled or unavailable.',
         errorRead: 'Could not read the conversation. Try again.',
         errorEmpty: 'There is nothing to export in this conversation.',
         errorTooLarge: 'This conversation is too long for one image. Export it as Markdown instead.',
@@ -605,18 +618,34 @@ window.__ModuleLoader__.load({
         if (firstList !== null) {
           const ordered = /^\d/u.test(firstList[1])
           const items = []
+          const itemMeta = []
+          const indents = []
+          const baseIndent = /^\s*/u.exec(line)[0].length
           while (i < lines.length) {
             const current = lines[i]
-            const marker = /^\s{0,3}([-+*]|\d+[.)])\s+(.*)$/u.exec(current)
+            const marker = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/u.exec(current)
             if (marker !== null) {
-              items.push(marker[2])
+              const indent = marker[1].replace(/\t/gu, '  ').length
+              if (indent < baseIndent) break
+              while (indents.length > 0 && indent < indents[indents.length - 1]) indents.pop()
+              if (indents.length === 0 || indent > indents[indents.length - 1]) indents.push(indent)
+              const token = marker[2]
+              const orderedItem = /^\d/u.test(token)
+              const number = orderedItem ? Number.parseInt(token, 10) : null
+              items.push(marker[3])
+              itemMeta.push({
+                level: Math.max(0, indents.indexOf(indent)),
+                marker: orderedItem ? 'ordered' : 'bullet',
+                number,
+                delimiter: orderedItem ? token.slice(-1) : '',
+              })
               i += 1
               continue
             }
             if (current.trim() === '') {
               let j = i + 1
               while (j < lines.length && lines[j].trim() === '') j += 1
-              if (j < lines.length && /^\s{0,3}(?:[-+*]|\d+[.)])\s+/u.test(lines[j])) {
+              if (j < lines.length && /^\s*(?:[-+*]|\d+[.)])\s+/u.test(lines[j])) {
                 i = j
                 continue
               }
@@ -629,7 +658,7 @@ window.__ModuleLoader__.load({
             }
             break
           }
-          blocks.push({ type: 'list', ordered, items })
+          blocks.push({ type: 'list', ordered, items, itemMeta })
           continue
         }
         const paragraph = [lines[i].trim()]
@@ -869,10 +898,19 @@ window.__ModuleLoader__.load({
               mark.toLowerCase() === 'x' ? '☑ ' : '☐ '
             ))
             item = stripInlineMarkdown(item)
-            const indent = 24
+            const meta = block.itemMeta?.[itemIndex] ?? {
+              level: 0,
+              marker: block.ordered ? 'ordered' : 'bullet',
+              number: itemIndex + 1,
+              delimiter: '.',
+            }
+            const depth = Math.max(0, Math.min(6, Number(meta.level) || 0))
+            const indent = 24 + depth * 18
             const lines = wrapPlainText(item, Math.max(40, width - indent), TYPE.body.font, measure)
-            const marker = block.ordered ? `${itemIndex + 1}.` : '•'
-            ops.push(makeTextOp(marker, x, y, TYPE.listMarker, bodyColor))
+            const marker = meta.marker === 'ordered'
+              ? `${Number.isFinite(meta.number) ? meta.number : itemIndex + 1}${meta.delimiter || '.'}`
+              : '•'
+            ops.push(makeTextOp(marker, x + depth * 18, y, TYPE.listMarker, bodyColor))
             let cy = y
             for (const line of lines) {
               if (line !== '') ops.push(makeTextOp(line, x + indent, cy, TYPE.body, bodyColor))
@@ -1334,18 +1372,20 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function noticeOf(key, tone) {
+      function noticeOf(key, tone, params) {
         noticeSeq += 1
-        return { key, tone, seq: noticeSeq }
+        return params === undefined
+          ? { key, tone, seq: noticeSeq }
+          : { key, tone, seq: noticeSeq, params }
       }
 
-      function finish(key, tone) {
+      function finish(key, tone, params) {
         if (disposed) return
-        publish({ busy: false, notice: noticeOf(key, tone) })
+        publish({ busy: false, notice: noticeOf(key, tone, params) })
       }
 
-      function fail(key) {
-        finish(key, 'error')
+      function fail(key, params) {
+        finish(key, 'error', params)
       }
 
       function successKey(mode) {
@@ -1449,6 +1489,89 @@ window.__ModuleLoader__.load({
         return final
       }
 
+      function runSummary(sessionId, action) {
+        if (disposed) return Promise.resolve()
+        if (pending !== null) return pending.promise
+        if (action !== 'generate' && action !== 'handoff') {
+          fail('errorSummary')
+          return Promise.resolve()
+        }
+        if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+          fail('errorSummary')
+          return Promise.resolve()
+        }
+        if (action === 'generate'
+          && (!clipboard || typeof clipboard.available !== 'function' || !clipboard.available())) {
+          fail('errorClipboard')
+          return Promise.resolve()
+        }
+        const abort = new AbortController()
+        publish({ busy: true, notice: null })
+        const work = (async () => {
+          try {
+            const response = await fetcher(
+              `${SUMMARY_ROUTE}?session=${encodeURIComponent(sessionId)}`,
+              {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ action }),
+                signal: abort.signal,
+              },
+            )
+            if (response.status === 404) {
+              finish('errorSummaryUnavailable', 'error')
+              return
+            }
+            let data
+            try {
+              data = await response.json()
+            } catch {
+              finish('errorSummary', 'error')
+              return
+            }
+            if (!response.ok || !data || data.ok !== true) {
+              finish('errorSummary', 'error')
+              return
+            }
+            if (action === 'generate') {
+              const markdown = typeof data.markdown === 'string' ? data.markdown : ''
+              if (markdown.trim() === '') {
+                finish('errorSummary', 'error')
+                return
+              }
+              try {
+                await clipboard.writeResolved({
+                  mime: 'text/plain',
+                  text: markdown,
+                  blob: new Blob([markdown], { type: 'text/plain' }),
+                })
+              } catch {
+                finish('errorClipboard', 'error')
+                return
+              }
+              finish('toastSummaryCopied', 'success')
+              return
+            }
+            const file = typeof data.file === 'string' ? data.file : ''
+            if (file === '') {
+              finish('errorSummary', 'error')
+              return
+            }
+            finish('toastSummarySaved', 'success', { path: file })
+          } catch (error) {
+            if (abort.signal.aborted || disposed) return
+            fail('errorSummary')
+          }
+        })()
+        const final = work.then(() => {}, () => {}).then(() => {
+          if (pending !== null && pending.abort === abort) pending = null
+          if (!disposed && state.busy) publish({ busy: false, notice: state.notice })
+        })
+        pending = { abort, promise: final }
+        return final
+      }
+
       function dismiss(seq) {
         if (disposed || state.notice === null) return
         if (seq !== undefined && state.notice.seq !== seq) return
@@ -1475,7 +1598,7 @@ window.__ModuleLoader__.load({
         listeners.clear()
       }
 
-      return { getState, subscribe, run, dismiss, dispose }
+      return { getState, subscribe, run, runSummary, dismiss, dispose }
     }
 
     function useControllerState(controller) {
@@ -1630,7 +1753,7 @@ window.__ModuleLoader__.load({
               : 'var(--dsw-alias-state-success-primary)',
           },
         }),
-        h('span', { style: S.toastText }, t(notice.key)),
+        h('span', { style: S.toastText }, t(notice.key, notice.params ?? {})),
       )
     }
 
@@ -1746,7 +1869,10 @@ window.__ModuleLoader__.load({
         const trigger = ui.trigger
         menu.close()
         if (trigger !== null && typeof trigger.focus === 'function') trigger.focus()
-        if (typeof sessionId === 'string') void controller.run(sessionId, mode)
+        if (typeof sessionId !== 'string') return
+        if (mode === 'summary-copy') void controller.runSummary(sessionId, 'generate')
+        else if (mode === 'summary-save') void controller.runSummary(sessionId, 'handoff')
+        else void controller.run(sessionId, mode)
       }
       const onMenuKeyDown = (event) => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
@@ -1797,6 +1923,8 @@ window.__ModuleLoader__.load({
       },
         h('button', itemProps('markdown', firstItemRef), t('menuMarkdown')),
         h('button', itemProps('image', null), t('menuImage')),
+        h('button', itemProps('summary-copy', null), t('menuSummaryCopy')),
+        h('button', itemProps('summary-save', null), t('menuSummarySave')),
       )
     }
 

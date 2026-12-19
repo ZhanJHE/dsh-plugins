@@ -1,6 +1,6 @@
 {
   "name": "@local/session-summary",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Structured local session summaries and handoff files for DeepSeek Harness.",

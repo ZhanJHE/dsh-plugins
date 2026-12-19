@@ -4,7 +4,9 @@
  * Run: node test/auto-update.mjs
  */
 import { dirname, resolve } from 'node:path'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -13,9 +15,12 @@ const { DSH_VERSION_AT_CREATION } = await import(asUrl('shared/catalog.js'))
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 const SHA = 'b14bc0e17189089677d1550d6d310955c259fa3a'
-const settle = async () => { for (let index = 0; index < 6; index += 1) await new Promise(done => setImmediate(done)) }
+const settle = async () => {
+  await new Promise(done => setTimeout(done, 100))
+  for (let index = 0; index < 6; index += 1) await new Promise(done => setImmediate(done))
+}
 
-function indexDoc(versions, engines = {}) {
+function indexDoc(versions, engines = {}, yanked = []) {
   return {
     format: 1,
     plugins: [{
@@ -25,6 +30,14 @@ function indexDoc(versions, engines = {}) {
         engines: { dsh: engines[version] ?? DSH_VERSION_AT_CREATION },
         recommendedDsh: engines[version] ?? DSH_VERSION_AT_CREATION,
         source: {
+          type: 'git',
+          url: 'https://github.com/ZhanJHE/dsh-plugins.git',
+          commit: SHA,
+        },
+      })),
+      yanked: yanked.map(item => ({
+        ...item,
+        source: item.source ?? {
           type: 'git',
           url: 'https://github.com/ZhanJHE/dsh-plugins.git',
           commit: SHA,
@@ -49,7 +62,16 @@ class MockReq {
   resume() {}
 }
 
-async function fixture({ versions = ['1.8.4'], engines = {}, bundle, reminders = [], updateResult = { from: '1.8.4', to: '1.8.5', step: 'install', result: { application: 'applied' } }, failFetch = false, failNetwork = false, failRaw = false, invalidIndex = false, deferFirst = false }) {
+const homes = []
+async function fixture({ versions = ['1.8.4'], engines = {}, yanked = [], bundle, reminders = [], memory = false, updateResult = { from: '1.8.4', to: '1.8.5', step: 'install', result: { application: 'applied' } }, failFetch = false, failNetwork = false, failRaw = false, invalidIndex = false, deferFirst = false }) {
+  const home = mkdtempSync(join(tmpdir(), 'ck-auto-update-'))
+  homes.push(home)
+  process.env.DSH_HOME = home
+  const stateFile = join(home, 'ck-plugin-suite', 'update-state.json')
+  if (memory) {
+    mkdirSync(join(home, 'ck-plugin-suite'), { recursive: true })
+    writeFileSync(join(home, 'ck-plugin-suite', 'memory.json'), '{"version":1,"revision":1,"entries":[]}\n', 'utf8')
+  }
   let fetches = 0
   const urls = []
   let releaseFirst = () => {}
@@ -62,7 +84,7 @@ async function fixture({ versions = ['1.8.4'], engines = {}, bundle, reminders =
     if (failNetwork) throw new TypeError('fetch failed')
     if (failRaw && String(givenUrl).startsWith('https://raw.githubusercontent.com/')) throw new TypeError('fetch failed')
     if (invalidIndex) return { ok: true, text: async () => '{}' }
-    return { ok: true, text: async () => JSON.stringify(indexDoc(versions, engines)) }
+    return { ok: true, text: async () => JSON.stringify(indexDoc(versions, engines, yanked)) }
   }
   const routes = []
   const updates = []
@@ -104,6 +126,7 @@ async function fixture({ versions = ['1.8.4'], engines = {}, bundle, reminders =
     },
     webServer,
     connection: { requestRejection: () => undefined },
+    profileContext: { name: 'web' },
     logger: { warn() {}, error() {} },
   }
   const { apply } = await import(`${asUrl('plugins/ck-control/index.js')}?auto-update=${Date.now()}-${Math.random()}`)
@@ -126,6 +149,9 @@ async function fixture({ versions = ['1.8.4'], engines = {}, bundle, reminders =
     post: action => call({ action }),
     updates,
     settingsWrites,
+    stateFile,
+    readState: () => JSON.parse(readFileSync(stateFile, 'utf8')),
+    stateExists: () => existsSync(stateFile),
     releaseFirst,
     get fetches() { return fetches },
     get urls() { return urls },
@@ -141,7 +167,8 @@ const newer = await fixture({ versions: ['1.8.4', '1.8.5'], bundle: gitBundle })
 const newerStatus = await newer.status()
 check(newer.fetches === 1, 'check runs once at activation')
 check(newerStatus.data.update?.latest === '1.8.5', 'newer version is advertised')
-check(newer.settingsWrites.some(([, patch]) => patch.remindedVersions?.includes('1.8.5')), 'reminder is persisted')
+check(newer.readState().remindedVersions.includes('1.8.5'), 'reminder is persisted in the durable update state')
+check(newer.settingsWrites.length === 0, 'reminder no longer writes the settings form')
 check((await newer.status()).data.update?.latest === '1.8.5', 'panel reads the cached status')
 check(newer.fetches === 1, 'reading status never re-fetches')
 
@@ -158,6 +185,42 @@ check(remindedApply.status === 200 && reminded.updates.length === 1,
 
 const same = await fixture({ versions: ['1.8.3', '1.8.4'], bundle: gitBundle })
 check((await same.status()).data.update?.latest === null, 'same version is not advertised')
+
+// Yanked releases never become candidates. The current yanked install stays
+// visible with its reason and the best lower active release is offered as an
+// offline rollback command for the running profile.
+const withheld = await fixture({
+  versions: ['1.8.3'],
+  bundle: { ...gitBundle, version: '1.8.4' },
+  yanked: [{ version: '1.8.4', yankedAt: '2026-12-19T00:00:00.000Z', reason: 'broken cache migration', replacedBy: '1.8.5' }],
+})
+const withheldStatus = await withheld.status()
+check(withheldStatus.data.update?.latest === null, 'a newer yanked version is not offered')
+check(withheldStatus.data.update?.yankedCurrent?.version === '1.8.4', 'the installed yanked version is reported')
+check(withheldStatus.data.update?.yankedCurrent?.reason === 'broken cache migration', 'the withdrawal reason is visible')
+check(withheldStatus.data.update?.rollback?.version === '1.8.3', 'the best lower active release is the rollback target')
+check(withheldStatus.data.update?.rollback?.commit === SHA
+  && withheldStatus.data.update.rollback.command.startsWith('dsh plugin --profile web add git+https://github.com/ZhanJHE/dsh-plugins.git#')
+  && withheldStatus.data.update.rollback.command.endsWith(SHA),
+'the rollback command pins the previous commit and names the profile')
+const withheldNoRollback = await fixture({
+  versions: ['1.8.4'],
+  bundle: { ...gitBundle, version: '1.8.4' },
+  yanked: [{ version: '1.8.4', reason: '' }],
+})
+check((await withheldNoRollback.status()).data.update?.rollback === null, 'no lower active version means no rollback target')
+const rollbackWithMemory = await fixture({
+  versions: ['0.7.1'],
+  memory: true,
+  bundle: { ...gitBundle, version: '0.8.1' },
+  yanked: [{ version: '0.8.1', reason: '' }],
+})
+const rollbackMemoryStatus = await rollbackWithMemory.status()
+check(typeof rollbackMemoryStatus.data.update?.rollback?.prepareCommand === 'string'
+  && rollbackMemoryStatus.data.update.rollback.prepareCommand.includes('export-legacy-memory.mjs'),
+'rollback below 0.8.0 exports memory to the legacy AGENTS.md block first')
+const mixed = await fixture({ versions: ['1.8.4', '1.8.5'], bundle: gitBundle, yanked: [{ version: '1.8.5', reason: 'bad' }] })
+check((await mixed.status()).data.update?.error === 'invalid_index', 'a version in both active and yanked lists is invalid')
 
 const offline = await fixture({ bundle: gitBundle, failFetch: true })
 check((await offline.status()).data.update?.error === 'timeout', 'offline check reports a stable code')
@@ -223,6 +286,10 @@ check(applied.updates.length === 1, 'apply calls updateBundle once')
 check(applied.updates[0][0] === '@zhanjhe/dsh-plugins' && applied.updates[0][1] === '1.8.5', 'apply uses the remote version')
 check(applied.updates[0][2]?.spec === `git+https://github.com/ZhanJHE/dsh-plugins.git#${SHA}`, 'apply pins the exact commit')
 check(applyResult.data.application === 'applied' && applyResult.data.needsRestart === false, 'apply result is reported')
+const applyState = applied.readState()
+check(applyState.pendingUpdate === null, 'pending update marker is cleared after apply')
+check(applyState.history.some(item => item.version === '1.8.4' && item.source.includes('#a14bc0e17189089677d1550d6d310955c259fa3a')),
+  'previous installed version and source are recorded for offline rollback')
 
 const restart = await fixture({ versions: ['1.8.5'], bundle: gitBundle, updateResult: { from: '1.8.4', to: '1.8.5', step: 'install', result: { application: 'restart-required' } } })
 check((await restart.post('apply')).data.needsRestart === true, 'restart-required is surfaced')
@@ -294,3 +361,4 @@ if (failures.length) {
   process.exit(1)
 }
 console.log('OK — GitHub update check, manual refresh, DSH filtering and reminders passed')
+for (const home of homes) rmSync(home, { recursive: true, force: true })

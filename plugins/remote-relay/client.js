@@ -41,6 +41,7 @@ window.__ModuleLoader__.load({
         fromAssistant: 'Relay assistant',
         workDone: 'Work completed',
         workEnded: 'Work ended',
+        feedGap: 'Some older relay messages have expired and cannot be restored.',
         readOnly: 'This page is a read-only mirror. Continue the conversation in the UU remote terminal.',
       },
       zh: {
@@ -64,6 +65,7 @@ window.__ModuleLoader__.load({
         fromAssistant: '远程中转助理',
         workDone: '工作已完成',
         workEnded: '工作已结束',
+        feedGap: '部分较早的远程中转消息已过期，无法补全。',
         readOnly: '本页是只读镜像；继续对话请在 UU远程终端中进行。',
       },
     }
@@ -167,7 +169,7 @@ window.__ModuleLoader__.load({
     function useRelayFeed(registerInterval) {
       const [state, setState] = useState({
         events: [], cursor: 0, connected: false, lastCliSeenAt: null,
-        relaySessionId: null, launcherPath: '',
+        relaySessionId: null, launcherPath: '', gap: false, lostCount: 0,
       })
       const [error, setError] = useState(false)
       const [loading, setLoading] = useState(true)
@@ -175,12 +177,23 @@ window.__ModuleLoader__.load({
       const epochRef = useRef('')
       const load = useCallback(async () => {
         const after = cursorRef.current
-        const payload = await fetchJson(`${API}?after=${encodeURIComponent(String(after))}`)
+        const query = new URLSearchParams({ after: String(after) })
+        if (epochRef.current !== '') query.set('epoch', epochRef.current)
+        const payload = await fetchJson(`${API}?${query.toString()}`)
         const incoming = Array.isArray(payload.events) ? payload.events : []
-        const cursor = Number.isInteger(payload.cursor) ? payload.cursor : after
         const epoch = typeof payload.epoch === 'string' ? payload.epoch : ''
-        const replace = payload.reset === true || cursor < after ||
+        const replace = payload.reset === true || payload.gap === true ||
+          (Number.isInteger(payload.cursor) && payload.cursor < after) ||
           (epochRef.current !== '' && epoch !== '' && epoch !== epochRef.current)
+        const deliveredMax = incoming.reduce((max, event) =>
+          Number.isInteger(event?.id) ? Math.max(max, event.id) : max, 0)
+        let cursor = payload.reset === true || payload.gap === true
+          ? (incoming.length > 0 ? deliveredMax : 0)
+          : Math.max(after, deliveredMax)
+        // Adopt the server tail only when this response's events cover it.
+        if (Number.isInteger(payload.cursor) && payload.cursor > cursor && deliveredMax === payload.cursor) {
+          cursor = payload.cursor
+        }
         epochRef.current = epoch
         cursorRef.current = cursor
         setState(previous => {
@@ -200,6 +213,8 @@ window.__ModuleLoader__.load({
             lastCliSeenAt: Number.isFinite(payload.lastCliSeenAt) ? payload.lastCliSeenAt : null,
             relaySessionId: typeof payload.relaySessionId === 'string' ? payload.relaySessionId : null,
             launcherPath: typeof payload.launcherPath === 'string' ? payload.launcherPath : '',
+            gap: payload.gap === true,
+            lostCount: Number.isFinite(payload.lost?.count) ? payload.lost.count : 0,
           }
         })
         setError(false)
@@ -308,6 +323,9 @@ window.__ModuleLoader__.load({
           h('p', { key: 'subtitle', style: S.hint }, t('subtitle')),
           state.lastCliSeenAt && connected
             ? h('p', { key: 'seen', style: S.hint }, `${t('lastSeen')}: ${formatTime(state.lastCliSeenAt)}`)
+            : null,
+          state.gap === true
+            ? h('p', { key: 'gap', style: S.error }, state.lostCount > 0 ? `${t('feedGap')} (${state.lostCount})` : t('feedGap'))
             : null,
           error ? h('p', { key: 'error', style: S.error }, t('loadError')) : null,
           h('div', { key: 'launch', style: S.launch }, [

@@ -2,9 +2,9 @@
  * Host half of the turn-chime bundle.
  *
  * It collects durable `turn/end` session events and exposes the most recent
- * one per Session through an authenticated route. The Client half subscribes
- * to the forwarded `api-session/status` signal and pulls this route to decide
- * whether a turn really ended (and why), instead of guessing from `running`.
+ * one per Session through an authenticated route. The Client half debounces
+ * the forwarded `api-session/activity` signal and pulls this route to decide
+ * whether a durable turn really ended (and why); activity is only a hint.
  */
 import { EVENT_TYPES } from '../../shared/catalog.js'
 import { registerSecureRoute, sendJson } from '../../shared/http.js'

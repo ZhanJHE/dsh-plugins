@@ -75,9 +75,27 @@ async function readBody(req) {
   })
 }
 
+function readHandshake(url) {
+  const handshake = {}
+  if (url.searchParams.has('epoch')) {
+    const epoch = url.searchParams.get('epoch') ?? ''
+    if (epoch.length > 128) throw new BridgeError(400, 'bad-request', 'epoch is too long.')
+    handshake.epoch = epoch
+  }
+  if (url.searchParams.has('after')) {
+    const after = Number.parseInt(url.searchParams.get('after') ?? '', 10)
+    if (!Number.isSafeInteger(after) || after < 0) {
+      throw new BridgeError(400, 'bad-request', 'after must be a non-negative integer.')
+    }
+    handshake.after = after
+  }
+  return handshake
+}
+
 /**
  * Start the local bridge.
  * @param {{ getStatus: Function, sendMessage: Function, getUpdates: Function }} handlers
+ *   `getStatus(handshake)` and `getUpdates(handshake)` receive `{ after?, epoch? }`.
  */
 export async function startBridge(handlers) {
   const token = randomBytes(32).toString('hex')
@@ -100,16 +118,12 @@ export async function startBridge(handlers) {
 
       const url = new URL(req.url || '/', 'http://127.0.0.1')
       if (req.method === 'GET' && url.pathname === '/v1/status') {
-        send(res, 200, { ok: true, ...(await handlers.getStatus()) })
+        send(res, 200, { ok: true, ...(await handlers.getStatus(readHandshake(url))) })
         return
       }
       if (req.method === 'GET' && url.pathname === '/v1/updates') {
-        const after = Number.parseInt(url.searchParams.get('after') ?? '0', 10)
-        if (!Number.isSafeInteger(after) || after < 0) {
-          send(res, 400, { ok: false, code: 'bad-request', message: 'after must be a non-negative integer.' })
-          return
-        }
-        send(res, 200, { ok: true, ...(await handlers.getUpdates(after)) })
+        const handshake = readHandshake(url)
+        send(res, 200, { ok: true, ...(await handlers.getUpdates({ after: handshake.after ?? 0, epoch: handshake.epoch })) })
         return
       }
       if (req.method === 'POST' && url.pathname === '/v1/messages') {

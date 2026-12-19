@@ -19,6 +19,7 @@ export const ENDPOINT_FILE = 'terminal-cli-endpoint.json'
 const BODY_LIMIT = 1024 * 1024
 const IMAGE_BODY_LIMIT = 16 * 1024 * 1024
 const HEARTBEAT_MS = 10000
+export const UI_DISCONNECT_GRACE_MS = 3000
 const MAX_TEXT = 200000
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const CLIENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,95}$/u
@@ -134,6 +135,10 @@ export class TerminalHost {
     this.offLease = null
     this.uiDisposers = []
     this.cleanupListeners = []
+    this.uiGraceMs = Number.isFinite(options.uiGraceMs) && options.uiGraceMs >= 0
+      ? options.uiGraceMs
+      : UI_DISCONNECT_GRACE_MS
+    this.uiGraceTimers = new Map()
   }
 
   service(name) {
@@ -566,7 +571,9 @@ export class TerminalHost {
         fail(404, 'session-not-found', '找不到该会话，或它是归档/子代理会话。')
       }
     }
-    const takeover = body.takeover !== false
+    // The bridge protocol is fail-closed: only an explicit boolean true may
+    // displace the current holder. A missing or non-boolean value queues.
+    const takeover = body.takeover === true
     const lease = this.manager.acquire(sessionId, { kind: 'cli', id: clientId, takeover })
     if (!lease.granted) {
       return { granted: false, lease, session: await this.sessionInfo(sessionId) }
@@ -1031,6 +1038,8 @@ export class TerminalHost {
           sendFailure(res, 400, 'bad-client', 'Invalid clientId.')
           return
         }
+        const previous = this.uiStreams.get(clientId)
+        this.cancelUiGrace(clientId)
         res.writeHead(200, {
           'content-type': 'text/event-stream; charset=utf-8',
           'cache-control': 'no-store',
@@ -1041,11 +1050,13 @@ export class TerminalHost {
         this.uiStreams.set(clientId, { res })
         this.manager.touch('ui', clientId)
         writeSse(res, { type: 'snapshot', leases: this.manager.snapshotAll() })
+        if (previous && previous.res !== res) {
+          try { previous.res.end() } catch { /* replaced stream already closed */ }
+        }
         const cleanup = () => {
           if (this.uiStreams.get(clientId)?.res !== res) return
           this.uiStreams.delete(clientId)
-          this.cancelClientInteractions('ui', clientId)
-          this.manager.disconnect('ui', clientId)
+          this.scheduleUiDisconnect(clientId)
         }
         req.on('close', cleanup)
         res.on('close', cleanup)
@@ -1106,6 +1117,27 @@ export class TerminalHost {
     }
   }
 
+  cancelUiGrace(clientId) {
+    const timer = this.uiGraceTimers.get(clientId)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    this.uiGraceTimers.delete(clientId)
+  }
+
+  scheduleUiDisconnect(clientId) {
+    if (this.stopped) return
+    this.cancelUiGrace(clientId)
+    const timer = setTimeout(() => {
+      if (this.uiGraceTimers.get(clientId) !== timer) return
+      this.uiGraceTimers.delete(clientId)
+      if (this.stopped || this.uiStreams.has(clientId)) return
+      this.cancelClientInteractions('ui', clientId)
+      this.manager.disconnect('ui', clientId)
+    }, this.uiGraceMs)
+    timer.unref?.()
+    this.uiGraceTimers.set(clientId, timer)
+  }
+
   registerUi() {
     for (const suffix of ['/stream', '/lease', '/takeover']) {
       const path = `${UI_PATH}${suffix}`
@@ -1120,6 +1152,8 @@ export class TerminalHost {
     if (this.stopped) return
     this.stopped = true
     if (this.timer) clearInterval(this.timer)
+    for (const timer of this.uiGraceTimers.values()) clearTimeout(timer)
+    this.uiGraceTimers.clear()
     this.offLease?.()
     this.offLease = null
     for (const dispose of this.uiDisposers.splice(0)) {

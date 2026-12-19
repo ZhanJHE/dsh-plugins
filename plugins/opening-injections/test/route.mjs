@@ -83,6 +83,13 @@ check(Array.isArray(detail.data.categories) && detail.data.categories.length > 0
 const legacyOpening = await call('/dsh-opening-injections/inspect', '?session=s1')
 check(legacyOpening.status === 200, 'legacy opening report returns 200')
 check(legacyOpening.data.systemPrompt?.text === 'system prompt', 'legacy request/header.system still fills the opening prompt')
+const schemaChars = JSON.stringify(events[2].data.header.tools[0]).length
+check(legacyOpening.data.totals?.toolChars === schemaChars,
+  'tool characters measure the complete schema, not just the tool name array')
+check(legacyOpening.data.totals?.toolChars > JSON.stringify(['bash']).length,
+  'schema measurement includes descriptions and parameters')
+check(legacyOpening.data.revision === 6, 'opening report exposes the last durable sequence')
+check(summary.data.revision === '6:6', 'context summary exposes a revision derived from events and last sequence')
 
 // Current DSH shape: the prompt arrives in system/message sections before the
 // first request/header and request/header no longer carries a system field.
