@@ -56,7 +56,15 @@ export async function executeBtw(ctx, invocation, sidechat) {
   try {
     if (sidechat !== undefined && sidechat !== null && typeof sidechat.fork === 'function') {
       forked = await sidechat.fork({ sessionId: agent.id })
+    } else if (typeof ctx.sessionController?.forkSession === 'function') {
+      // DSH 0.4: fork() ignores origin. Classify the child explicitly through
+      // the planner while keeping the latest-completed-turn cut.
+      forked = await ctx.sessionController.forkSession(agent.id, () => ({
+        cut: { kind: 'latest-completed-turn' },
+        meta: { origin: 'side' },
+      }))
     } else {
+      // DSH 0.3: fork() still accepts the side origin directly.
       forked = await ctx.sessionController.fork({ sessionId: agent.id, origin: 'side' })
     }
   } catch (error) {

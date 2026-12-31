@@ -46,6 +46,21 @@ one `(turn, step)`, so a failed attempt and its retry are each counted once.
 `cacheWriteTokens`-only samples and zero-token requests with a positive request
 count are retained by both cache pruning and save/load round trips.
 
+Unattributed attempts are counted when a usage sample is accepted without a
+complete provider/model source. Each pending attempt is dated by its own event
+time in `unattributedDays`; the scalar `unattributedAttempts` remains the
+diagnostic total. A later same-slot `assistant/message` that supplies the source
+removes the attempt from that original day (retroactive reattribution), and a
+same-slot replacement removes the superseded attempt from its original day.
+`llm/retry-started` closes the slot, so a failed attempt and its retry are
+separate attempts. `today`, `history` and `sources` sum only days inside their
+requested window. An event without a reliable time is reported separately as
+`unattributedUndated`; a legacy cached scalar without dated buckets is reported
+as `unattributedUnavailable` and triggers a durable rescan, never a today count.
+The audit route's `unattributedAttemptsAllTime` (aliased by its global
+`unattributedAttempts`) is an explicitly all-time diagnostic, not a window
+statistic.
+
 ### Endpoint and model attribution
 
 Every settled `assistant/message` records `data.message.source.provider` — the
@@ -116,11 +131,19 @@ also returns a top-N `models` array.
 The Client consumes Host revisions from the authenticated SSE route
 `GET /dsh-token-usage/events` (only revision/status frames, no usage rows) and
 still refreshes immediately on durable `turn/end` and when a hidden tab becomes
-visible. It has no `setInterval` polling and no `api-session/status` guess
-subscription. The EventSource and debounce timer are closed on plugin unload.
-When the installed Host exposes `sessionProjections.onEventChanged`, live
-aggregate revisions are driven by that official publication feed; the
-`session/event` projection read remains the fallback.
+visible. It also schedules a wake-up at the next local midnight and a bounded
+60-second local-day health check (the check only compares the local date key;
+same-day checks do not fetch usage). This covers continuous visibility across
+midnight, timezone/DST changes and a throttled background tab without a fixed
+24-hour timer or a new model event. All mounted windows share one debounced
+refresh, so the bottom strip and panel refresh once each rather than spawning a
+refresh storm. A day change only changes the display window: the Host route
+does not mutate successful aggregate `revision`/`updatedAt`. The Client has no
+`setInterval` polling and no `api-session/status` guess subscription. The
+EventSource, debounce timer and day timer are cleared on plugin unload. When
+the installed Host exposes `sessionProjections.onEventChanged`, live aggregate
+revisions are driven by that official publication feed; the `session/event`
+projection read remains the fallback.
 
 Settings and adapter changes reload the endpoint map. A mapping change sets
 `remapNeeded` and keeps old buckets visible; `POST /dsh-token-usage/rebuild`
@@ -146,7 +169,10 @@ and SSE frames expose the same `scan` state:
   the failed count/error recorded. It also does not update the complete-success
   `updatedAt/revision`.
 - Failed and partial scans schedule bounded automatic retries at 1s, 5s, 30s,
-  and 2m, then wait for an explicit retry. Timers use `ctx.timer` and are
+  and 2m, then wait for an explicit retry. Host timers are resolved through
+  optional `ctx.get('std:timer')` (DSH 0.4) or `ctx.get('timer')` (DSH 0.3) by
+  `shared/timers.js`; the row no longer injects a fixed timer service name.
+  Both service disposer styles are normalized and every timeout/interval is
   cleared on plugin disposal. `POST /dsh-token-usage/retry` (or the panel Retry
   button) resets the backoff immediately. Retry/rebuild routes use
   `shared/http.js` required-auth registration and expect JSON POST bodies.
@@ -162,7 +188,9 @@ and SSE frames expose the same `scan` state:
   daily buckets start after the Session's inherited cut (`inheritedEventCount`
   from the persistence seam).
 - **Day boundaries** are local midnight; events are bucketed by their own
-  commit time.
+  commit time. Host routes select every window from one injectable `now`
+  function (default: real system time), so tests and fixed-date runs use the
+  same local-day boundary rules as production.
 - **Retried attempts** that streamed a usage sample are counted once each;
   `llm/retry-started` keeps a retry from overwriting the failed attempt.
 - **Cancelled requests** with no usage sample are not counted.
@@ -170,16 +198,21 @@ and SSE frames expose the same `scan` state:
 ## Cache
 
 `$DSH_HOME/cache/dsh-token-usage.json` stores, per Session, the day × endpoint ×
-model buckets, the persisted `sizeBytes` change token, `unattributedAttempts`,
-the active mapping `fingerprint`, and the endpoint registry (`label`, `address`,
-provider ids). Cache version is `12`. v11 and every older generation had buckets
-that could inherit old cw clipping or attribution and are discarded on load; the
-endpoint registry is kept so labels and addresses survive the migration. A v12
-cache is reused only when its fingerprint matches the live key/address/pin
-mapping. Fingerprint mismatch discards session buckets even when `sizeBytes` is
-unchanged and triggers a full cold rescan. Payload pruning keeps a bucket when
-`totalOf(sums) > 0 || sums.n > 0`, covering cw-only samples and zero-token
-requests. Atomic writes remain the plugin's own temp-file + rename path.
+model buckets, the persisted `sizeBytes` change token, the unattributed scalar
+(`ua`) plus its dated buckets (`ud`) and undated count (`uu`), the active mapping
+`fingerprint`, and the endpoint registry (`label`, `address`, provider ids).
+Cache version is `13`. v12 and every older generation stored only a scalar
+unattributed count that cannot be reconstructed by event day, so their Session
+buckets are discarded on load and rebuilt from durable events; the endpoint
+registry is kept so labels and addresses survive the migration. A v13 cache is
+reused only when its fingerprint matches the live key/address/pin mapping and
+each Session's dated unattributed buckets conserve its scalar. A missing,
+malformed or inconsistent dated field rejects that Session for a durable rescan
+instead of inventing a day. Fingerprint mismatch discards session buckets even
+when `sizeBytes` is unchanged and triggers a full cold rescan. Payload pruning
+keeps a bucket when `totalOf(sums) > 0 || sums.n > 0`, covering cw-only samples
+and zero-token requests, and prunes dated unattributed buckets at the same
+400-day cutoff. Atomic writes remain the plugin's own temp-file + rename path.
 
 Restart cost: `sessionPersistence.list()` answers every Session's `sizeBytes` in
 one call, so a start with an unchanged log and unchanged mapping reads no
@@ -195,7 +228,7 @@ older than 400 days and idle Sessions older than 90 days are pruned.
 | `index.js` | Host assembly: projection registration, session subscriptions, module wiring |
 | `scan.js` | Pure fold shared by the live projection and historical read path, including source attribution |
 | `aggregate.js` | Pure row / series helpers shared by all Web snapshots |
-| `cache.js` | v12 fingerprint-bound cache, lossless pruning, serialized atomic saves and disposable timers |
+| `cache.js` | v13 fingerprint-bound cache with dated unattributed migration, lossless pruning, serialized atomic saves and disposable timers |
 | `endpoints.js` | Endpoint registry from live configEditor data plus optional pins, and label-insensitive mapping fingerprint |
 | `scanner.js` | Scan state machine: failed/partial reporting, bounded retry backoff, explicit retry and transactional rebuild |
 | `revision.js` | In-process aggregate revision fan-out for SSE |

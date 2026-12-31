@@ -13,7 +13,9 @@ import {
   emptySums,
   entriesOf,
   foldEvents,
+  isDayKey,
   splitBucket,
+  toCount,
   totalOf,
 } from './scan.js'
 import {
@@ -39,6 +41,9 @@ export function createRoutes(ctx, options = {}) {
   const clientError = createClientErrorHandler(options)
   const scanner = options.scanner
   const hub = options.hub || createRevisionHub()
+  // One injectable clock as the source of every local-day boundary used by
+  // the snapshots. Production defaults to the real system clock.
+  const now = typeof options.now === 'function' ? options.now : () => Date.now()
   const streams = new Set()
 
   function scanSnapshot() {
@@ -56,14 +61,59 @@ export function createRoutes(ctx, options = {}) {
     }
   }
 
-  function unattributedAttempts() {
+  /**
+   * Dated unattributed attempts only. A legacy Session with a nonzero scalar
+   * and no dated buckets is reported as unavailable, never as today's count.
+   */
+  function unattributedOf(entry) {
+    const scalar = toCount(entry && entry.unattributedAttempts)
+    const rawDays = entry && entry.unattributedDays
+    let days = null
+    if (rawDays && typeof rawDays === 'object' && !Array.isArray(rawDays)) {
+      days = {}
+      for (const [day, rawCount] of Object.entries(rawDays)) {
+        const count = Number(rawCount)
+        if (!isDayKey(day) || !Number.isFinite(count) || count < 0 || !Number.isInteger(count)) {
+          days = null
+          break
+        }
+        if (count > 0) days[day] = count
+      }
+    }
+    if (!days) {
+      return scalar > 0
+        ? { days: {}, undated: 0, unavailable: scalar }
+        : { days: {}, undated: 0, unavailable: 0 }
+    }
+    const undated = toCount(entry.unattributedUndated)
+    const dated = Object.values(days).reduce((sum, count) => sum + count, 0)
+    // The scalar and dated buckets must conserve each other. A mismatched
+    // in-memory/cached entry is not silently attributed to any window.
+    if (scalar !== dated + undated) {
+      return { days: {}, undated: 0, unavailable: scalar || dated + undated }
+    }
+    return { days, undated, unavailable: 0 }
+  }
+
+  /** Sum dated unattributed attempts for the requested days (or every day). */
+  function unattributedSummary(keys) {
+    const wanted = Array.isArray(keys) ? new Set(keys) : null
     let total = 0
-    for (const entry of state.sessions.values()) total += entry.unattributedAttempts || 0
-    return total
+    let undated = 0
+    let unavailable = 0
+    for (const entry of state.sessions.values()) {
+      const info = unattributedOf(entry)
+      for (const [day, count] of Object.entries(info.days)) {
+        if (!wanted || wanted.has(day)) total += count
+      }
+      undated += info.undated
+      unavailable += info.unavailable
+    }
+    return { total, undated, unavailable }
   }
 
   function snapshotToday() {
-    const day = dayKeyOf(Date.now())
+    const day = dayKeyOf(now())
     const unknownEndpoint = typeof endpoints.keyOf === 'function' ? endpoints.keyOf(UNKNOWN_SOURCE) : UNKNOWN_SOURCE
     const totals = emptySums()
     const perSource = new Map()
@@ -103,6 +153,7 @@ export function createRoutes(ctx, options = {}) {
     }
     const total = totalOf(totals)
     const chars = totals.ic + totals.oc
+    const unattributed = unattributedSummary([day])
     return {
       day,
       inputMiss: totals.m,
@@ -128,7 +179,10 @@ export function createRoutes(ctx, options = {}) {
       remapNeeded: state.remapNeeded,
       revision: state.revision || 0,
       scan: state.scan,
-      unattributedAttempts: unattributedAttempts(),
+      unattributedAttempts: unattributed.total,
+      unattributedUndated: unattributed.undated,
+      unattributedUnavailable: unattributed.unavailable,
+      unattributedScope: 'today',
       unattributed: {
         tokens: unattributedTokens,
         requests: unattributedRequests,
@@ -137,7 +191,7 @@ export function createRoutes(ctx, options = {}) {
   }
 
   function windowKeys(count) {
-    const keys = dayKeyList(dayKeyOf(Date.now()), count)
+    const keys = dayKeyList(dayKeyOf(now()), count)
     return { keys, index: new Map(keys.map((key, position) => [key, position])) }
   }
 
@@ -166,6 +220,7 @@ export function createRoutes(ctx, options = {}) {
       for (const field of Object.keys(totals)) totals[field] += point[field]
     }
     const chars = totals.inputChars + totals.outputChars
+    const unattributed = unattributedSummary(keys)
     return {
       from: keys[0],
       to: keys[keys.length - 1],
@@ -182,7 +237,10 @@ export function createRoutes(ctx, options = {}) {
       remapNeeded: state.remapNeeded,
       revision: state.revision || 0,
       scan: state.scan,
-      unattributedAttempts: unattributedAttempts(),
+      unattributedAttempts: unattributed.total,
+      unattributedUndated: unattributed.undated,
+      unattributedUnavailable: unattributed.unavailable,
+      unattributedScope: 'window',
     }
   }
 
@@ -250,6 +308,7 @@ export function createRoutes(ctx, options = {}) {
       totals.requests += point.requests
     }
     const chars = totals.inputChars + totals.outputChars
+    const unattributed = unattributedSummary(keys)
     return {
       from: keys[0],
       to: keys[keys.length - 1],
@@ -277,7 +336,10 @@ export function createRoutes(ctx, options = {}) {
       remapNeeded: state.remapNeeded,
       revision: state.revision || 0,
       scan: state.scan,
-      unattributedAttempts: unattributedAttempts(),
+      unattributedAttempts: unattributed.total,
+      unattributedUndated: unattributed.undated,
+      unattributedUnavailable: unattributed.unavailable,
+      unattributedScope: 'window',
       unattributed: {
         tokens: unattributedTokens,
         requests: unattributedRequests,
@@ -317,6 +379,8 @@ export function createRoutes(ctx, options = {}) {
       })
     }
     rows.sort((left, right) => right.tokens - left.tokens)
+    const unattributed = unattributedSummary(null)
+    const unattributedAttempts = rows.reduce((sum, row) => sum + row.unattributedAttempts, 0)
     return {
       scan: state.scan,
       revision: state.revision || 0,
@@ -324,7 +388,11 @@ export function createRoutes(ctx, options = {}) {
       sessions: rows.length,
       totalTokens: rows.reduce((sum, row) => sum + row.tokens, 0),
       totalRequests: rows.reduce((sum, row) => sum + row.requests, 0),
-      unattributedAttempts: rows.reduce((sum, row) => sum + row.unattributedAttempts, 0),
+      unattributedAttempts,
+      unattributedAttemptsAllTime: unattributedAttempts,
+      unattributedAttemptsScope: 'all-time',
+      unattributedUndated: unattributed.undated,
+      unattributedUnavailable: unattributed.unavailable,
       top: rows.slice(0, 15),
     }
   }

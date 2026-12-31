@@ -4,9 +4,16 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -14,13 +21,25 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '24.15.0'
       - run: npm ci
-      # npm test chains the behaviour checks and ends with the architecture audit.
-      - run: npm test
+      - run: npm run static
+      # The zero-dependency runner reads scripts/test-manifest.mjs and ends with
+      # the architecture audit; --report writes the machine-readable summary.
+      - run: npm test -- --report test-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-report-${{ matrix.os }}
+          path: test-report.json
+          if-no-files-found: ignore
       # A stale waiver or a drifting docs number must fail the build, not warn.
       - run: npm run audit:strict
-      # Fail when a runtime or display file stops being packed.
-      - run: node scripts/verify-pack.mjs
-      # Each feature now owns its Client package; test/client-packages.mjs and
-      # the lifecycle checks cover those factories in npm test.
+      # Required gates are explicit even though npm test also runs some of them.
+      - run: node test/client-packages.mjs
+      - run: node test/versions.mjs
+      - run: npm run skills:check
+      - run: npm run verify:pack
+      - run: git diff --check
+      # Real DSH profile/runtime/browser/parity checks need an installed DSH
+      # environment and run separately; ordinary CI must not report SKIP as PASS.

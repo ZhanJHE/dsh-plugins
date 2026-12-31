@@ -38,14 +38,14 @@ async function main() {
   try {
     endpoint = readEndpoint()
   } catch (error) {
-    throw new Error(`未找到可用的 DSH 远程中转端点（${endpointPath()}）。请确认 DSH 正在运行，并在插件包选项里启用「远程中转」。`)
+    throw new Error(`未找到可用的 DSH 远程中转端点（${endpointPath()}）。请确认 DSH 正在运行，并在插件包选项里启用「远程中转」。`, { cause: error })
   }
   if (args.has('--status')) {
     let statusState
     try {
       statusState = await getStatus(endpoint)
     } catch (error) {
-      throw new Error(`连接 DSH 远程中转失败：${errorText(error)}。请确认该功能已启用且 DSH 正在运行。`)
+      throw new Error(`连接 DSH 远程中转失败：${errorText(error)}。请确认该功能已启用且 DSH 正在运行。`, { cause: error })
     }
     process.stdout.write(`已连接：中转会话 ${statusState.relaySessionId}（事件纪元 ${statusState.epoch || '未知'}，尾光标 ${statusState.cursor}）\n`)
     return
@@ -177,7 +177,7 @@ async function main() {
   } catch (error) {
     closing = true
     rl.close()
-    throw new Error(`连接 DSH 远程中转失败：${errorText(error)}。请确认该功能已启用且 DSH 正在运行。`)
+    throw new Error(`连接 DSH 远程中转失败：${errorText(error)}。请确认该功能已启用且 DSH 正在运行。`, { cause: error })
   }
 
   const timer = setInterval(poll, 500)

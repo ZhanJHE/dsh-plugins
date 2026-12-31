@@ -1,17 +1,19 @@
 /**
- * 缓存 I/O：旧版本 → 12、单 promise 链串行保存、临时文件 + rename 原子落盘、
- * 落盘后复核快照，有更新则保留 dirty 续排，定时器统一由 ctx.timer 管理。
+ * 缓存 I/O：旧版本 → 13、单 promise 链串行保存、临时文件 + rename 原子落盘、
+ * 落盘后复核快照，有更新则保留 dirty 续排，定时器统一由 shared/timers.js 解析。
  *
- * v12 的会话桶同时绑定 endpoint mapping fingerprint（key/address/pin，不含显示名）。
- * v11 及更早版本的桶可能继承了 cw 裁剪和旧归因，不能安全复用：只保留端点注册表、
- * 丢弃会话桶并触发全量重扫。即使 sizeBytes 未变，缓存代际不同也必须重读。
+ * v13 的会话桶同时绑定 endpoint mapping fingerprint（key/address/pin，不含显示名），
+ * 并把未归因尝试按事件本地日期分桶。v12 及更早版本只有会话标量，无法按日还原，
+ * 不能安全复用：只保留端点注册表、丢弃会话桶并触发全量重扫。即使 sizeBytes 未变，
+ * 缓存代际不同也必须重读。同代际但按日桶缺失/与标量不守恒的会话同样丢弃重扫。
  */
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { dshHome as resolveDshHome } from '../../shared/compat.js'
-import { SEP, dayKeyShift, dayKeyOf, entriesOf, toCount, totalOf } from './scan.js'
+import { timersOf } from '../../shared/timers.js'
+import { SEP, dayKeyShift, dayKeyOf, entriesOf, isDayKey, toCount, totalOf } from './scan.js'
 
-export const CACHE_VERSION = 12
+export const CACHE_VERSION = 13
 
 export function dshHome() {
   return resolveDshHome()
@@ -23,20 +25,6 @@ export function cacheFile(home = dshHome()) {
 
 export function clientErrorFile(home = dshHome()) {
   return join(home, 'cache', 'dsh-token-usage-client.log')
-}
-
-function timersOf(ctx) {
-  if (ctx && ctx.timer) return ctx.timer
-  return {
-    timeout(callback, delay) {
-      const handle = setTimeout(callback, delay)
-      return () => clearTimeout(handle)
-    },
-    interval(callback, delay) {
-      const handle = setInterval(callback, delay)
-      return () => clearInterval(handle)
-    },
-  }
 }
 
 function cleanSum(raw) {
@@ -52,15 +40,55 @@ function cleanSum(raw) {
   }
 }
 
+function positiveCount(value) {
+  if (value === null || value === undefined || value === '') return null
+  const count = Number(value)
+  if (!Number.isFinite(count) || count < 0 || !Number.isInteger(count)) return null
+  return count
+}
+
 /**
- * @param ctx - Cordis 上下文，只用来取 ctx.timer。
+ * A cached unattributed scalar is usable only together with dated buckets
+ * that add up to it. Missing/mismatched dated data is rejected so the Session
+ * is reread from durable events instead of being attributed to today.
+ */
+function cleanUnattributed(stored) {
+  const attempts = positiveCount(stored.ua)
+  if (attempts === null) return null
+  const days = {}
+  let dated = 0
+  if (stored.ud !== undefined) {
+    if (!stored.ud || typeof stored.ud !== 'object' || Array.isArray(stored.ud)) return null
+    for (const [day, raw] of Object.entries(stored.ud)) {
+      if (!isDayKey(day)) return null
+      const count = positiveCount(raw)
+      if (count === null) return null
+      if (count === 0) continue
+      days[day] = count
+      dated += count
+    }
+  } else if (attempts > 0) {
+    return null
+  }
+  let undated = 0
+  if (stored.uu !== undefined) {
+    const value = positiveCount(stored.uu)
+    if (value === null) return null
+    undated = value
+  }
+  if (dated + undated !== attempts) return null
+  return { attempts, days, undated }
+}
+
+/**
+ * @param ctx - Cordis 上下文，只用来可选查寻 timer 服务。
  * @param options - state 为共享状态对象；statSize / buildEndpoints 由装配层注入。
  */
 export function createCache(ctx, options = {}) {
   const state = options.state
   const home = options.home || dshHome()
   const file = cacheFile(home)
-  const timers = timersOf(ctx)
+  const timers = options.timers || timersOf(ctx)
   const retentionDays = Number(options.retentionDays) || 400
   const sessionRetentionMs = Number(options.sessionRetentionMs) || 90 * 86_400_000
   const now = options.now || (() => Date.now())
@@ -124,6 +152,7 @@ export function createCache(ctx, options = {}) {
       }
     }
     const sessions = new Map()
+    let rejectedSessions = 0
     for (const [id, stored] of Object.entries(parsed.sessions)) {
       if (!stored || typeof stored !== 'object') continue
       const days = {}
@@ -133,6 +162,11 @@ export function createCache(ctx, options = {}) {
           if (sums) days[key] = sums
         }
       }
+      const unattributed = cleanUnattributed(stored)
+      if (!unattributed) {
+        rejectedSessions += 1
+        continue
+      }
       sessions.set(id, {
         days,
         sizeBytes: Number.isFinite(stored.z) ? stored.z : -1,
@@ -141,10 +175,22 @@ export function createCache(ctx, options = {}) {
         assistantMessages: Number.isFinite(stored.a) ? stored.a : 0,
         noUsageMessages: Number.isFinite(stored.u) ? stored.u : 0,
         inherited: Number.isFinite(stored.i) ? stored.i : 0,
-        unattributedAttempts: Number.isFinite(stored.ua) ? stored.ua : 0,
+        unattributedAttempts: unattributed.attempts,
+        unattributedDays: unattributed.days,
+        unattributedUndated: unattributed.undated,
       })
     }
-    return { version: CACHE_VERSION, migrated: false, sessions, endpoints, fingerprint: live }
+    return {
+      version: CACHE_VERSION,
+      migrated: false,
+      ...(rejectedSessions > 0 ? {
+        invalidated: 'unattributed-schema',
+        rejectedSessions,
+      } : {}),
+      sessions,
+      endpoints,
+      fingerprint: live,
+    }
   }
 
   function payloadOf() {
@@ -165,13 +211,27 @@ export function createCache(ctx, options = {}) {
         if (day < cutoffDay || (totalOf(sums) <= 0 && sums.n <= 0)) continue
         days[key] = { m: sums.m, h: sums.h, o: sums.o, cw: sums.cw, ic: sums.ic, oc: sums.oc, n: sums.n }
       }
+      const unattributedDays = {}
+      let datedAttempts = 0
+      for (const [day, raw] of entriesOf(entry.unattributedDays)) {
+        if (!isDayKey(day) || day < cutoffDay) continue
+        const count = positiveCount(raw)
+        if (count === null || count === 0) continue
+        unattributedDays[day] = count
+        datedAttempts += count
+      }
+      const undatedAttempts = positiveCount(entry.unattributedUndated) || 0
       sessions[id] = {
         z: entry.sizeBytes,
         s: entry.seen,
         a: entry.assistantMessages || 0,
         u: entry.noUsageMessages || 0,
         i: entry.inherited || 0,
-        ua: entry.unattributedAttempts || 0,
+        // Never persist a legacy scalar without its dated buckets: an old
+        // cache cannot reconstruct which days those attempts belonged to.
+        ua: datedAttempts + undatedAttempts,
+        ud: unattributedDays,
+        uu: undatedAttempts,
         d: days,
       }
     }

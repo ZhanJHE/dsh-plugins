@@ -19,8 +19,9 @@
 { "version": 1, "presets": [ { "id": "<uuid>", "name": "名称", "text": "正文" } ] }
 ```
 
-- 读取时 JSON 损坏、字段缺失、id 重复、超过 50 条都判为 `store-corrupt`：GET/POST 返回 500 与路径，**不覆盖原文件**，避免静默丢数据。
-- 写入走同目录临时文件 + rename；apply 闭包内的 promise 链把并发保存串行化。
+- 读取时 JSON 损坏、字段缺失、id 重复、超过 50 条都判为 `store-corrupt`：GET/POST 返回 500 与路径，**不覆盖原文件**，避免静默丢数据。旧文件缺少 `version` 仍可读取；未知版本按 `store-corrupt` 拒绝。
+- `list` 用共享 `readJsonFile` 校验读取；`mutate` 的读取、schema 校验、动作校验、50 条限额检查和原子写回作为一个 `updateJsonFile` 跨进程事务执行，锁目标为规范化的 `prompt-presets.json` 路径。两个独立 store 实例、独立 Host 或独立进程的成功修改都会串行保留，不会静默 last-writer-wins；同一条记录的更新/删除/移动按锁内串行语义处理。
+- 外部非协作编辑在提交前由数据指纹复核为冲突，不覆盖对方字节；临时写入、rename 失败或锁等待超时也不覆盖原文件。`StoreError` 映射保持原有路由错误码：`store-corrupt`、`store-unreadable`、`store-version-unsupported` 映射为 `store-corrupt`，其余冲突/锁/I/O 失败映射为 `write-failed`（原始 `storeCode` 仅保留在错误对象上供诊断，不进入响应）。
 - 限额：50 条、名称 ≤60 字符、正文 ≤8000 字符、请求体 ≤64KB。正文 CRLF 归一为 LF。
 
 ## 路由
@@ -40,8 +41,8 @@
 
 ## 开关
 
-独立 Loader 行 `prompt-quickfill` 默认启用，由 `pluginManager.setPluginEnabled` 修改 profile 状态；DSH 插件页和「插件包选项」操作同一行。关闭后 Host 路由与 Client 按钮同时卸载，存储文件保留。旧根 config 的 `promptQuickfill` 不再生效。
+独立 Loader 行 `prompt-quickfill` 默认启用，由 DSH Plugins 页的逐行开关修改 profile 状态。关闭后 Host 路由与 Client 按钮同时卸载，存储文件保留。旧根 config 的 `promptQuickfill` 不再生效。
 
 ## 测试
 
-`node plugins/prompt-quickfill/test/store.mjs` 覆盖派生名称、正文原样保留、CRLF 归一、限额、移动/删除、损坏文件不重写、并发保存串行、临时文件清理与路由状态码。测试只写系统临时目录，不碰真实 `$DSH_HOME`。
+`node plugins/prompt-quickfill/test/store.mjs` 覆盖派生名称、正文原样保留、CRLF 归一、限额边界（50/60/8000）、移动/删除、损坏/不可读/未知版本文件不重写、旧文件缺省 version、双 store 实例与真实独立 Node 子进程并发、同记录更新/删除/移动竞争、临时写入/rename/外部冲突失败注入、锁超时、临时文件清理与路由状态码。测试只写系统临时目录，不碰真实 `$DSH_HOME`。

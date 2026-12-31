@@ -55,10 +55,9 @@ export async function collectRealHostParity(options = {}) {
   const home = join(scratch, 'home')
   const work = join(scratch, 'work')
   const agents = join(scratch, 'agents')
-  const busHome = join(scratch, 'agent-bus')
   const probeDir = join(scratch, 'probe-bundle')
   const probeOut = join(scratch, 'probe.json')
-  for (const dir of [home, work, agents, busHome, probeDir]) mkdirSync(dir, { recursive: true })
+  for (const dir of [home, work, agents, probeDir]) mkdirSync(dir, { recursive: true })
 
   try {
     copyFileSync(
@@ -90,7 +89,6 @@ export async function collectRealHostParity(options = {}) {
       ELECTRON_RUN_AS_NODE: '1',
       DSH_HOME: home,
       DSH_AGENTS_HOME: agents,
-      AGENT_BUS_HOME: busHome,
       DSH_PARITY_PROBE_OUT: probeOut,
       DSH_PARITY_CWD: work,
       DSH_PARITY_FIXTURES_URL: pathToFileURL(

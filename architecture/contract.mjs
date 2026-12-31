@@ -3,13 +3,13 @@
  *
  * Every list that used to live in a doc, a smoke assertion or a test script
  * comes from here. A new subpackage must be registered here first; the audit
- * then fails until patch, modules.js, README, catalog and the checklist agree.
+ * then fails until patch, README, catalog and the checklist agree.
  *
  * Changing this file is a deliberate architecture decision. Add a CHANGELOG
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 33
+export const CONTRACT_VERSION = 39
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -195,18 +195,19 @@ export const PRESETS = Object.freeze([
 
 /**
  * Every feature is now its own Loader row declared by the bundle patch and its
- * own nested package under plugins/. `rowId` is the Loader row id (kept as
- * `ck-plugin-suite` for the control panel to preserve existing overrides and
- * reminders); `dir` is the nested package directory; `client` means the
- * package has client.js and declares dsh.client plus ./client; `togglable`
- * marks the features exposed as switches in the side-panel control.
+ * own nested package under plugins/. `rowId` is the Loader row id; `dir` is
+ * the nested package directory; `client` means the package has client.js and
+ * declares dsh.client plus ./client; `togglable` marks the features exposed as
+ * switches in the DSH Plugins page. The 0.9.0 candidate removed the old
+ * side-panel control (ck-control), session-export, opening-injections,
+ * agent-memory, skills-manager, terminal-cli and agent-bus.
  * `surfaces` is the DSH-version-sensitive surface list, mirrored into
  * shared/catalog.js TOUCHPOINTS and 开发文档/升级检查表.md.
  */
 export const SUBPACKAGES = Object.freeze([
   {
     id: 'turn-chime', rowId: 'turn-chime', dir: 'turn-chime', client: true, togglable: true,
-    surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/activity debounce', 'AudioContext / Notification APIs'],
+    surfaces: ['turn/end session event', 'secure route /dsh-turn-chime/turns', 'forwarded api-session/activity debounce', 'AudioContext / Notification APIs', 'shell.overlay permission notice'],
   },
   {
     id: 'prompt-quickfill', rowId: 'prompt-quickfill', dir: 'prompt-quickfill', client: true, togglable: true,
@@ -217,30 +218,19 @@ export const SUBPACKAGES = Object.freeze([
     id: 'token-usage', rowId: 'token-usage', dir: 'token-usage', client: true, togglable: true,
     surfaces: ['session JSONL + zstd', 'event schema', 'profile config paths', 'webServer routes',
       'revision route', 'sessionProjections contract', 'sessionProjections.onEventChanged',
-      'storage cache v12 and mapping fingerprint', 'scan failed/partial state', 'SSE /dsh-token-usage/events',
+      'storage cache v13 with mapping fingerprint and dated unattributed buckets',
+      'local-midnight window and injectable Host clock', 'scan failed/partial state', 'SSE /dsh-token-usage/events',
       'shell.bottom single slot priority'],
-  },
-  {
-    id: 'skills-manager', rowId: 'skills-manager', dir: 'skills-manager', client: true, togglable: true,
-    surfaces: ['skills service list({ cwd })', 'settings namespace', 'webServer route',
-      'yaml Document AST invocation rewrite', 'skill-overrides.json', 'desktopFiles/open Remote'],
   },
   {
     id: 'skill-pack', rowId: 'skill-pack', dir: 'skill-pack', client: false, togglable: true,
     surfaces: ['skills service', 'skills.registerProvider', 'BUNDLED_SKILL_RANK 600', 'skills/ pack root',
-      'skill frontmatter contract', 'skill-overrides.json', 'ck-plugin-suite/skill-overrides-changed'],
+      'skill frontmatter contract', 'skill-overrides.json', 'ck-plugin-suite/skill-overrides-changed',
+      'corrupt/unreadable overrides fail-closed and watcher cache invalidation'],
   },
   {
     id: 'ps-inventory', rowId: 'ps-inventory', dir: 'ps-inventory', client: true, togglable: true,
-    surfaces: ['PowerShell subprocess', 'webServer route'],
-  },
-  {
-    id: 'opening-injections', rowId: 'opening-injections', dir: 'opening-injections', client: true, togglable: true,
-    surfaces: ['event schema', 'source.kind table', 'AGENTS.md path', 'desktopFiles/open Remote', 'webServer route',
-      'request/header tools', 'system/message source.sections', 'legacy request/header.system fallback',
-      'request/context contextWindow',
-      'assistant/message usage', 'compaction/prune|start|summary|end',
-      'agent/inbox/spliced', 'tool/call', 'tool/result'],
+    surfaces: ['Windows-only platform gate', 'PowerShell subprocess', 'webServer route'],
   },
   {
     id: 'session-summary', rowId: 'session-summary', dir: 'session-summary', client: false, togglable: true,
@@ -249,56 +239,25 @@ export const SUBPACKAGES = Object.freeze([
       'handoff Markdown latest and snapshot files', 'delete and clearAll retention'],
   },
   {
-    id: 'session-export', rowId: 'session-export', dir: 'session-export', client: true, togglable: true,
-    surfaces: ['sessionQuery.readSession', 'sessionQuery.readTitle', 'secure route /ck-suite/session-export',
-      'session events user/message, assistant/message, turn/start, turn/end, workspace/changes, session/title',
-      'conversation.session.header.utilities slot', 'api/changes.summary route', 'shell.overlay slot',
-      'sessionQuery.readSurface current surface visibility', 'ClipboardItem / navigator.clipboard / Canvas 2D'],
-  },
-  {
-    id: 'agent-memory', rowId: 'agent-memory', dir: 'agent-memory', client: false, togglable: true,
-    surfaces: ['memory.json independent store', 'systemPrompt.section Agent scope',
-      'replacement and retirement notices', 'ctx.agents.list and agent/created',
-      'memory tool registration', 'tools.guard agent identity policy', 'agent/created wisher tools.restrict',
-      'secure route /ck-suite/memory', 'tool result render contract', 'legacy AGENTS.md one-time migration'],
-  },
-  {
     id: 'remote-relay', rowId: 'remote-relay', dir: 'remote-relay', client: true, togglable: true,
-    surfaces: ['sessionController list/create/rename/prompt', 'sessionQuery readSession/readTitle',
+    surfaces: ['sessionController list/create/rename/prompt/resolveAgent', 'sessionQuery readSession/readTitle',
       'workspaceRegistry.archivedSessionIds', 'agent/created and session/event listeners',
       'agent/inbox/claimed and agent/inbox/spliced',
-      'per-agent tools.restrict/register and systemPrompt.section', 'remote-relay-requests.json and feed epoch/cursor/gap',
+      'per-agent tools.restrict/guard/setRoot/getAll transaction and systemPrompt.section',
+      'relaySecurity/security fail-closed diagnostics and cold resolveAgent recovery',
+      'remote-relay-requests.json and feed epoch/cursor/gap',
       'exclude side/subagent/archived relay targets', 'terminal control-sequence sanitization',
       'loopback token bridge and DSH_HOME runtime files', 'UU remote terminal dsh-remote CLI',
       'rpcId prompt request correlation', 'secure route /ck-suite/remote-relay',
       'sidebar.panellist and main slots', 'CLI polling heartbeat (5s window)'],
   },
   {
-    id: 'agent-bus', rowId: 'agent-bus', dir: 'agent-bus', client: false, togglable: true,
-    surfaces: ['user PATH command shim under ~/.agent-bus/bin', 'Cordis ctx.effect unload cleanup',
-      'DSH process.env.PATH and Electron-as-node launcher', 'standalone CLI local IPC broker and AGENT_BUS_HOME'],
-  },
-  {
-    id: 'terminal-cli', rowId: 'terminal-cli', dir: 'terminal-cli', client: true, togglable: true,
-    surfaces: ['loopback terminal bridge and dsh-tui launcher', 'explicit session open takeover default false',
-      'exec requestId to rpcId turn ownership and inbox cancel', 'sessionController list/create/prompt/cancel/rename/fork/selectModel/follow',
-      'approval/request and user-questions/request waterfalls', 'commands registry and agent presets',
-      'permissionPresets, sandboxPolicy, modelController',
-      'attachments, skills, connectors and worktrees services',
-      'authenticated UI lease routes /ck-suite/terminal-cli/*', 'conversation.composer chain and composer dock reporter',
-      'conversation.session.header.actions and sidebar.session.row.trailing badges', 'terminal-cli desktop lease store'],
-  },
-  {
     id: 'btw', rowId: 'btw', dir: 'btw', client: true, togglable: true,
-    surfaces: ['commands.register /btw handler', 'optional sidechat.fork', 'sessionController.fork origin side fallback', 'sessionController.prompt',
+    surfaces: ['commands.register /btw handler', 'optional sidechat.fork',
+      'sessionController.forkSession plan meta origin side fallback',
+      'legacy sessionController.fork origin side fallback', 'sessionController.prompt',
       'Client command/executed local event', 'sidebarRight.openResource / subagentchat root-Session chat tab',
       'sidechat:policy and sideConversations projection'],
-  },
-  {
-    id: 'ck-control', rowId: 'ck-plugin-suite', dir: 'ck-control', client: true, togglable: false,
-    surfaces: ['sidebar.panellist / main slots', 'pluginManager service', 'settings service', 'multi-level list UI',
-      'raw GitHub index fetch', 'active and yanked release lists', 'update-state.json',
-      'pluginManager.updateBundle', 'offline dsh plugin rollback command'],
   },
 ])
 
@@ -315,8 +274,9 @@ const LEGACY_PACKAGE_NAMES = Object.freeze({
   'token-usage': '@local/dsh-token-usage',
 })
 
+/** @param {string} dir @returns {string} */
 export function packageNameOf(dir) {
-  return LEGACY_PACKAGE_NAMES[dir] ?? `@local/${dir}`
+  return /** @type {Record<string, string>} */ (LEGACY_PACKAGE_NAMES)[dir] ?? `@local/${dir}`
 }
 
 /**
@@ -346,7 +306,6 @@ export const HTTP_OWNERS = Object.freeze(['shared/http.js'])
 /** Files whose literal colours are chart palettes or CSS-variable fallbacks. */
 export const HEX_ALLOW_FILES = Object.freeze([
   'plugins/token-usage/client.js',
-  'plugins/ck-control/client.js',
 ])
 
 /**

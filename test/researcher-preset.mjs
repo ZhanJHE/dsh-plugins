@@ -51,7 +51,7 @@ for (const id of requiredPlugins) {
 const forbiddenPlugins = [
   'command-goal', 'tool-goal', 'tool-schedule', 'workflow-ptc', 'tool-workflow',
   'plan-mode', 'tool-plugin-manager', 'tool-plugin-market', 'tool-cordis',
-  'tool-result-pruner', 'agent-memory',
+  'tool-result-pruner',
 ]
 for (const id of forbiddenPlugins) {
   check(!new RegExp(`^\\s*- id: ${id}\\s*$`, 'mu').test(presetBlock), `preset excludes plugin ${id}`)

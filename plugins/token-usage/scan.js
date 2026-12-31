@@ -16,9 +16,11 @@ export const UNKNOWN_MODEL = 'unknown'
 // Must not collide with @deepseek-ai/dsh-token-meter's `tokenUsage` projection:
 // sessionProjections refuses to share one key at two stateVersions.
 export const PROJECTION_KEY = 'localTokenUsage'
-// v3: request-source attribution + unattributed attempt accounting. v2
-// persisted projection states lack the source tracker and must be rebuilt.
-export const PROJECTION_VERSION = 3
+// v4: unattributed attempt counts are dated per local day so every query
+// window can be answered without attributing legacy scalars to today. v2
+// persisted projection states lack the source tracker; v3 lacks dated
+// unattributed buckets; both must be rebuilt.
+export const PROJECTION_VERSION = 4
 export const RETRY_EVENT = 'llm/retry-started'
 
 export const SURFACE_TYPES = new Set([
@@ -40,6 +42,23 @@ export function pad2(value) {
 export function dayKeyOf(ms) {
   const date = new Date(ms)
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+const DAY_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u
+
+export function isDayKey(value) {
+  return typeof value === 'string' && DAY_KEY_PATTERN.test(value)
+}
+
+/** A durable event contributes to a day only when its own time is reliable. */
+export function dayKeyOfEvent(event) {
+  const raw = event && event.time
+  if (raw === null || raw === undefined || raw === '') return null
+  if (typeof raw !== 'number' && typeof raw !== 'string') return null
+  const ms = Number(raw)
+  if (!Number.isFinite(ms)) return null
+  const key = dayKeyOf(ms)
+  return isDayKey(key) ? key : null
 }
 
 export function dayKeyShift(key, delta) {
@@ -137,7 +156,43 @@ function slotOf(event) {
 }
 
 function createAttribution() {
-  return { active: null, lastMessage: null, pending: [], nextPendingId: 1, unattributedAttempts: 0 }
+  return {
+    active: null,
+    lastMessage: null,
+    pending: [],
+    nextPendingId: 1,
+    unattributedAttempts: 0,
+    unattributedDays: {},
+    unattributedUndated: 0,
+  }
+}
+
+function cleanUnattributedDays(raw) {
+  const days = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return days
+  for (const [day, rawCount] of Object.entries(raw)) {
+    if (!isDayKey(day)) continue
+    const count = Number(rawCount)
+    if (!Number.isFinite(count) || count <= 0) continue
+    days[day] = Math.floor(count)
+  }
+  return days
+}
+
+/**
+ * Keep the scalar (diagnostics) and dated buckets in lockstep. An attempt
+ * without a reliable event time is never folded into a made-up day; it is
+ * counted separately as undated.
+ */
+function addUnattributed(attr, time, delta) {
+  const key = dayKeyOfEvent({ time })
+  if (key) {
+    const next = (attr.unattributedDays[key] || 0) + delta
+    if (next > 0) attr.unattributedDays[key] = next
+    else delete attr.unattributedDays[key]
+  } else {
+    attr.unattributedUndated = Math.max(0, (attr.unattributedUndated || 0) + delta)
+  }
 }
 
 function sameSource(left, right) {
@@ -145,7 +200,7 @@ function sameSource(left, right) {
 }
 
 /** Evidence that can establish the request source, without per-request guesses. */
-function updateAttributionEvidence(attr, event, endpointKeyOf) {
+function updateAttributionEvidence(attr, event) {
   const type = event && event.type
   if (type === 'request/header') {
     const config = event.data?.header?.config
@@ -301,14 +356,17 @@ function cloneAttribution(attr) {
     pending: (source.pending || []).map(record => ({ ...record, buckets: { ...record.buckets } })),
     nextPendingId: source.nextPendingId || 1,
     unattributedAttempts: source.unattributedAttempts || 0,
+    unattributedDays: cleanUnattributedDays(source.unattributedDays),
+    unattributedUndated: Math.max(0, Number(source.unattributedUndated) || 0),
   }
 }
 
 function removePending(attr, id) {
   const index = attr.pending.findIndex(record => record.id === id)
   if (index < 0) return
-  attr.pending.splice(index, 1)
+  const [record] = attr.pending.splice(index, 1)
   attr.unattributedAttempts = Math.max(0, attr.unattributedAttempts - 1)
+  addUnattributed(attr, record.time, -1)
 }
 
 function subtractFrom(days, key, buckets, ic, oc) {
@@ -337,9 +395,10 @@ function reattributePending(days, attr, evidence, slot, endpointKeyOf, excludeId
       adjust(sumsFor(days, nextKey), record.buckets, 1, record.ic, record.oc)
     }
     if (provider && model) {
-      attr.pending.splice(index, 1)
+      const [removed] = attr.pending.splice(index, 1)
       index -= 1
       attr.unattributedAttempts = Math.max(0, attr.unattributedAttempts - 1)
+      addUnattributed(attr, removed.time, -1)
     } else {
       attr.pending[index] = { ...record, provider, model, key: nextKey }
     }
@@ -401,6 +460,7 @@ function applyMutableUsage(days, surface, event, countUsage, endpointKeyOf, last
       attr.nextPendingId += 1
       attr.pending.push(record)
       attr.unattributedAttempts += 1
+      addUnattributed(attr, event.time, 1)
       nextLast.pendingId = record.id
     }
     counted = true
@@ -430,7 +490,8 @@ export function foldEvents(events, options = {}) {
   let noUsageMessages = 0
   let last = null
   const attr = createAttribution()
-  for (const event of events) {
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!event || typeof event !== 'object') continue
     if (event && event.type === 'assistant/message') {
       assistantMessages += 1
       if (!usageOfEvent(event)) noUsageMessages += 1
@@ -447,6 +508,8 @@ export function foldEvents(events, options = {}) {
     last,
     inherited: usageFromSeq,
     unattributedAttempts: attr.unattributedAttempts,
+    unattributedDays: { ...attr.unattributedDays },
+    unattributedUndated: attr.unattributedUndated || 0,
   }
 }
 
@@ -461,6 +524,23 @@ function plainSchema(validate) {
 
 const stateSchema = plainSchema((value) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid tokenUsage state')
+  if (value.unattributedDays !== undefined
+    && (!value.unattributedDays || typeof value.unattributedDays !== 'object' || Array.isArray(value.unattributedDays))) {
+    throw new Error('invalid tokenUsage unattributed days')
+  }
+  for (const [day, count] of Object.entries(value.unattributedDays || {})) {
+    if (!isDayKey(day) || !Number.isFinite(Number(count)) || Number(count) < 0) {
+      throw new Error('invalid tokenUsage unattributed day bucket')
+    }
+  }
+  if (value.unattributedAttempts !== undefined
+    && (!Number.isFinite(Number(value.unattributedAttempts)) || Number(value.unattributedAttempts) < 0)) {
+    throw new Error('invalid tokenUsage unattributed count')
+  }
+  if (value.unattributedUndated !== undefined
+    && (!Number.isFinite(Number(value.unattributedUndated)) || Number(value.unattributedUndated) < 0)) {
+    throw new Error('invalid tokenUsage undated unattributed count')
+  }
 })
 const viewSchema = plainSchema((value) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid tokenUsage view')
@@ -504,6 +584,8 @@ export function createTokenUsageProjection(endpointKeyOf = provider => provider,
       assistantMessages: state.assistantMessages,
       assistantMessagesWithoutUsage: state.noUsageMessages,
       unattributedAttempts: state.unattributedAttempts || 0,
+      unattributedDays: cleanUnattributedDays(state.unattributedDays),
+      unattributedUndated: Math.max(0, Number(state.unattributedUndated) || 0),
       endpoints: [...endpoints.entries()]
         .map(([key, row]) => ({ key, tokens: row.tokens, requests: row.requests }))
         .sort((left, right) => right.tokens - left.tokens),
@@ -526,6 +608,8 @@ export function createTokenUsageProjection(endpointKeyOf = provider => provider,
         noUsageMessages: 0,
         last: null,
         unattributedAttempts: 0,
+        unattributedDays: {},
+        unattributedUndated: 0,
         attribution: createAttribution(),
       }
     },
@@ -583,6 +667,8 @@ export function createTokenUsageProjection(endpointKeyOf = provider => provider,
           last: result.last,
           attribution: attr,
           unattributedAttempts: attr.unattributedAttempts,
+          unattributedDays: cleanUnattributedDays(attr.unattributedDays),
+          unattributedUndated: attr.unattributedUndated || 0,
         }
       }
 

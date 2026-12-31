@@ -19,6 +19,42 @@ window.__ModuleLoader__.load({
     const API = '/ck-suite/remote-relay'
     const FEED_INTERVAL = 1200
 
+    // DSH 0.3 exposes the timer service as `timer`, DSH 0.4 as `std:timer`.
+    // Resolve it through optional ctx.get() only: the 0.4 dynamic Client guard
+    // rejects direct ctx.timer/ctx.interval reads when std:timer was not
+    // declared in inject. A missing service fails closed to a no-op interval
+    // instead of falling back to the browser global setInterval.
+    function resolveTimer(ctx) {
+      if (!ctx || typeof ctx.get !== 'function') return null
+      for (const name of ['std:timer', 'timer']) {
+        try {
+          const service = ctx.get(name)
+          if (service && typeof service.interval === 'function') return service
+        } catch {
+          // Optional lookup: keep trying the other service name.
+        }
+      }
+      return null
+    }
+
+    function disposeTimerHandle(handle) {
+      let cleanup
+      if (typeof handle === 'function') cleanup = () => handle()
+      else if (handle && typeof handle.dispose === 'function') cleanup = () => handle.dispose()
+      else if (handle && typeof handle[Symbol.dispose] === 'function') cleanup = () => handle[Symbol.dispose]()
+      if (!cleanup) return () => {}
+      let disposed = false
+      return () => {
+        if (disposed) return
+        disposed = true
+        try {
+          cleanup()
+        } catch {
+          // Timer cancellation is best effort during view/fiber disposal.
+        }
+      }
+    }
+
     const DICT = {
       en: {
         'sidebar.label': 'Remote relay',
@@ -350,11 +386,19 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'timer'],
+      inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en: DICT.en, zh: DICT.zh }), 'remote-relay: dictionaries')
         const t = ctx.locale.bind(NS)
-        const registerInterval = (callback, delay) => ctx.timer.interval(callback, delay)
+        const registerInterval = (callback, delay) => {
+          const timer = resolveTimer(ctx)
+          if (!timer) return () => {}
+          try {
+            return disposeTimerHandle(timer.interval(callback, delay))
+          } catch {
+            return () => {}
+          }
+        }
         const View = createView(t, registerInterval)
         const Icon = props => h(PanelIcon, {
           ...props,

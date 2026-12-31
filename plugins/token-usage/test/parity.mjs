@@ -60,7 +60,7 @@ async function resolveIds(args, sessionRoot) {
     }
   }
   if (args.all || ids.length === 0) {
-    let projects = []
+    let projects
     try {
       projects = await readdir(sessionRoot, { withFileTypes: true })
     } catch {
@@ -68,7 +68,7 @@ async function resolveIds(args, sessionRoot) {
     }
     for (const project of projects) {
       if (!project.isDirectory()) continue
-      let entries = []
+      let entries
       try {
         entries = await readdir(join(sessionRoot, project.name), { withFileTypes: true })
       } catch {
@@ -110,7 +110,7 @@ async function getPersistence() {
 }
 
 async function findLog(sessionRoot, id) {
-  let projects = []
+  let projects
   try {
     projects = await readdir(sessionRoot, { withFileTypes: true })
   } catch {
@@ -126,7 +126,7 @@ async function findLog(sessionRoot, id) {
     } catch {
       continue
     }
-    let names = []
+    let names
     try {
       names = await readdir(dir)
     } catch {

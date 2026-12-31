@@ -127,13 +127,15 @@ export function createSummaryHandler({ store, sessionQuery }) {
       summary,
     }
     const markdown = toMarkdown(summary, record)
-    await store.save(record)
 
     if (body.action === 'handoff') {
-      const file = await store.writeHandoff(sessionId, markdown)
+      // One domain transaction: the record, snapshot and latest file are
+      // serialized against concurrent generate/delete/clearAll operations.
+      const file = await store.saveHandoff(record, markdown)
       sendJson(res, 200, { ok: true, record, markdown, file })
       return
     }
+    await store.save(record)
     sendJson(res, 200, { ok: true, record, markdown })
   }
 }

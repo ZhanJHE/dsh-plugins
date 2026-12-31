@@ -5,15 +5,18 @@
  * Run: node plugins/token-usage/test/host.mjs
  */
 import http from 'node:http'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply } from '../index.js'
+import { apply, inject } from '../index.js'
 import { dayKeyOf } from '../scan.js'
 
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
-const TIME = Date.UTC(2026, 11, 19, 12, 0, 0)
+// Local noon of a fixed date: the expected local day is the same in every
+// timezone, while the injected clock below is the only source of "now".
+const TIME = new Date(2026, 11, 19, 12, 0, 0, 0).getTime()
+let clock = TIME
 const home = mkdtempSync(join(tmpdir(), 'token-usage-host-'))
 const previousHome = process.env.DSH_HOME
 process.env.DSH_HOME = home
@@ -152,7 +155,9 @@ try {
   effects = registeredEffects
   pendingTimers = pending
   feedListenerCount = () => control.feedListeners.size
-  apply(ctx)
+  apply(ctx, { now: () => clock })
+  check(!inject.includes('timer') && !inject.includes('std:timer'),
+    'host inject does not require a version-specific timer service name')
   check(routes.length === 9 && routes.every(route => route.auth === 'required'), 'apply registers nine required-auth routes before async initialization')
   check(control.projections.length === 0, 'projection registration happens asynchronously during activation')
 
@@ -177,13 +182,13 @@ try {
   }, 'initial host scan completes with ok revision 1')
   const first = await today()
   check(first.total === 17 && first.scan.status === 'ok' && first.updatedAt > 0, 'host initial scan publishes cacheWrite-inclusive total and success state')
-  check(control.projections.length === 1 && control.projections[0].key === 'localTokenUsage' && control.projections[0].stateVersion >= 3_000_000_000,
-    'projection registers with a mapping-derived stateVersion')
+  check(control.projections.length === 1 && control.projections[0].key === 'localTokenUsage' && control.projections[0].stateVersion >= 4_000_000_000,
+    'projection registers with a dated-attribution mapping-derived stateVersion')
   check(control.openCalls === 1, 'host initial scan reads the session once')
   const cacheFile = join(home, 'cache', 'dsh-token-usage.json')
   await waitFor(() => {
-    try { return JSON.parse(readFileSync(cacheFile, 'utf8')).version === 12 } catch { return false }
-  }, 'initial host scan flushes the v12 cache')
+    try { return JSON.parse(readFileSync(cacheFile, 'utf8')).version === 13 } catch { return false }
+  }, 'initial host scan flushes the v13 cache')
   const oldCache = JSON.parse(readFileSync(cacheFile, 'utf8'))
   const oldFp = oldCache.fingerprint
   check(typeof oldFp === 'string' && oldFp.length === 64 && Object.keys(oldCache.sessions.s1.d).some(key => key.includes('https://old.example/v1')),
@@ -242,7 +247,7 @@ try {
   // Official sessionProjections.onEventChanged feed drives live revisions once;
   // the session/event fallback must not double-increment the aggregate.
   const liveSession = { id: 'live1' }
-  const liveDay = dayKeyOf(Date.now())
+  const liveDay = dayKeyOf(clock)
   control.liveStates.set('live1', {
     days: { [`${liveDay}\tlive-endpoint\tm-live`]: { m: 20, h: 0, o: 4, cw: 1, ic: 2, oc: 3, n: 1 } },
     surface: { nodes: [], chars: 0 },
@@ -250,6 +255,8 @@ try {
     noUsageMessages: 0,
     inherited: 0,
     unattributedAttempts: 1,
+    unattributedDays: { [liveDay]: 1 },
+    unattributedUndated: 0,
   })
   ctx.emit('session/event', liveSession, { type: 'assistant/attempt', seq: 1 })
   for (const listener of [...control.feedListeners]) {
@@ -264,11 +271,34 @@ try {
     try { return JSON.parse(readFileSync(cacheFile, 'utf8')).sessions?.live1 !== undefined } catch { return false }
   }, 'live update flushes dirty cache including the new session')
   check(control.feedListeners.size === 1, 'one official projection feed subscription is active')
+  for (const listener of [...control.feedListeners]) {
+    listener(liveSession, [{ key: 'localTokenUsage', val: { requests: 1 } }], 1)
+  }
+  const repeatedFeed = await today()
+  check(repeatedFeed.total === liveBody.total && repeatedFeed.revision === liveBody.revision
+    && repeatedFeed.unattributedAttempts === 1 && repeatedFeed.updatedAt === liveBody.updatedAt,
+  'a repeated projection publication does not add the live day contribution twice')
+
+  // The same injected clock drives the local-day boundary. Crossing local
+  // midnight changes only the presentation window: today becomes the new day,
+  // the old day is still visible through a 7-day window, and the successful
+  // aggregate revision/updatedAt do not move because no rescan happened.
+  const boundary = new Date(2026, 11, 20, 0, 0, 0, 0).getTime()
+  clock = boundary - 1
+  const beforeBoundary = await today()
+  check(beforeBoundary.day === dayKeyOf(TIME) && beforeBoundary.total === 42,
+    'the injected clock keeps the fixed event day before local midnight')
+  clock = boundary
+  const afterBoundary = await today()
+  check(afterBoundary.day === dayKeyOf(boundary) && afterBoundary.total === 0
+    && afterBoundary.revision === liveBody.revision && afterBoundary.updatedAt === finalToday.updatedAt,
+  'crossing local midnight changes today without changing successful revision/updatedAt')
+  const weekAfterBoundary = await fetch(`${base}/dsh-token-usage/sources?days=7`).then(res => res.json())
+  check(weekAfterBoundary.totals.total === 42 && weekAfterBoundary.unattributedAttempts === 1,
+    'the previous local day remains inside the 7-day window after midnight')
 } finally {
-  routesCleanup: {
-    for (const dispose of [...effects].reverse()) {
-      try { await dispose() } catch (error) { failures.push(`effect cleanup threw: ${error?.message || error}`) }
-    }
+  for (const dispose of [...effects].reverse()) {
+    try { await dispose() } catch (error) { failures.push(`effect cleanup threw: ${error?.message || error}`) }
   }
   if (server) {
     for (const socket of socketSet) socket.destroy()

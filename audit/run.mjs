@@ -16,13 +16,16 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   ALLOW_UNUSED_CATALOG, BASELINE_REASONS, CLIENT_SUBPACKAGES, CONTRACT_CHANGELOG_MARKER,
-  CONTRACT_VERSION, ENTRY_IDS, HEX_ALLOW_FILES, HTTP_OWNERS, HUMAN_ONLY_CATALOG_TABLES,
-  PATH_OWNERS, ROOT, RULE_SEVERITY, SUBPACKAGES, TOGGLABLE_IDS, packageNameOf,
+  CONTRACT_VERSION, HEX_ALLOW_FILES, HTTP_OWNERS, HUMAN_ONLY_CATALOG_TABLES,
+  PATH_OWNERS, ROOT, RULE_SEVERITY, SUBPACKAGES, packageNameOf,
   PRESETS,
 } from '../architecture/contract.mjs'
 import {
   EVENT_TYPES, SESSION_FIELDS, SERVICE_METHODS, SLOTS, TOUCHPOINTS,
 } from '../shared/catalog.js'
+import {
+  DOC_COUNT_FILES, countBlock, extractCountBlock,
+} from '../scripts/doc-counts.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = new Set(process.argv.slice(2))
@@ -34,7 +37,6 @@ const findings = []
 
 const rel = path => relative(root, path).split(sep).join('/')
 const text = file => readFileSync(join(root, file), 'utf8')
-const maybeText = file => existsSync(join(root, file)) ? text(file) : ''
 const json = file => JSON.parse(text(file))
 const lineOf = (source, index) => index < 0 ? 0 : source.slice(0, index).split('\n').length
 
@@ -278,18 +280,6 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
     }
   }
 
-  const { MODULES } = await import(new URL('../shared/modules.js', import.meta.url).href)
-  const moduleIds = MODULES.map(item => item.id).sort()
-  const expected = [...TOGGLABLE_IDS].sort()
-  if (JSON.stringify(moduleIds) !== JSON.stringify(expected)) {
-    add('SYNC-01', 'shared/modules.js', 0, `MODULES ids differ from contract feature ids (${moduleIds.join(',')})`)
-  }
-  for (const option of MODULES.flatMap(item => item.options ?? [])) {
-    if (typeof option.key !== 'string' || typeof option.namespace !== 'string') {
-      add('SYNC-01', 'shared/modules.js', 0, 'an option is missing key or namespace')
-    }
-  }
-
   const readme = text('README.md')
   if (!readme.includes('单包') && !readme.includes('single bundle')) {
     add('SYNC-01', 'README.md', 0, 'README must describe the single-package bundle')
@@ -311,9 +301,19 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
   }
 
   const baselineDoc = text('开发文档/测试基线.md')
-  for (const match of baselineDoc.matchAll(/(\d+)\s+rows,\s*(\d+)\s+subpackages/gu)) {
+  const firstHeading = /^## .*$/mu.exec(baselineDoc)
+  let currentBaseline = baselineDoc
+  if (firstHeading !== null) {
+    const rest = baselineDoc.slice(firstHeading.index + firstHeading[0].length)
+    const nextHeading = /^## /mu.exec(rest)
+    currentBaseline = baselineDoc.slice(
+      firstHeading.index,
+      nextHeading === null ? undefined : firstHeading.index + firstHeading[0].length + nextHeading.index,
+    )
+  }
+  for (const match of currentBaseline.matchAll(/(\d+)\s+rows,\s*(\d+)\s+subpackages/gu)) {
     if (Number(match[1]) !== patchRows.length || Number(match[2]) !== pluginDirs.length) {
-      add('SYNC-01', '开发文档/测试基线.md', lineOf(baselineDoc, match.index), `recorded counts ${match[1]}/${match[2]} differ from ${patchRows.length}/${pluginDirs.length}`)
+      add('SYNC-01', '开发文档/测试基线.md', lineOf(baselineDoc, baselineDoc.indexOf(match[0])), `current baseline counts ${match[1]}/${match[2]} differ from ${patchRows.length}/${pluginDirs.length}`)
     }
   }
 }
@@ -389,6 +389,18 @@ const pluginDirs = Array.from(readdirSync(join(root, 'plugins'), { withFileTypes
           add('DOC-01', file, lineOf(source, match.index), `claims ${match[1]} 个${unit}, contract has ${expectedCount}`)
         }
       }
+    }
+  }
+
+  const expectedCountBlock = countBlock()
+  for (const document of DOC_COUNT_FILES) {
+    const source = text(document)
+    const found = extractCountBlock(source)
+    if (!found.ok) {
+      add('DOC-01', document, 0, found.message)
+    } else if (found.content !== expectedCountBlock) {
+      add('DOC-01', document, lineOf(source, found.index),
+        'generated suite-counts block is stale; run npm run docs:sync')
     }
   }
 

@@ -13,6 +13,8 @@
 
 采集全部只读。失败项记录在对应条目的 `error` 字段，不中断整份清单。
 
+该功能依赖 Windows PowerShell（`powershell.exe`），仅在 Windows 上采集。非 Windows Host 的 `GET/POST /ps-inventory/api` 返回 `{ ok: true, supported: false, platform, requiredPlatform: 'win32' }`，侧栏面板显示仅支持 Windows 的说明，不再尝试执行 PowerShell。
+
 ## 接口
 
 - `GET /ps-inventory/api`：返回缓存快照，5 分钟有效。

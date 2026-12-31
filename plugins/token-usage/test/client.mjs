@@ -42,9 +42,15 @@ check(source.includes("label('unattributed')") && source.includes('unattributedA
 'client presents the unattributed attempt count separately')
 check(source.includes("label('rebuild')") && source.includes("label('remapHint')"), 'client presents the rebuild action next to remapNeeded')
 check(source.includes("source.addEventListener('revision', onRevision)"), 'client consumes named SSE revision frames')
+check(source.includes('function localDayKey(') && source.includes('function msUntilNextLocalMidnight(')
+  && source.includes('const DAY_WATCH_MAX_MS = 60_000') && source.includes('let dayTimer'),
+'client schedules local-midnight refreshes with a bounded timezone/DST health check')
+check(!source.includes('86_400_000') && !source.includes('24 * 60 * 60 * 1000')
+  && source.includes('clearTimeout(dayTimer)'),
+'client does not use a fixed 24h timer for day boundaries and clears its day timer')
 
 if (failures.length) {
   for (const message of failures) console.error(`FAIL ${message}`)
   process.exit(1)
 }
-console.log('OK — token-usage client uses authenticated SSE + turn/end/visibility refresh, cleans timers/SSE, and renders scan/retry/rebuild/unattributed state')
+console.log('OK — token-usage client uses authenticated SSE + turn/end/visibility/local-midnight refresh, cleans timers/SSE, and renders scan/retry/rebuild/unattributed state')

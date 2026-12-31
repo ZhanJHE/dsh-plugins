@@ -4,7 +4,7 @@
 
 ## 启用
 
-由独立 Loader 行 `remote-relay` 控制，默认开启，无需额外配置；可在 DSH 插件页或「插件包选项」中关闭该行（旧根 config 的 `remoteRelay` 键不再生效）。子插件依赖 `webServer`、`sessionController`、`sessionQuery`、`workspaceRegistry`、`tools`、`systemPrompt` 和 `agents`。每次启用时：
+由独立 Loader 行 `remote-relay` 控制，默认开启，无需额外配置；可在 DSH Plugins 页关闭该行（旧根 config 的 `remoteRelay` 键不再生效）。子插件依赖 `webServer`、`sessionController`、`sessionQuery`、`workspaceRegistry`、`tools`、`systemPrompt` 和 `agents`。每次启用时：
 
 1. 在 `$DSH_HOME/ck-plugin-suite/bin/` 生成 `dsh-remote.cmd`（Windows）和 `dsh-remote`（POSIX）启动器；
 2. 在 `127.0.0.1` 的随机端口启动一个仅本机、需随机 bearer token 的桥；
@@ -12,7 +12,7 @@
 4. 首次连接时自动创建名为「远程中转助理」的专用普通会话并复用它；
 5. 使用请求台账 `remote-relay-requests.json`（version 1）和事件流 `remote-relay-feed.json`（version 1）保存待恢复状态与可重放的 CLI 事件。
 
-关闭该 Loader 行后 Host 与 Client 一起卸载，CLI token 与桥失效、侧栏入口随之消失；启动器文件可留待下次启用重写。
+关闭该 Loader 行后 Host 与 Client 一起卸载，CLI token 与桥失效、侧栏入口随之消失，专用 Agent 上的工具根、守卫、限制、角色提示段与插件自身监听器都会被释放；启动器文件可留待下次启用重写。
 
 ## 在 UU远程终端中使用
 
@@ -32,6 +32,7 @@
 - 有远程终端连接时，侧栏图标右上角出现绿色圆点（面板里同时显示「远程终端已连接」与最近活动时间）；未连接时没有绿点。
 - 点击图标进入只读镜像：显示远程终端的输入、助理的回复以及目标工作会话的完成通知（最近 200 条）。该视图通过具有 DSH 登录鉴权的 `GET /ck-suite/remote-relay` 读取，支持 `?status=1` 的轻量状态轮询和 `?after=&epoch=` 增量握手；响应显式给出 `reset`、`gap`、`oldestEventId` 与丢失范围，前端据此重放保留事件或提示过期，不会把 CLI bearer token 传给浏览器。
 - 面板同时显示启动器路径和复制按钮，用于在 UU远程终端中运行。继续对话仍需在 UU远程终端进行。
+- 侧栏状态与主面板刷新通过可选 `ctx.get('std:timer')`（DSH 0.4）或 `ctx.get('timer')`（DSH 0.3）查找计时服务；Client 的 `inject` 只有 `slots`、`locale`，不再写死 `timer`。两种服务返回的 disposer 函数或 `DisposableTimer` 对象都会被适配，并在组件/插件卸载时释放 interval。计时服务不可用时注册入口仍成功、页面保留只读文案，但轮询为安全的空操作，不回退浏览器全局 `setInterval`，也不让装配失败。
 
 ## 助理能做什么
 
@@ -47,6 +48,22 @@
 2. 如果助理没有通过等待工具亲自取得该结果，再以一条明确的系统通知消息唤醒助理，让助理转述给 CLI——因此命令行的直接通知与助理的汇总可以同时出现。
 
 通知只针对通过本插件发出的请求；普通的用户回合不会无差别刷屏。完成通知不会自动把目标会话的输出转发给另一个工作会话，其它会话的输出仍按不可信内容处理。
+
+## 安全门禁与失败关闭
+
+专用助理在执行任何远程消息前，必须先完成并验证以下四项安装，任何一项缺失、抛错、返回值不是可调用的 disposer、安装后失效或无法证明边界有效时都失败关闭，不使用不安全的降级方案：
+
+1. 在专用 Agent 的 `agent.ctx.tools` 上调用 `restrict({ allow: [] })`；
+2. 注册永久拒绝非 `relay_*` 调用的 `guard`，并核对它对三个 `relay_*` 名称放行、对 `cua_run_code` 等其它名称返回拒绝；
+3. 用 `setRoot` 安装只声明 `relay_list_sessions`、`relay_send_to_session`、`relay_wait_session` 的独立工具根，并通过当前 Agent 的可见工具列表证明除这三个工具外没有其它工具（包括 Agent 原有的非 relay 工具）；
+4. 通过 `agent.ctx.systemPrompt.section` 安装 `remote-relay:role` 角色提示段。
+
+每一项调用都必须返回真实的 disposer。安装按上述顺序在同一个 Agent 作用域 effect 内执行；任一步失败或安装后复检失败时，按逆序回收已经注册的工具根、guard、限制、提示段和受管状态，不留下半成品，也不删除 Agent 或其它插件原有的工具。安装状态分为 `idle`、`installing`、`ready`、`failed`、`stopped`；认证 UI 路由 `GET /ck-suite/remote-relay?status=1` 返回 `relaySecurity: { state, reason }`，桥的 `/v1/status` 返回 `security: { state, reason }`，诊断不含 token、正文或工具参数，`reason` 是固定失败分类。
+
+- 被门禁拒绝的 CLI 发送、系统完成通知、三个 `relay_*` 工具调用以及状态查询不会调用 `sessionController.prompt`。桥返回稳定的 HTTP 503、`code: "relay-security-unavailable"` 和固定脱敏提示，不回显消息正文、token 或原始异常。
+- `ensureRelaySession`、新建中转会话、复用已存会话、`agent/created`、Agent 替换/热重载和停止路径共用同一门禁。安全初始化未完成时并发请求等待其完成；每次发送前还会重新检查工具边界。具体 Agent 的安装失败不会自动降级重试，新的 Agent 或显式热重载事件会重新安装并重新验证。
+- 停用后立即标记为 `stopped`，回收所有已安装资源；被闭包保留的旧工具对象也不能再投递或触发 prompt。
+- 若持久化的普通中转会话当前没有已发布的 live Agent，`ensureRelaySession` 会先调用公开的 `sessionController.resolveAgent(relaySessionId)` 解析或恢复 Agent，再对返回的 Agent 显式执行同一套 `installRelayAgent` / `requireRelayAgentSecurity` 安装与可见性验证；只有全部通过后才返回 `sessionId` 并允许发送。`resolveAgent` 只接受含有效 `agent` 且不带 `error` 的成功结果，返回的 `error`、异常、缺失接口或无效结果都会脱敏为固定失败诊断并失败关闭；整个恢复与安装过程不调用 `prompt`。DSH 自身会去重并发恢复，本插件的 `ensureRelaySession` 也让并发请求共享同一个恢复/安装 promise，成功后的 live Agent 与已就绪安装直接复用。
 
 ## 请求状态与持久台账
 
@@ -82,10 +99,10 @@
 - 桥只监听 `127.0.0.1`，每次启用随机生成 256 位 token；无 token、非回环来源或带浏览器 `Origin` 的请求被拒绝。`remote-relay-endpoint.json` 只给当前用户读取，日志不打印 token。浏览器侧栏走 DSH WebServer 的 `auth: 'required'` 路由，响应中的交流内容不包含 token。
 - CLI 在写入终端前净化 ANSI/OSC、C0/C1 与双向控制字符并限制单条输出长度，助理回复和目标会话完成文本不能注入终端控制序列。
 - 不通过 UU 端口映射、隧道或 `0.0.0.0` 暴露；不需要安装第三方桥接插件。
-- 远程消息以普通用户消息进入目标会话，仍受该会话原有的权限、工具和沙箱约束。中转助理使用只声明三个 `relay_*` 工具（`relay_list_sessions`、`relay_send_to_session`、`relay_wait_session`）的独立工具根，并保留永久拒绝其它工具调用的 `guard`；`restrict({ allow: [] })` 与其共同作为边界。
+- 远程消息以普通用户消息进入目标会话，仍受该会话原有的权限、工具和沙箱约束。中转助理使用只声明三个 `relay_*` 工具（`relay_list_sessions`、`relay_send_to_session`、`relay_wait_session`）的独立工具根，并保留永久拒绝其它工具调用的 `guard`；`restrict({ allow: [] })` 与其共同作为边界。四项安装及可见工具复检全部通过且没有失效前，消息、工具调用与系统通知都不执行，详见“安全门禁与失败关闭”。
 - 目标范围是所有非归档普通会话（`origin !== 'subagent'`），排除助理自身。会话归档后立即从工具列表中消失并被拒绝投递。
 - 不支持附件；CLI 只请求本机回环地址。持久台账与事件流只位于用户自己的 `$DSH_HOME`，不含 CLI bearer token；中转会话、目标会话日志与台账按 `rpcId` 归属关联，插件不修改目标会话日志。认证失败、非回环来源、带 `Origin` 的浏览器请求与非法握手参数继续在路由入口被拒绝。
 
 ## 开发与测试
 
-运行 `node plugins/remote-relay/test/relay.mjs` 与 `node plugins/remote-relay/test/host.mjs`（或在子包目录运行 `npm test`）。`relay.mjs` 覆盖 queued / running / completed / failed / cancelled、inbox 取消与 clear、pre-step blocked、claim 退回队列、台账裁剪与保留 24 小时、feed 同 epoch 增量 / epoch 重置 / gap，以及桥的 token、Origin、握手参数和响应不泄露 token；`host.mjs` 还覆盖认证 UI 路由、连接心跳、只读事件流、独立工具根下三个 agent 专属工具（`cua_run_code` 不可见且被守卫拒绝）、完成唤醒与 stampede 去重、投递前落盘、`rejected`、重启/重激活恢复、通知失败重试与幂等、目标会话缺失的 `unknown` 终态，以及 200 条上限。
+运行 `node plugins/remote-relay/test/relay.mjs`、`node plugins/remote-relay/test/host.mjs` 与 `node plugins/remote-relay/test/client.mjs`（或在子包目录运行 `npm test`）。`client.mjs` 覆盖 DSH 0.3 `ctx.get('timer')`、DSH 0.4 守卫代理 `ctx.get('std:timer')`（无 `ctx.timer`）、`DisposableTimer` 对象与缺失计时服务四种形状：侧栏和主面板注册 interval、卸载释放、缺失时安全空操作且不触碰浏览器全局 `setInterval`。`relay.mjs` 覆盖 queued / running / completed / failed / cancelled、inbox 取消与 clear、pre-step blocked、claim 退回队列、台账裁剪与保留 24 小时、feed 同 epoch 增量 / epoch 重置 / gap，以及桥的 token、Origin、握手参数和响应不泄露 token；`host.mjs` 还覆盖认证 UI 路由、连接心跳、只读事件流、独立工具根下三个 agent 专属工具（`cua_run_code` 不可见且被守卫拒绝）、完成唤醒与 stampede 去重、投递前落盘、`rejected`、重启/重激活恢复、通知失败重试与幂等、目标会话缺失的 `unknown` 终态，以及 200 条上限。R01 新增负例覆盖 `restrict` / `guard` / `setRoot` / 角色提示段缺失、抛错、无效返回值、部分安装后失败、原有非 relay 工具仍可见、可见工具无法枚举、初始化等待、Agent 复用与替换/热重载、安装后边界失效和停用；成功边界覆盖原有非 relay 工具被独立工具根隐藏且被 guard 拒绝、三个 relay 工具仍可工作，以及失败时事务逆序回收与稳定脱敏错误。冷启动恢复用例覆盖持久化 `relaySessionId` 且无 live Agent 时 `resolveAgent` 成功恢复后重新安装并发送、恢复出的 Agent 安装失败仍拒绝、`resolveAgent` 返回 `error` / 抛错 / 返回非法结果 / 缺失接口时稳定 503 且不调用 `prompt`，以及并发 ensure 只触发一次恢复并等待安装完成。

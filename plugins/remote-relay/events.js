@@ -113,7 +113,6 @@ export function analyzeRequest(events, requestId) {
   let found = false
   let admitted = false
   let admittedTurn = null
-  let admittedSeq = null
   let claimed = false
   let claimedTurn = null
   let claimedActive = false
@@ -207,7 +206,6 @@ export function analyzeRequest(events, requestId) {
       if (!admitted && rpcIdOf(data) === requestId) {
         found = true
         admitted = true
-        admittedSeq = index
         admittedTurn = Number.isInteger(data.turn) ? data.turn : currentTurn
         if (admittedTurn === null && Number.isInteger(state.lastTurn)) admittedTurn = state.lastTurn
         awaitingAdmission = false

@@ -86,7 +86,6 @@ const personaAnchors = [
   ['goal clarification only', '只做目标澄清，不执行任务'],
   ['no automatic mode switch', '不自动切换模式'],
   ['host tool boundary', '即使 Host 功能让工具列表出现其他工具'],
-  ['memory boundary', '例如 memory'],
   ['one high-leverage branch by default', '默认每轮只推进一个关键岔路'],
   ['bounded question count', '一次最多 3 个'],
   ['structured choice tool', 'ask_user_question'],

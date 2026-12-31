@@ -30,6 +30,8 @@ const MAX_RESULT_CHARS = 5000
 const MAX_FEED_ITEMS = 200
 const MAX_PENDING = 200
 const FEED_TEXT_CHARS = 8000
+const RELAY_SECURITY_CODE = 'relay-security-unavailable'
+const RELAY_SECURITY_MESSAGE = '远程中转的安全约束当前不可用，已拒绝发送。'
 const ordinaryOrigin = origin => origin === undefined || origin === null || origin === 'rewind'
 const RELAY_PROMPT = [
   '你是 DSH 的「远程中转助理」，是远程用户与普通 DSH 工作会话之间的自然语言中转。',
@@ -50,6 +52,18 @@ function safeError(message, code = 'relay-error') {
   const error = new Error(message)
   error.publicMessage = message
   error.code = code
+  return error
+}
+
+function relaySecurityError() {
+  const error = safeError(RELAY_SECURITY_MESSAGE, RELAY_SECURITY_CODE)
+  error.status = 503
+  return error
+}
+
+function securityGateError(reason) {
+  const error = new Error('remote-relay security gate failed')
+  error.securityReason = reason
   return error
 }
 
@@ -172,6 +186,8 @@ export function apply(ctx) {
   const completionWaiters = new Map()
   const feed = []
   const installedAgents = new Map()
+  const agentsById = new Map()
+  let securityState = { state: 'idle', reason: '', agentId: null }
   let feedSeq = 0
   let stopped = false
   let bridge
@@ -194,6 +210,14 @@ export function apply(ctx) {
     }
   }
   const launcherPath = () => join(paths.bin, process.platform === 'win32' ? 'dsh-remote.cmd' : 'dsh-remote')
+  const setSecurityState = (state, reason = '', agentId = relaySessionId) => {
+    securityState = {
+      state,
+      reason: state === 'ready' ? '' : reason,
+      agentId: typeof agentId === 'string' ? agentId : null,
+    }
+  }
+  const securitySnapshot = () => ({ state: securityState.state, reason: securityState.reason })
 
   const archiveIds = () => {
     try {
@@ -274,31 +298,34 @@ export function apply(ctx) {
   }
 
   const ensureRelaySession = () => {
+    if (stopped) return Promise.reject(relaySecurityError())
     if (ensuringRelay) return ensuringRelay
     ensuringRelay = (async () => {
+      if (stopped) throw relaySecurityError()
       const signal = new AbortController().signal
       if (relaySessionId) {
         const listed = await ctx.sessionController.list({}, signal)
+        if (stopped) throw relaySecurityError()
         const existing = Array.isArray(listed?.items)
           ? listed.items.find(item => item?.sessionId === relaySessionId)
           : undefined
         if (existing && ordinaryOrigin(existing.origin) && !archiveIds().has(relaySessionId)) {
-          const live = ctx.agents?.get?.(relaySessionId)
-          if (live) installRelayAgent(live)
+          await requireRelayAgentSecurity(relaySessionId)
           return relaySessionId
         }
       }
       const created = await ctx.sessionController.create({})
+      if (stopped) throw relaySecurityError()
       if (typeof created?.sessionId !== 'string' || created.sessionId === '') {
         throw safeError('无法创建远程中转会话。')
       }
       relaySessionId = created.sessionId
       mkdirSync(paths.dir, { recursive: true })
       writeRelayState(paths.state, relaySessionId)
+      if (stopped) throw relaySecurityError()
       // DSH emits agent/created before sessionController.create returns the
       // new id. Install on the now-live Agent as well as through future events.
-      const live = ctx.agents?.get?.(relaySessionId)
-      if (live) installRelayAgent(live)
+      await requireRelayAgentSecurity(relaySessionId, { allowEventInstalled: true })
       try {
         await ctx.sessionController.rename({ sessionId: relaySessionId, title: RELAY_TITLE })
       } catch (error) {
@@ -315,6 +342,7 @@ export function apply(ctx) {
 
   const notifyRelay = async record => {
     const sessionId = await ensureRelaySession()
+    await requireRelaySecurity(sessionId)
     const label = record.status === 'completed' ? '完成' : record.status === 'cancelled' ? '已取消' : '结束'
     const text = [
       '【远程中转系统通知】',
@@ -589,6 +617,7 @@ export function apply(ctx) {
       },
     },
     async execute(_args, exec) {
+      await requireRelayToolSecurity(exec)
       const items = await targetSessions(exec.signal)
       const shown = items.slice(0, MAX_TARGETS)
       const sessions = []
@@ -628,6 +657,7 @@ export function apply(ctx) {
       },
     },
     async execute(args, exec) {
+      await requireRelayToolSecurity(exec)
       const sessionId = typeof args?.sessionId === 'string' ? args.sessionId.trim() : ''
       const message = typeof args?.message === 'string' ? args.message.trim() : ''
       if (sessionId === '' || message === '') throw safeError('sessionId 和 message 必填。', 'bad-arguments')
@@ -711,6 +741,7 @@ export function apply(ctx) {
       },
     },
     async execute(args, exec) {
+      await requireRelayToolSecurity(exec)
       const requestId = typeof args?.requestId === 'string' ? args.requestId.trim() : ''
       const record = pending.get(requestId)
       if (!record) throw safeError('没有找到该 requestId，可能已过期；请用 relay_list_sessions 重新发起。', 'unknown-request')
@@ -796,69 +827,403 @@ export function apply(ctx) {
     }
   }
 
-  const installRelayAgent = agent => {
-    if (!agent || installedAgents.has(agent)) return
-    const scoped = agent.ctx
+  const relayToolNames = new Set(relayTools.map(tool => tool.name))
+  const relayGuard = execution => relayToolNames.has(execution?.name)
+    ? undefined
+    : `远程助理只允许使用 relay_* 工具，已拒绝工具：${String(execution?.name ?? 'unknown')}`
+
+  const guardLogicValid = guard => {
+    if (typeof guard !== 'function') return false
+    for (const name of relayToolNames) {
+      if (guard({ name }) !== undefined) return false
+    }
+    for (const name of ['cua_run_code', 'relay_send_to_sessions', '', undefined]) {
+      if (guard({ name }) === undefined) return false
+    }
+    return true
+  }
+
+  const securityReasonOf = error => (
+    typeof error?.securityReason === 'string' && error.securityReason !== ''
+      ? error.securityReason
+      : 'install-failed'
+  )
+
+  const requireDisposer = (value, reason) => {
+    if (typeof value !== 'function') throw securityGateError(reason)
+    return value
+  }
+
+  const installMechanism = (step, invoke, notInstalledReason) => {
+    let value
     try {
-      const dispose = scoped.effect(() => {
+      value = invoke()
+    } catch {
+      throw securityGateError(`${step}-failed`)
+    }
+    return requireDisposer(value, notInstalledReason)
+  }
+
+  const visibleRelayToolNames = (scoped, agent) => {
+    if (typeof scoped?.tools?.getAll !== 'function') {
+      throw securityGateError('tool-visibility-unverifiable')
+    }
+    let entries
+    try {
+      entries = scoped.tools.getAll(agent)
+    } catch {
+      throw securityGateError('tool-visibility-failed')
+    }
+    if (!Array.isArray(entries)) throw securityGateError('tool-visibility-unverifiable')
+    return entries.map(tool => {
+      if (typeof tool?.name !== 'string' || tool.name === '') {
+        throw securityGateError('tool-visibility-unverifiable')
+      }
+      return tool.name
+    })
+  }
+
+  const assertRelayOnlyExposure = (scoped, agent) => {
+    const names = visibleRelayToolNames(scoped, agent)
+    if (names.length !== relayToolNames.size
+      || new Set(names).size !== relayToolNames.size
+      || names.some(name => !relayToolNames.has(name))) {
+      throw securityGateError('tools-not-isolated')
+    }
+  }
+
+  const cleanupRelayAgentResources = entry => {
+    if (!entry) return
+    try { entry.dispose?.() } catch { /* teardown is best effort */ }
+    try { entry.cleanup?.() } catch { /* teardown is best effort */ }
+    entry.dispose = null
+    entry.cleanup = null
+  }
+
+  const retireRelayAgentEntry = (entry, reason = 'superseded') => {
+    if (!entry) return
+    cleanupRelayAgentResources(entry)
+    entry.phase = 'disposed'
+    entry.reason = reason
+    entry.disposed = true
+    if (agentsById.get(entry.agentId) === entry) agentsById.delete(entry.agentId)
+    if (installedAgents.get(entry.agent) === entry) installedAgents.delete(entry.agent)
+  }
+
+  const failRelayAgentInstall = (entry, reason) => {
+    if (!entry) return entry
+    cleanupRelayAgentResources(entry)
+    if (stopped) {
+      entry.phase = 'disposed'
+      entry.reason = 'stopped'
+      entry.disposed = true
+      setSecurityState('stopped', 'stopped', entry.agentId)
+      return entry
+    }
+    if (agentsById.get(entry.agentId) !== entry) {
+      entry.phase = 'disposed'
+      entry.reason = reason
+      entry.disposed = true
+      return entry
+    }
+    entry.phase = 'failed'
+    entry.reason = reason
+    setSecurityState('failed', reason, entry.agentId)
+    console.error('[remote-relay] security gate failed:', reason)
+    return entry
+  }
+
+  const markRelayAgentReady = (entry, dispose) => {
+    entry.phase = 'ready'
+    entry.reason = ''
+    entry.dispose = dispose
+    setSecurityState('ready', '', entry.agentId)
+    return entry
+  }
+
+  const verifyRelayAgentEntry = entry => {
+    if (!entry || entry.phase !== 'ready' || entry.disposed === true) return false
+    if (!guardLogicValid(entry.guardFn)) {
+      failRelayAgentInstall(entry, 'guard-ineffective')
+      return false
+    }
+    if (!entry.agent?.ctx) {
+      failRelayAgentInstall(entry, 'install-failed')
+      return false
+    }
+    try {
+      assertRelayOnlyExposure(entry.agent.ctx, entry.agent)
+    } catch (error) {
+      failRelayAgentInstall(entry, securityReasonOf(error))
+      return false
+    }
+    return true
+  }
+
+  const installRelayAgent = (agent, options = {}) => {
+    if (stopped) {
+      setSecurityState('stopped', 'stopped', agent?.id)
+      return Promise.resolve(null)
+    }
+    if (!agent || typeof agent.id !== 'string' || agent.id === '') return Promise.resolve(null)
+    const current = agentsById.get(agent.id)
+    if (current) {
+      if (current.agent === agent) {
+        if (current.phase === 'installing') return current.promise ?? Promise.resolve(current)
+        if (current.phase === 'ready') return Promise.resolve(current)
+        if (current.phase === 'failed' && options.retryFailed !== true) return Promise.resolve(current)
+      }
+      retireRelayAgentEntry(current, current.agent === agent ? 'retry' : 'replaced')
+    }
+    const entry = {
+      agent,
+      agentId: agent.id,
+      phase: 'installing',
+      reason: '',
+      disposed: false,
+      dispose: null,
+      cleanup: null,
+      guardFn: null,
+      root: null,
+      section: null,
+      promise: null,
+    }
+    agentsById.set(agent.id, entry)
+    installedAgents.set(agent, entry)
+    setSecurityState('installing', 'installing', agent.id)
+    const scoped = agent.ctx
+    let effectResult
+    try {
+      if (!scoped || typeof scoped.effect !== 'function') throw securityGateError('effect-missing')
+      if (!scoped.tools || typeof scoped.tools.restrict !== 'function') throw securityGateError('restrict-missing')
+      if (typeof scoped.tools.guard !== 'function') throw securityGateError('guard-missing')
+      if (typeof scoped.tools.setRoot !== 'function') throw securityGateError('root-missing')
+      if (typeof scoped.tools.getAll !== 'function') throw securityGateError('tool-visibility-unverifiable')
+      if (!scoped.systemPrompt || typeof scoped.systemPrompt.section !== 'function') {
+        throw securityGateError('section-missing')
+      }
+      effectResult = scoped.effect(() => {
         const disposers = []
-        try {
-          disposers.push(scoped.tools.restrict({ allow: [] }))
-        } catch (error) {
-          console.error('[remote-relay] restrict failed:', error?.message ?? error)
-        }
-        // CUA registers cua_run_code in the Agent's own tool layer. Restriction
-        // alone cannot hide that own contribution, so declare only relay_* in
-        // this Agent's dedicated root and keep a permanent guard as fallback.
-        const allowedTools = new Set(relayTools.map(tool => tool.name))
-        try {
-          disposers.push(scoped.tools.guard(execution =>
-            allowedTools.has(execution?.name)
-              ? undefined
-              : `远程助理只允许使用 relay_* 工具，已拒绝工具：${String(execution?.name ?? 'unknown')}`))
-        } catch (error) {
-          console.error('[remote-relay] guard failed:', error?.message ?? error)
-        }
-        let dedicatedRoot = false
-        try {
-          if (typeof scoped.tools.setRoot === 'function') {
-            disposers.push(scoped.tools.setRoot(createRelayToolRoot(relayTools)))
-            dedicatedRoot = true
-          }
-        } catch (error) {
-          console.error('[remote-relay] dedicated tool root failed, using scoped registration:', error?.message ?? error)
-        }
-        if (!dedicatedRoot) {
-          for (const tool of relayTools) disposers.push(scoped.tools.register(tool))
-        }
-        disposers.push(scoped.systemPrompt.section({
-          name: 'remote-relay:role',
-          order: 140,
-          interpolate: false,
-          text: RELAY_PROMPT,
-        }))
-        return () => {
+        let cleaned = false
+        const cleanup = () => {
+          if (cleaned) return
+          cleaned = true
           while (disposers.length > 0) {
             try { disposers.pop()?.() } catch { /* teardown is best effort */ }
           }
         }
+        entry.cleanup = cleanup
+        try {
+          const restrictDisposer = installMechanism('restrict', () =>
+            scoped.tools.restrict({ allow: [] }), 'restrict-not-installed')
+          disposers.push(restrictDisposer)
+          const guardDisposer = installMechanism('guard', () =>
+            scoped.tools.guard(relayGuard), 'guard-not-installed')
+          disposers.push(guardDisposer)
+          entry.guardFn = relayGuard
+          if (!guardLogicValid(relayGuard)) throw securityGateError('guard-ineffective')
+          // CUA registers cua_run_code in the Agent's own tool layer. Restriction
+          // alone cannot hide that own contribution, so declare only relay_* in
+          // this Agent's dedicated root and keep a permanent guard as fallback.
+          const root = createRelayToolRoot(relayTools)
+          const rootDisposer = installMechanism('root', () =>
+            scoped.tools.setRoot(root), 'root-not-installed')
+          disposers.push(rootDisposer)
+          entry.root = root
+          assertRelayOnlyExposure(scoped, agent)
+          const section = {
+            name: 'remote-relay:role',
+            order: 140,
+            interpolate: false,
+            text: RELAY_PROMPT,
+          }
+          const sectionDisposer = installMechanism('section', () =>
+            scoped.systemPrompt.section(section), 'section-not-installed')
+          disposers.push(sectionDisposer)
+          entry.section = section
+          return cleanup
+        } catch (error) {
+          cleanup()
+          throw securityGateError(securityReasonOf(error))
+        }
       }, 'remote-relay: agent tools')
-      installedAgents.set(agent, dispose)
+      if (effectResult && typeof effectResult.then === 'function') {
+        entry.promise = effectResult.then(dispose => {
+          requireDisposer(dispose, 'effect-not-installed')
+          if (stopped || entry.disposed || agentsById.get(entry.agentId) !== entry) {
+            try { dispose() } catch { /* teardown is best effort */ }
+            throw securityGateError(stopped ? 'stopped' : 'superseded')
+          }
+          return markRelayAgentReady(entry, dispose)
+        }).catch(error => failRelayAgentInstall(entry, securityReasonOf(error)))
+      } else {
+        requireDisposer(effectResult, 'effect-not-installed')
+        if (stopped || entry.disposed || agentsById.get(entry.agentId) !== entry) {
+          try { effectResult() } catch { /* teardown is best effort */ }
+          throw securityGateError(stopped ? 'stopped' : 'superseded')
+        }
+        markRelayAgentReady(entry, effectResult)
+        entry.promise = Promise.resolve(entry)
+      }
     } catch (error) {
-      console.error('[remote-relay] install agent tools failed:', error?.message ?? error)
+      failRelayAgentInstall(entry, securityReasonOf(error))
+      entry.promise = Promise.resolve(entry)
+    }
+    return entry.promise ?? Promise.resolve(entry)
+  }
+
+  const resolveRelayAgent = async agentId => {
+    const resolveAgent = ctx.sessionController?.resolveAgent
+    if (typeof resolveAgent !== 'function') {
+      setSecurityState('failed', 'resolve-unavailable', agentId)
+      throw relaySecurityError()
+    }
+    setSecurityState('installing', 'resolving-agent', agentId)
+    let resolved
+    try {
+      resolved = await resolveAgent.call(ctx.sessionController, agentId)
+    } catch {
+      if (stopped) throw relaySecurityError()
+      setSecurityState('failed', 'resolve-failed', agentId)
+      throw relaySecurityError()
+    }
+    if (stopped) throw relaySecurityError()
+    if (!resolved || resolved.error || !resolved.agent || typeof resolved.agent !== 'object') {
+      setSecurityState('failed', 'resolve-failed', agentId)
+      throw relaySecurityError()
+    }
+    return resolved.agent
+  }
+
+  const requireRelayAgentSecurity = async (agentId, options = {}) => {
+    if (stopped) throw relaySecurityError()
+    if (typeof agentId !== 'string' || agentId === '') {
+      setSecurityState('failed', 'agent-unavailable', agentId)
+      throw relaySecurityError()
+    }
+    const getLive = ctx.agents?.get
+    let live
+    let viaResolve = false
+    if (typeof getLive === 'function') {
+      try { live = getLive.call(ctx.agents, agentId) } catch { live = undefined }
+    }
+    if (!live) {
+      if (typeof ctx.sessionController?.resolveAgent === 'function') {
+        live = await resolveRelayAgent(agentId)
+        viaResolve = true
+      } else if (typeof getLive === 'function') {
+        setSecurityState('failed', 'resolve-unavailable', agentId)
+        throw relaySecurityError()
+      }
+    }
+    if (live) {
+      if (typeof live.id === 'string' && live.id !== agentId) {
+        setSecurityState('failed', 'agent-mismatch', agentId)
+        throw relaySecurityError()
+      }
+      let entry = agentsById.get(agentId)
+      if (entry && entry.agent !== live) entry = undefined
+      if (!entry) {
+        entry = await installRelayAgent(live, { retryFailed: false })
+      } else if (entry.phase === 'installing') {
+        entry = await entry.promise
+      }
+      if (stopped) throw relaySecurityError()
+      if (!entry || entry.phase !== 'ready' || entry.agent !== live) {
+        if (entry?.phase === 'failed') {
+          setSecurityState('failed', entry.reason || 'install-failed', agentId)
+        } else if (entry) {
+          setSecurityState('failed', entry.reason || 'security-failed', agentId)
+        }
+        throw relaySecurityError()
+      }
+      if (!verifyRelayAgentEntry(entry)) throw relaySecurityError()
+      if (typeof getLive === 'function') {
+        let again
+        try { again = getLive.call(ctx.agents, agentId) } catch { again = undefined }
+        if (viaResolve) {
+          if (again !== undefined && again !== null && again !== live) {
+            setSecurityState('failed', 'agent-changed', agentId)
+            throw relaySecurityError()
+          }
+        } else if (again !== live) {
+          setSecurityState('failed', 'agent-changed', agentId)
+          throw relaySecurityError()
+        }
+      }
+      setSecurityState('ready', '', agentId)
+      return entry
+    }
+    // Reduced embedding/tests without the live Agent registry: an Agent created
+    // through agent/created can still be verified. Without that entry, only the
+    // session-setup path may continue; every prompt path requires a ready entry.
+    const existing = agentsById.get(agentId)
+    if (!existing) {
+      if (options.allowEventInstalled === true) return null
+      setSecurityState('failed', 'agent-unavailable', agentId)
+      throw relaySecurityError()
+    }
+    let entry = existing
+    if (entry.phase === 'installing') entry = await entry.promise
+    if (stopped) throw relaySecurityError()
+    if (!entry || entry.phase !== 'ready') {
+      if (entry?.phase === 'failed') {
+        setSecurityState('failed', entry.reason || 'install-failed', agentId)
+      }
+      throw relaySecurityError()
+    }
+    if (!verifyRelayAgentEntry(entry)) throw relaySecurityError()
+    setSecurityState('ready', '', agentId)
+    return entry
+  }
+
+  const requireRelaySecurity = async agentId => {
+    if (stopped) throw relaySecurityError()
+    const id = typeof agentId === 'string' && agentId !== '' ? agentId : relaySessionId
+    if (typeof id !== 'string' || id === '') {
+      setSecurityState('failed', 'agent-unavailable', id)
+      throw relaySecurityError()
+    }
+    return await requireRelayAgentSecurity(id)
+  }
+
+  const requireRelayToolSecurity = async exec => {
+    if (stopped) throw relaySecurityError()
+    if (typeof relaySessionId !== 'string' || relaySessionId === '') {
+      setSecurityState('failed', 'agent-unavailable', relaySessionId)
+      throw relaySecurityError()
+    }
+    const entry = await requireRelaySecurity(relaySessionId)
+    const execAgent = exec?.agent
+    if (execAgent !== undefined && execAgent !== null) {
+      if (typeof execAgent.id === 'string' && execAgent.id !== relaySessionId) {
+        setSecurityState('failed', 'agent-mismatch', relaySessionId)
+        throw relaySecurityError()
+      }
+      if (entry && entry.agent !== execAgent) {
+        setSecurityState('failed', 'agent-mismatch', relaySessionId)
+        throw relaySecurityError()
+      }
     }
   }
 
   ctx.effect(() => ctx.on('agent/created', payload => {
     const agent = payload?.agent
-    if (agent && relaySessionId && agent.id === relaySessionId) installRelayAgent(agent)
+    if (agent && relaySessionId && agent.id === relaySessionId) {
+      return installRelayAgent(agent, { retryFailed: true })
+    }
+    return undefined
   }), 'remote-relay: agent/created')
 
   // A hot-reloaded plugin finds its already-live relay Agent here; no new
   // agent/created event fires for it.
   if (relaySessionId) {
-    const live = ctx.agents?.get?.(relaySessionId)
-    if (live) installRelayAgent(live)
+    try {
+      const live = ctx.agents?.get?.(relaySessionId)
+      if (live) void installRelayAgent(live)
+    } catch {
+      setSecurityState('failed', 'agent-unavailable', relaySessionId)
+    }
   }
 
   const CHECK_EVENT_TYPES = new Set([
@@ -890,6 +1255,7 @@ export function apply(ctx) {
         ...connectionState(),
         relaySessionId: relaySessionId || null,
         launcherPath: launcherPath(),
+        relaySecurity: securitySnapshot(),
       }
       const hasEpoch = url.searchParams.has('epoch')
       const clientEpoch = hasEpoch ? (url.searchParams.get('epoch') ?? '') : undefined
@@ -923,15 +1289,16 @@ export function apply(ctx) {
 
   ctx.effect(() => async () => {
     stopped = true
+    setSecurityState('stopped', 'stopped')
     const closingBridge = bridge
       ? bridge.close().catch(error => {
         console.error('[remote-relay] bridge shutdown failed:', error?.message ?? error)
       })
       : Promise.resolve()
-    for (const dispose of installedAgents.values()) {
-      try { dispose?.() } catch { /* agent may already be gone */ }
-    }
+    const entries = [...installedAgents.values()].reverse()
     installedAgents.clear()
+    agentsById.clear()
+    for (const entry of entries) retireRelayAgentEntry(entry, 'stopped')
     try {
       const current = JSON.parse(readFileSync(paths.endpoint, 'utf8'))
       if (current?.token === bridge?.token) unlinkSync(paths.endpoint)
@@ -963,11 +1330,13 @@ export function apply(ctx) {
         if (handshake && (handshake.epoch !== undefined || handshake.after !== undefined)) {
           return {
             relaySessionId: sessionId,
+            security: securitySnapshot(),
             ...feedHandshake(feedView(), handshake.epoch, handshake.after ?? 0),
           }
         }
         return {
           relaySessionId: sessionId,
+          security: securitySnapshot(),
           epoch: relayEpoch,
           cursor: feedSeq,
           oldestEventId: feed.length > 0 ? feed[0].id : feedSeq + 1,
@@ -977,6 +1346,7 @@ export function apply(ctx) {
         markCliSeen()
         if (text.length > MAX_MESSAGE_CHARS) throw safeError(`消息最多 ${MAX_MESSAGE_CHARS} 个字符。`, 'message-too-long')
         const sessionId = await ensureRelaySession()
+        await requireRelaySecurity(sessionId)
         const requestId = `remote-relay-user-${randomUUID()}`
         await prompt({
           requestId, sessionId, mode: 'queue',

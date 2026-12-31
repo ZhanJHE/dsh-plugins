@@ -175,7 +175,7 @@ function bucketsOfFolded(folded) {
   const cold = totalsOf(foldEvents(events, { usageFromSeq: 0 }))
   const live = emptySums()
   for (const [, sums] of Object.entries(state.days)) addSums(live, sums)
-  check(PROJECTION_VERSION === 3, 'projection stateVersion is 3')
+  check(PROJECTION_VERSION === 4, 'projection stateVersion is 4 (dated unattributed buckets)')
   check(totalOf(live) === totalOf(cold) && live.n === cold.n, 'live projection matches cold fold')
   check(projection.wire.view(state).tokens === totalOf(cold), 'wire.view totals include cacheWriteTokens')
   const view = projection.wire.view(state)
@@ -320,8 +320,83 @@ function bucketsOfFolded(folded) {
   check(dayKeyOf(TIME).length === 10, 'day key helper remains stable')
 }
 
+// 15. Unattributed attempts are dated by their own event time, are removed
+// from that same day when later evidence reattributes them, and never invent
+// a date when the event time is missing. Live projection and cold fold agree.
+{
+  const day1Time = new Date(2026, 11, 1, 12, 0, 0).getTime()
+  const day2Time = new Date(2026, 11, 2, 0, 0, 1).getTime()
+  const day1 = dayKeyOf(day1Time)
+  const day2 = dayKeyOf(day2Time)
+  const unknownAttempt = (seq, time, turn = 1, step = 1) => ({
+    seq,
+    time,
+    type: 'assistant/attempt',
+    data: {
+      turn,
+      step,
+      stream: [{ type: 'chunk', chunk: { type: 'usage', usage: usage(9, 0, 3, 0) } }],
+    },
+  })
+  const events = [
+    unknownAttempt(1, day1Time),
+    retry(2, 1, 1),
+    unknownAttempt(3, day2Time),
+  ]
+  const folded = foldEvents(events, { usageFromSeq: 0 })
+  check(folded.unattributedAttempts === 2 && folded.unattributedDays[day1] === 1
+    && folded.unattributedDays[day2] === 1,
+  'unattributed attempts are bucketed on their event-local days')
+  check(folded.unattributedUndated === 0 && Object.values(folded.unattributedDays).reduce((a, b) => a + b, 0) === 2,
+    'dated unattributed buckets conserve the scalar count')
+  const inherited = foldEvents(events, { usageFromSeq: 3 })
+  check(inherited.unattributedAttempts === 1 && inherited.unattributedDays[day2] === 1
+    && !inherited.unattributedDays[day1],
+  'inherited prefix attempts do not contribute to dated unattributed counts')
+
+  const resolvedEvents = [
+    unknownAttempt(1, day1Time),
+    retry(2, 1, 1),
+    unknownAttempt(3, day2Time, 2, 1),
+    {
+      seq: 4,
+      time: day2Time,
+      type: 'assistant/message',
+      surfaceOp: 'append',
+      data: {
+        turn: 2,
+        step: 1,
+        usage: usage(20, 0, 4, 0),
+        message: { source: { provider: 'p2', model: 'm2' }, content: [{ text: 'ok' }] },
+      },
+    },
+  ]
+  const resolved = foldEvents(resolvedEvents, { usageFromSeq: 0 })
+  check(resolved.unattributedAttempts === 1 && resolved.unattributedDays[day1] === 1
+    && !resolved.unattributedDays[day2],
+  're-attribution removes the pending attempt from its original day')
+  const projection = createTokenUsageProjection()
+  let live = projection.init({}, 0)
+  for (const event of resolvedEvents) live = projection.apply(live, event)
+  check(live.unattributedAttempts === 1 && live.unattributedDays[day1] === 1
+    && !live.unattributedDays[day2] && projection.wire.view(live).unattributedDays[day1] === 1,
+  'live projection removes the reattributed attempt from the same day bucket')
+  check(projection.wire.view(live).unattributedAttempts === resolved.unattributedAttempts,
+    'live and cold dated unattributed totals match')
+
+  const undated = foldEvents([{ ...unknownAttempt(1, undefined), seq: 1 }], { usageFromSeq: 0 })
+  check(undated.unattributedAttempts === 1 && undated.unattributedUndated === 1
+    && Object.keys(undated.unattributedDays).length === 0,
+  'an event without a reliable time is counted as undated, not attributed to a day')
+  const projectionUndated = createTokenUsageProjection()
+  let liveUndated = projectionUndated.init({}, 0)
+  liveUndated = projectionUndated.apply(liveUndated, { ...unknownAttempt(1, undefined), seq: 1 })
+  check(liveUndated.unattributedUndated === 1 && Object.keys(liveUndated.unattributedDays).length === 0,
+    'live projection keeps undated attempts out of dated buckets')
+}
+
 if (failures.length) {
   for (const message of failures) console.error(`FAIL ${message}`)
   process.exit(1)
 }
-console.log('OK — scan fold, retry slot, cacheWrite, inherited cut, source attribution, surface replace and URL redaction checks passed')
+console.log('OK — scan fold, retry slot, cacheWrite, inherited cut, source attribution, dated unattributed attempts, surface replace and URL redaction checks passed')

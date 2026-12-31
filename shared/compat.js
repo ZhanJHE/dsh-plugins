@@ -87,7 +87,9 @@ export function readJson(file, fallback = {}) {
  */
 export function readPolicyRecords(file) {
   const raw = readJson(file)
-  const records = {}
+  // Legacy sidecar keys are user data; keep literal "__proto__"/"constructor"
+  // entries as own properties instead of invoking Object.prototype setters.
+  const records = Object.create(null)
   for (const [key, value] of Object.entries(raw)) {
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       records[key] = value

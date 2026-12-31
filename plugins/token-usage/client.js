@@ -27,6 +27,11 @@ window.__ModuleLoader__.load({
     // Durable session events drive visible refresh; the Host's authenticated
     // SSE revision feed covers Host-side scans/retries without browser polling.
     const REFRESH_DEBOUNCE_MS = 120
+    // Wake at the next local midnight. A bounded health check also notices an
+    // OS timezone/DST rule change or a throttled hidden timer while the tab
+    // stays visible. It only compares a local date key: same-day checks never
+    // fetch, so there is no polling of usage data.
+    const DAY_WATCH_MAX_MS = 60_000
     const SELECT_SEP = '\t'
 
     // One debounced signal shared by the strip and the panel: any durable
@@ -40,6 +45,22 @@ window.__ModuleLoader__.load({
         refreshTimer = undefined
         for (const listener of [...refreshListeners]) listener()
       }, REFRESH_DEBOUNCE_MS)
+    }
+
+    function localDayKey(ms) {
+      const date = new Date(ms)
+      const month = String(date.getMonth() + 1).padStart(2, '0')
+      const day = String(date.getDate()).padStart(2, '0')
+      return `${date.getFullYear()}-${month}-${day}`
+    }
+
+    function msUntilNextLocalMidnight(ms) {
+      const date = new Date(ms)
+      // Local calendar arithmetic follows the system timezone, including DST
+      // days that are 23 or 25 hours long.
+      const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 0, 0, 0, 0)
+      const delay = next.getTime() - ms
+      return Number.isFinite(delay) && delay > 0 ? delay : 1
     }
 
     const RANGES = [7, 30, 90, 180, 365]
@@ -1434,6 +1455,31 @@ window.__ModuleLoader__.load({
           let stopped = false
           let source = null
           let lastSignal = -1
+          let dayTimer
+          let watchedDay = localDayKey(Date.now())
+          // `requestRefresh` is debounced and only touches mounted consumers.
+          // Day changes never call a scan or rebuild route, so successful
+          // aggregate revision/updatedAt stay untouched.
+          const scheduleDayWatch = () => {
+            if (stopped) return
+            if (dayTimer !== undefined) {
+              clearTimeout(dayTimer)
+              dayTimer = undefined
+            }
+            const current = Date.now()
+            const currentDay = localDayKey(current)
+            if (currentDay !== watchedDay) {
+              watchedDay = currentDay
+              requestRefresh()
+            }
+            const delay = Math.min(Math.max(1, msUntilNextLocalMidnight(current)), DAY_WATCH_MAX_MS)
+            dayTimer = setTimeout(() => {
+              dayTimer = undefined
+              if (stopped) return
+              scheduleDayWatch()
+            }, delay)
+          }
+          scheduleDayWatch()
           const onRevision = (event) => {
             if (stopped || !event || typeof event.data !== 'string') return
             let body
@@ -1469,12 +1515,14 @@ window.__ModuleLoader__.load({
           }
           const stopReset = ctx.on('connection/reset', () => {
             requestRefresh()
+            scheduleDayWatch()
             if (!source) connectSource()
           })
           const onVisible = () => {
             if (stopped) return
             if (document.visibilityState === 'visible') {
               requestRefresh()
+              scheduleDayWatch()
               if (!source) connectSource()
             }
           }
@@ -1483,6 +1531,10 @@ window.__ModuleLoader__.load({
             stopped = true
             stopTurnEnd()
             stopReset()
+            if (dayTimer !== undefined) {
+              clearTimeout(dayTimer)
+              dayTimer = undefined
+            }
             if (source) {
               try {
                 source.removeEventListener('revision', onRevision)

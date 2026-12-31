@@ -22,6 +22,12 @@ window.__ModuleLoader__.load({
         : { method: 'GET' }
     }
 
+    /** @param {unknown} payload */
+    function isUnsupportedPayload(payload) {
+      return Boolean(payload && typeof payload === 'object'
+        && /** @type {{ supported?: unknown }} */ (payload).supported === false)
+    }
+
     const DICT = {
       en: {
         'sidebar.label': 'PS inventory',
@@ -33,6 +39,7 @@ window.__ModuleLoader__.load({
         error: 'Could not load the inventory:',
         errorRequest: 'Could not load the inventory. Try again later.',
         errorNetwork: 'Could not reach the local service. Try again later.',
+        errorPlatform: 'This panel is available only on Windows because it requires Windows PowerShell.',
         collectedAt: 'Collected at',
         psVersion: 'PowerShell',
         pwshVersion: 'PowerShell 7',
@@ -69,6 +76,7 @@ window.__ModuleLoader__.load({
         error: '读取失败：',
         errorRequest: '读取失败，请稍后重试。',
         errorNetwork: '无法连接本地服务，请稍后重试。',
+        errorPlatform: '此面板仅在 Windows 上可用，因为它需要 Windows PowerShell。',
         collectedAt: '采集时间',
         psVersion: 'Windows PowerShell',
         pwshVersion: 'PowerShell 7',
@@ -230,6 +238,11 @@ window.__ModuleLoader__.load({
               setError('errorRequest')
               return
             }
+            if (isUnsupportedPayload(payload)) {
+              setData(payload)
+              setError('errorPlatform')
+              return
+            }
             setData(payload)
           } catch {
             setError('errorNetwork')
@@ -248,6 +261,13 @@ window.__ModuleLoader__.load({
         }, [filter])
 
         if (loading) return h('div', { style: S.root }, h('p', { style: S.hint }, t('loading')))
+        if (isUnsupportedPayload(data)) {
+          return h('div', { style: S.root }, [
+            h('h2', { key: 'title', style: S.title }, t('title')),
+            h('p', { key: 'platform', style: S.error }, t('errorPlatform')),
+            h('p', { key: 'note', style: S.hint }, t('note')),
+          ])
+        }
 
         const packageTotal = (data?.packages || []).reduce((sum, item) => sum + Number(item.packageCount || 0), 0)
         const tabs = [
@@ -340,7 +360,7 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'locale'],
-      __test: { refreshRequest },
+      __test: { refreshRequest, isUnsupportedPayload },
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en: DICT.en, zh: DICT.zh }))
         const t = ctx.locale.bind(NS)

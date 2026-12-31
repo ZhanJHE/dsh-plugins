@@ -15,6 +15,22 @@ const execFileAsync = promisify(execFile)
 const PATH = '/ps-inventory/api'
 const CACHE_MS = 5 * 60 * 1000
 
+/** @param {string} [platform] */
+export function platformSupported(platform = process.platform) {
+  return platform === 'win32'
+}
+
+/**
+ * Return an explicit unsupported payload on non-Windows hosts instead of
+ * invoking powershell.exe and returning an opaque internal error.
+ * @param {string} [platform]
+ * @returns {{ supported: false, platform: string, requiredPlatform: 'win32' } | null}
+ */
+export function unsupportedPlatformPayload(platform = process.platform) {
+  if (platformSupported(platform)) return null
+  return { supported: false, platform, requiredPlatform: 'win32' }
+}
+
 const CORE_SCRIPT = `
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -211,9 +227,14 @@ export function apply(ctx) {
         sendJson(res, STATUS_BY_CODE.methodNotAllowed, { ok: false, error: 'Method not allowed' })
         return
       }
+      const unsupported = unsupportedPlatformPayload()
+      if (unsupported !== null) {
+        sendJson(res, 200, { ok: true, ...unsupported })
+        return
+      }
       try {
         const data = await snapshot(req.method === 'POST')
-        sendJson(res, 200, { ok: true, ...data })
+        sendJson(res, 200, { ok: true, supported: true, ...data })
       } catch (error) {
         console.error(`[${PATH}]`, error)
         sendFailure(res, STATUS_BY_CODE.internal, 'inventory-unavailable', 'PowerShell inventory is unavailable.')

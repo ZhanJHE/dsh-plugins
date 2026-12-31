@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "智能体记忆",
-    "description": "把长期记忆保存在 DSH 用户目录的独立 memory.json 中，按 Agent 作用域注入提示词，提供 memory 工具与面板管理。"
-  }
-}

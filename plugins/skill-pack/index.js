@@ -15,9 +15,18 @@
  * the initial override value. Later pack updates with the same provider, name
  * and relative path keep those overrides. `list()` and `get()` merge the
  * override into the effective invocation returned to the registry.
+ *
+ * If the table cannot be read or validated (corrupt JSON, unsupported format
+ * or version, unreadable path), the saved choices are unknown: every pack
+ * skill affected by the table fails closed with both invocation surfaces
+ * disabled. The damaged file is never rewritten or replaced. A file watcher
+ * asks the registry to invalidate its cache when the table changes, so a
+ * stale catalog cannot keep advertising the pre-failure policy.
  */
 import { readFile } from 'node:fs/promises'
-import { dirname, sep } from 'node:path'
+import { watch } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { basename, dirname, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readTextFile } from '../../shared/file-store.js'
 import {
@@ -89,10 +98,10 @@ export function createSkillPackProvider(ctx, control, settings = {}) {
 
   function reportStoreFailure(file, error) {
     const message = error?.publicMessage ?? error?.message ?? String(error)
-    remember(`store:${file}`, `技能覆盖表 ${file} 无法读取，暂按 frontmatter 默认值：${message}`)
+    remember(`store:${file}`, `技能覆盖表 ${file} 无法读取，按故障关闭禁用全部受影响的仓库技能（模型调用与用户调用）：${message}`)
   }
 
-  function summaryOf(skill, entries) {
+  function summaryOf(skill, entries, overridesUnavailable) {
     const key = skillOverrideKeyForFile({
       provider: PROVIDER,
       name: skill.name,
@@ -100,9 +109,11 @@ export function createSkillPackProvider(ctx, control, settings = {}) {
       file: skill.file,
     })
     const override = invocationOverride(entries, key)
-    const invocation = override === undefined
-      ? { ...skill.invocation }
-      : { modelInvocable: override.modelInvocable, userInvocable: override.userInvocable }
+    const invocation = overridesUnavailable
+      ? { modelInvocable: false, userInvocable: false }
+      : (override === undefined
+        ? { ...skill.invocation }
+        : { modelInvocable: override.modelInvocable, userInvocable: override.userInvocable })
     // Forward slashes keep the resource hint portable across platforms; DSH
     // renders it into model-facing text, not into a filesystem call.
     const directory = dirname(skill.file).split(sep).join('/')
@@ -129,21 +140,112 @@ export function createSkillPackProvider(ctx, control, settings = {}) {
     return readOrSeedSkillOverrides(file, initialOverrides(seeded.skills, root))
   }
 
+  /**
+   * Watch the override directory so external corruption, repair or replacement
+   * invalidates the registry cache. Reads still revalidate the table directly;
+   * the watcher only closes the window where a previously complete cache would
+   * otherwise keep serving the old policy.
+   */
+  let overrideWatcher = null
+  let watchTimer = null
+  let watcherStarted = false
+  let lastSignature
+  const watchDebounceMs = Number.isFinite(settings.watchDebounceMs)
+    ? Math.max(0, settings.watchDebounceMs)
+    : 50
+
+  async function signatureOf(file) {
+    try {
+      const bytes = await readFile(file)
+      return `sha256:${createHash('sha256').update(bytes).digest('hex')}`
+    } catch (error) {
+      if (error?.code === 'ENOENT') return 'missing'
+      return `error:${typeof error?.code === 'string' ? error.code : 'unknown'}`
+    }
+  }
+
+  function closeWatcher() {
+    if (watchTimer !== null) {
+      clearTimeout(watchTimer)
+      watchTimer = null
+    }
+    if (overrideWatcher !== null) {
+      try { overrideWatcher.close() } catch { /* already closed */ }
+      overrideWatcher = null
+    }
+    watcherStarted = false
+  }
+
+  function scheduleOverrideCheck() {
+    if (watchTimer !== null) return
+    watchTimer = setTimeout(async () => {
+      watchTimer = null
+      const signature = await signatureOf(fileFor())
+      if (signature === lastSignature) return
+      lastSignature = signature
+      try { control.invalidate() } catch { /* the registry is already gone */ }
+    }, watchDebounceMs)
+    watchTimer.unref?.()
+  }
+
+  function ensureWatcher(file) {
+    // Without a lifecycle signal there is no safe way to release the watcher,
+    // so skip it; list()/get() still re-read and validate the table every time.
+    if (watcherStarted || typeof signal?.addEventListener !== 'function' || signal.aborted === true) return
+    watcherStarted = true
+    try {
+      overrideWatcher = watch(dirname(file), { persistent: false }, (_event, filename) => {
+        if (typeof filename === 'string' && filename.length > 0
+          && basename(filename) !== basename(file)) return
+        scheduleOverrideCheck()
+      })
+      overrideWatcher.on('error', () => { closeWatcher() })
+      overrideWatcher.unref?.()
+    } catch {
+      // Watching is only a cache-invalidation aid; every list/get still
+      // re-reads and validates the override table.
+      closeWatcher()
+    }
+  }
+
+  const signal = control?.signal
+  if (signal && typeof signal.addEventListener === 'function') {
+    if (signal.aborted === true) closeWatcher()
+    else signal.addEventListener('abort', closeWatcher, { once: true })
+  }
+
+  /**
+   * Read the override table for one observation. Any failure is fail-closed:
+   * candidates/definitions are still returned (so the permission surfaces can
+   * be seen as disabled), but with both invocation flags forced off.
+   * @returns {Promise<{ok: boolean, entries: object}>}
+   */
+  async function readOverrides(file, seedSkills, lookup) {
+    let ok = true
+    let entries = {}
+    try {
+      entries = (await loadOverrides(file, seedSkills, lookup)).overrides
+      reported.delete(`store:${file}`)
+    } catch (error) {
+      ok = false
+      reportStoreFailure(file, error)
+    }
+    lastSignature = await signatureOf(file)
+    ensureWatcher(file)
+    return { ok, entries }
+  }
+
   return {
     name: PROVIDER,
     async list(lookup = {}) {
       const { skills, errors, complete } = await scanSkillRoot(root, lookup)
       report(errors)
       const file = fileFor()
-      let entries = {}
-      let overridesOk = true
-      try {
-        entries = (await loadOverrides(file, skills, lookup)).overrides
-      } catch (error) {
-        overridesOk = false
-        reportStoreFailure(file, error)
+      const overrides = await readOverrides(file, skills, lookup)
+      return {
+        candidates: skills.map(skill => summaryOf(skill, overrides.entries, !overrides.ok)),
+        complete: complete && overrides.ok,
       }
-      return { candidates: skills.map(skill => summaryOf(skill, entries)), complete: complete && overridesOk }
     },
     async get(candidate, lookup = {}) {
       const file = typeof candidate.locator === 'string' ? candidate.locator : candidate.path
@@ -176,13 +278,12 @@ export function createSkillPackProvider(ctx, control, settings = {}) {
         return undefined
       }
       const overrideFile = fileFor()
-      let entries = {}
-      try {
-        entries = (await loadOverrides(overrideFile, undefined, lookup)).overrides
-      } catch (error) {
-        reportStoreFailure(overrideFile, error)
-      }
-      const { rank: _rank, locator: _locator, ...summary } = summaryOf({ ...skill, file }, entries)
+      const overrides = await readOverrides(overrideFile, undefined, lookup)
+      const { rank: _rank, locator: _locator, ...summary } = summaryOf(
+        { ...skill, file },
+        overrides.entries,
+        !overrides.ok,
+      )
       return { ...summary, content: skill.content }
     },
   }

@@ -11,11 +11,21 @@ const { apply, executeBtw, inject, openedResult, RESULT_PREFIX } = await import(
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 
-function makeHarness({ forks = [], fallbackForks = [], promptError, sidechat = true } = {}) {
+function makeHarness({
+  forks = [],
+  fallbackForks = [],
+  forkSessionResults = [],
+  forkSession = false,
+  promptError,
+  sidechat = true,
+} = {}) {
   const forkQueue = [...forks]
   const fallbackQueue = [...fallbackForks]
+  const forkSessionQueue = [...forkSessionResults]
   const forkCalls = []
   const fallbackForkCalls = []
+  const forkSessionCalls = []
+  const planCalls = []
   const promptCalls = []
   const registrations = []
   const disposers = []
@@ -53,6 +63,24 @@ function makeHarness({ forks = [], fallbackForks = [], promptError, sidechat = t
         if (next instanceof Error) throw next
         return next
       },
+      ...(forkSession ? {
+        async forkSession(sessionId, plan) {
+          forkSessionCalls.push({ sessionId, plan })
+          const next = forkSessionQueue.shift()
+          if (next instanceof Error) throw next
+          const observation = { header: { id: sessionId } }
+          let planned
+          try {
+            planned = plan(observation)
+          } catch (error) {
+            planCalls.push({ sessionId, observation, error })
+            throw error
+          }
+          const result = await planned
+          planCalls.push({ sessionId, observation, result })
+          return next
+        },
+      } : {}),
       async prompt(request, signal) {
         promptCalls.push({ request, signal })
         if (promptError !== undefined) throw promptError
@@ -68,6 +96,8 @@ function makeHarness({ forks = [], fallbackForks = [], promptError, sidechat = t
     registrations,
     forkCalls,
     fallbackForkCalls,
+    forkSessionCalls,
+    planCalls,
     promptCalls,
     get disposed() { return disposed },
     enableSidechat() {
@@ -111,6 +141,7 @@ check(openedResult('side-1') === `${RESULT_PREFIX}side-1 opened.`, 'openedResult
   check(JSON.stringify(harness.forkCalls[0]) === JSON.stringify({ sessionId: 'main-1' }),
     'fork targets the exact receiving Session and does not invent a title prefix')
   check(harness.fallbackForkCalls.length === 0, 'available sidechat service is preferred')
+  check(harness.forkSessionCalls.length === 0, 'available sidechat does not use forkSession')
   check(harness.promptCalls.length === 0, 'blank /btw does not submit an empty prompt')
   check(result.kind === 'success' && result.text === 'Side conversation side-empty opened.',
     'blank /btw returns the opened marker for the Client')
@@ -125,6 +156,8 @@ check(openedResult('side-1') === `${RESULT_PREFIX}side-1 opened.`, 'openedResult
     signal,
   })
   check(harness.forkCalls.length === 1, '/btw with a question forks once')
+  check(harness.fallbackForkCalls.length === 0 && harness.forkSessionCalls.length === 0,
+    'question path keeps sidechat ahead of both sessionController fallbacks')
   check(harness.promptCalls.length === 1, '/btw with a question submits exactly one prompt')
   const call = harness.promptCalls[0]
   check(call?.signal === signal, 'prompt call forwards the command cancellation signal')
@@ -157,7 +190,8 @@ check(openedResult('side-1') === `${RESULT_PREFIX}side-1 opened.`, 'openedResult
     rawInput: '',
     signal: new AbortController().signal,
   })
-  check(harness.fallbackForkCalls.length === 1, 'missing sidechat service falls back to sessionController.fork')
+  check(harness.fallbackForkCalls.length === 1 && harness.forkSessionCalls.length === 0,
+    '0.3 without sidechat falls back to sessionController.fork')
   check(JSON.stringify(harness.fallbackForkCalls[0]) ===
     JSON.stringify({ sessionId: 'main-without-sidechat', origin: 'side' }),
   'fallback fork explicitly requests side origin')
@@ -175,10 +209,103 @@ check(openedResult('side-1') === `${RESULT_PREFIX}side-1 opened.`, 'openedResult
     rawInput: 'What changed here?',
     signal: new AbortController().signal,
   })
-  check(harness.fallbackForkCalls.length === 1, 'fallback fork runs once for an argued command')
+  check(harness.fallbackForkCalls.length === 1 && harness.forkSessionCalls.length === 0,
+    '0.3 fallback fork runs once for an argued command')
   check(harness.promptCalls.length === 1 && harness.promptCalls[0].request.sessionId === 'fallback-question',
     'fallback fork still submits the question to the child')
   check(result.kind === 'success', 'fallback question path succeeds')
+}
+
+{
+  const harness = makeHarness({
+    sidechat: true,
+    forkSession: true,
+    forks: [{ sessionId: 'sidechat-preferred-child' }],
+    forkSessionResults: [{ sessionId: 'forkSession-must-not-run' }],
+    fallbackForks: [{ sessionId: 'fork-must-not-run' }],
+  })
+  const result = await harness.definition.handler({
+    agent: { id: 'sidechat-preferred-source', session: { header: {} } },
+    rawInput: '',
+  })
+  check(harness.forkCalls.length === 1 && harness.forkSessionCalls.length === 0
+    && harness.fallbackForkCalls.length === 0,
+  'sidechat stays ahead of forkSession and fork even when both are available')
+  check(result.kind === 'success' && result.text === 'Side conversation sidechat-preferred-child opened.',
+    'sidechat-preferred path returns its own child id')
+}
+
+{
+  const harness = makeHarness({
+    sidechat: false,
+    forkSession: true,
+    forkSessionResults: [{ sessionId: 'forkSession-question' }],
+    fallbackForks: [{ sessionId: 'fork-must-not-run' }],
+  })
+  const result = await harness.definition.handler({
+    agent: { id: 'main-forkSession-question', session: { header: {} } },
+    rawInput: 'What changed here?',
+    signal: new AbortController().signal,
+  })
+  check(harness.forkSessionCalls.length === 1 && harness.fallbackForkCalls.length === 0,
+    '0.4 without sidechat calls forkSession once and never fork')
+  check(harness.forkSessionCalls[0].sessionId === 'main-forkSession-question',
+    '0.4 forkSession receives the exact receiving Session id')
+  check(typeof harness.forkSessionCalls[0].plan === 'function',
+    '0.4 forkSession receives a planner function')
+  check(harness.planCalls.length === 1
+    && harness.planCalls[0].sessionId === 'main-forkSession-question'
+    && harness.planCalls[0].observation.header.id === 'main-forkSession-question',
+  '0.4 planner observes the source Session selected by the parent id')
+  const plan = harness.planCalls[0].result
+  check(JSON.stringify(plan) ===
+    JSON.stringify({ cut: { kind: 'latest-completed-turn' }, meta: { origin: 'side' } }),
+  '0.4 planner returns the exact completed-turn cut and side origin')
+  check(plan?.cut?.kind === 'latest-completed-turn'
+    && JSON.stringify(plan?.meta) === JSON.stringify({ origin: 'side' }),
+  '0.4 plan directly records latest-completed-turn and meta.origin=side')
+  check(harness.promptCalls.length === 1 && harness.promptCalls[0].request.sessionId === 'forkSession-question',
+    '0.4 forkSession still submits the question to the child')
+  check(result.kind === 'success' && result.text === 'Side conversation forkSession-question opened.',
+    '0.4 forkSession path returns the opened marker')
+}
+
+{
+  const harness = makeHarness({
+    sidechat: false,
+    forkSession: true,
+    forkSessionResults: [{ sessionId: 'forkSession-empty' }],
+    fallbackForks: [{ sessionId: 'fork-must-not-run' }],
+  })
+  const result = await harness.definition.handler({
+    agent: { id: 'main-forkSession-empty', session: { header: {} } },
+    rawInput: '   ',
+    signal: new AbortController().signal,
+  })
+  check(harness.forkSessionCalls.length === 1 && harness.promptCalls.length === 0
+    && harness.fallbackForkCalls.length === 0,
+  '0.4 blank /btw forks through forkSession and sends no prompt')
+  check(result.kind === 'success' && result.text === 'Side conversation forkSession-empty opened.',
+    '0.4 blank /btw returns the opened marker')
+}
+
+{
+  const harness = makeHarness({
+    sidechat: false,
+    forkSession: true,
+    forkSessionResults: [new Error('source has no completed turn')],
+    fallbackForks: [{ sessionId: 'fork-must-not-run' }],
+  })
+  const result = await harness.definition.handler({
+    agent: { id: 'main-forkSession-error', session: { header: {} } },
+    rawInput: 'question',
+    signal: new AbortController().signal,
+  })
+  check(harness.promptCalls.length === 0 && harness.fallbackForkCalls.length === 0,
+    '0.4 forkSession failure sends no prompt and never falls through to fork')
+  check(result.kind === 'error' && result.text ===
+    'Cannot open a side conversation: source has no completed turn',
+  '0.4 forkSession failure returns the standard error result')
 }
 
 {
@@ -198,7 +325,9 @@ check(openedResult('side-1') === `${RESULT_PREFIX}side-1 opened.`, 'openedResult
 {
   const harness = makeHarness({
     sidechat: false,
+    forkSession: true,
     forks: [{ sessionId: 'late-sidechat-child' }],
+    forkSessionResults: [{ sessionId: 'forkSession-must-not-run' }],
     fallbackForks: [{ sessionId: 'fallback-must-not-run' }],
   })
   harness.enableSidechat()
@@ -206,7 +335,8 @@ check(openedResult('side-1') === `${RESULT_PREFIX}side-1 opened.`, 'openedResult
     agent: { id: 'main-late-sidechat', session: { header: {} } },
     rawInput: '',
   })
-  check(harness.forkCalls.length === 1 && harness.fallbackForkCalls.length === 0,
+  check(harness.forkCalls.length === 1 && harness.forkSessionCalls.length === 0
+    && harness.fallbackForkCalls.length === 0,
     'sidechat service that arrives later becomes the preferred fork path')
   check(result.kind === 'success' && result.text === 'Side conversation late-sidechat-child opened.',
     'late optional service uses the primary result text')
@@ -270,6 +400,60 @@ for (const forked of [{}, { sessionId: '' }, null]) {
   check(harness.promptCalls.length === 0, 'missing fork id does not send a prompt')
   check(result.kind === 'error' && result.text.includes('returned no side-conversation id'),
     'missing fork id returns an explicit error')
+}
+
+for (const runtime of ['0.4', '0.3']) {
+  for (const forked of [{}, { sessionId: '' }, { sessionId: 42 }, null, undefined, 'side-id']) {
+    const harness = runtime === '0.4'
+      ? makeHarness({
+        sidechat: false,
+        forkSession: true,
+        forkSessionResults: [forked],
+        fallbackForks: [{ sessionId: 'fork-must-not-run' }],
+      })
+      : makeHarness({ sidechat: false, fallbackForks: [forked] })
+    const result = await harness.definition.handler({
+      agent: { id: `invalid-${runtime}-source`, session: { header: {} } },
+      rawInput: 'question',
+    })
+    check(harness.promptCalls.length === 0,
+      `${runtime} invalid fork result does not send a prompt`)
+    check(result.kind === 'error' && result.text.includes('returned no side-conversation id'),
+      `${runtime} invalid fork result returns an explicit error`)
+    if (runtime === '0.4') {
+      check(harness.forkSessionCalls.length === 1 && harness.fallbackForkCalls.length === 0,
+        '0.4 invalid forkSession result never falls through to fork')
+    }
+  }
+}
+
+for (const runtime of ['0.4', '0.3']) {
+  const publicError = Object.assign(new Error('internal details'), { publicMessage: 'public failure' })
+  const harness = runtime === '0.4'
+    ? makeHarness({ sidechat: false, forkSession: true, forkSessionResults: [publicError] })
+    : makeHarness({ sidechat: false, fallbackForks: [publicError] })
+  const result = await harness.definition.handler({
+    agent: { id: `public-error-${runtime}-source`, session: { header: {} } },
+    rawInput: 'question',
+  })
+  check(result.kind === 'error' && result.text.endsWith('public failure')
+    && !result.text.includes('internal details'),
+  `${runtime} fork error prefers publicMessage over internal message`)
+}
+
+for (const runtime of ['0.4', '0.3']) {
+  const thrown = 'x'.repeat(700)
+  const harness = runtime === '0.4'
+    ? makeHarness({ sidechat: false, forkSession: true, forkSessionResults: [thrown] })
+    : makeHarness({ sidechat: false, fallbackForks: [thrown] })
+  const result = await harness.definition.handler({
+    agent: { id: `long-error-${runtime}-source`, session: { header: {} } },
+    rawInput: '',
+  })
+  check(result.kind === 'error' && result.text.length <= 531,
+    `${runtime} non-Error failure text is bounded`)
+  check(!result.text.includes('undefined'),
+    `${runtime} non-Error failure text does not stringify undefined detail`)
 }
 
 {

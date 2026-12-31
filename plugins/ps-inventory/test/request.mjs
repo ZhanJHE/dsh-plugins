@@ -4,6 +4,7 @@
  */
 import { EventEmitter } from 'node:events'
 import { registerSecureRoute, sendJson } from '../../../shared/http.js'
+import { platformSupported, unsupportedPlatformPayload } from '../index.js'
 
 let definition
 globalThis.window = { __ModuleLoader__: { load: value => { definition = value } } }
@@ -20,6 +21,15 @@ const postOptions = module.__test.refreshRequest(true)
 check(getOptions.method === 'GET' && getOptions.headers === undefined, 'normal load is a plain GET')
 check(postOptions.method === 'POST' && postOptions.body === '{}', 'forced refresh is a JSON POST')
 check(postOptions.headers?.['content-type'] === 'application/json', 'forced refresh declares application/json')
+check(module.__test.isUnsupportedPayload({ supported: false, platform: 'linux' }),
+  'client recognizes the explicit unsupported-platform payload')
+check(!module.__test.isUnsupportedPayload({ supported: true }), 'normal Windows payload is supported')
+check(platformSupported('win32') && !platformSupported('linux') && !platformSupported('darwin'),
+  'Host platform gate accepts only Windows')
+check(unsupportedPlatformPayload('win32') === null, 'Windows host has no unsupported payload')
+const unsupported = unsupportedPlatformPayload('linux')
+check(unsupported?.supported === false && unsupported?.platform === 'linux' && unsupported?.requiredPlatform === 'win32',
+  'non-Windows host returns an explicit Windows-only diagnostic')
 
 let registered
 const ctx = {

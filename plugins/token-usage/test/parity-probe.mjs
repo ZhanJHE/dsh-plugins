@@ -53,7 +53,7 @@ export function apply(ctx) {
         const cwd = process.env.DSH_PARITY_CWD
         if (!fixturesUrl || !cwd) throw new Error('missing parity probe environment')
         const fixtures = await import(fixturesUrl)
-        const { FIXTURES, buildChildEvents, FIXTURE_IDS } = fixtures
+        const { FIXTURES, buildChildEvents } = fixtures
         const persistence = ctx.sessionPersistence
         const sessionData = ctx.sessionData
         if (!sessionData || !persistence) throw new Error('sessionData / sessionPersistence unavailable')

@@ -14,7 +14,10 @@ import { createRoutes } from './routes.js'
 import { createScanner, initialScanState } from './scanner.js'
 import { createTokenUsageProjection, PROJECTION_KEY, PROJECTION_VERSION } from './scan.js'
 
-export const inject = ['webServer', 'configEditor', 'sessionPersistence', 'sessionQuery', 'sessions', 'sessionProjections', 'timer']
+// Timer is optional: DSH 0.3 exposes `timer`, DSH 0.4 exposes `std:timer`.
+// cache.js/scanner.js resolve whichever service ctx.get() provides so this row
+// is never parked on one version-specific service name.
+export const inject = ['webServer', 'configEditor', 'sessionPersistence', 'sessionQuery', 'sessions', 'sessionProjections']
 
 const DEFAULTS = Object.freeze({
   retentionDays: 400,
@@ -30,7 +33,11 @@ function projectionStateVersion(fingerprint) {
   return PROJECTION_VERSION * 1_000_000_000 + (digest.readUInt32BE(0) & 0x7fffffff)
 }
 
-export function apply(ctx) {
+export function apply(ctx, options = {}) {
+  // One injectable system clock drives cache retention, scan timestamps,
+  // live Session freshness and every route's local-day boundary. Production
+  // (DSH calls apply(ctx) with one argument) keeps the real system time.
+  const now = typeof options.now === 'function' ? options.now : () => Date.now()
   const state = {
     sessions: new Map(),
     dirtyIds: new Set(),
@@ -54,6 +61,7 @@ export function apply(ctx) {
     sessionRetentionMs: DEFAULTS.sessionRetentionMs,
     fingerprint: () => endpoints.fingerprint(),
     buildEndpoints: () => endpoints.entries(),
+    now,
     statSize: async (id) => {
       const info = await ctx.sessionPersistence.stat(id)
       return info && Number.isFinite(info.sizeBytes) ? info.sizeBytes : -1
@@ -88,11 +96,13 @@ export function apply(ctx) {
         days: new Map(),
         surface: undefined,
         sizeBytes: -1,
-        seen: Date.now(),
+        seen: now(),
         assistantMessages: 0,
         noUsageMessages: 0,
         inherited: 0,
         unattributedAttempts: 0,
+        unattributedDays: {},
+        unattributedUndated: 0,
       }
       state.sessions.set(id, entry)
     }
@@ -114,6 +124,8 @@ export function apply(ctx) {
       ctx.logger?.info?.(`token-usage: cache migrated from v${loaded.fromVersion ?? 'legacy'}; session buckets require a full rescan`)
     } else if (loaded.invalidated === 'fingerprint') {
       ctx.logger?.info?.('token-usage: endpoint mapping fingerprint changed; discarding cached session buckets for a full rescan')
+    } else if (loaded.invalidated === 'unattributed-schema') {
+      ctx.logger?.info?.(`token-usage: ${loaded.rejectedSessions || 0} cached Session(s) lacked dated unattributed buckets; they require a full rescan`)
     }
   }
 
@@ -155,6 +167,7 @@ export function apply(ctx) {
     resetProjection: fingerprint => resetProjection(fingerprint),
     retryDelaysMs: DEFAULTS.retryDelaysMs,
     sessionRetentionMs: DEFAULTS.sessionRetentionMs,
+    now,
     notify: publishSignal,
     onFinished: () => {
       state.dirty = true
@@ -170,6 +183,7 @@ export function apply(ctx) {
     sessionQuery: ctx.sessionQuery,
     maxHistoryDays: DEFAULTS.historyDays,
     clientErrorFile: clientErrorFile(),
+    now,
   })
   routes.registerAll()
 
@@ -200,7 +214,7 @@ export function apply(ctx) {
         state.failures += 1
         ctx.logger?.warn?.(`token-usage initialization failed at ${stage}:`, error?.code || error?.message || error)
         if (state.scan?.status === 'idle' || state.scan?.status === 'scanning') {
-          const at = Date.now()
+          const at = now()
           state.scanning = false
           state.scan = {
             ...initialScanState(),
@@ -259,6 +273,8 @@ export function apply(ctx) {
               entry.noUsageMessages = projected.noUsageMessages || 0
               entry.inherited = projected.inherited || 0
               entry.unattributedAttempts = projected.unattributedAttempts || 0
+              entry.unattributedDays = { ...(projected.unattributedDays || {}) }
+              entry.unattributedUndated = projected.unattributedUndated || 0
               entry.projectionState = projected
               changed = true
             }
@@ -266,7 +282,7 @@ export function apply(ctx) {
             // A failed read is repaired by the next scan; never break the feed.
           }
         }
-        entry.seen = Date.now()
+        entry.seen = now()
         if (!changed) return
         state.dirtyIds.add(session.id)
         state.dirty = true
@@ -306,6 +322,8 @@ export function apply(ctx) {
           entry.noUsageMessages = projected.noUsageMessages || 0
           entry.inherited = projected.inherited || 0
           entry.unattributedAttempts = projected.unattributedAttempts || 0
+          entry.unattributedDays = { ...(projected.unattributedDays || {}) }
+          entry.unattributedUndated = projected.unattributedUndated || 0
           entry.projectionState = projected
           changed = true
         }
@@ -314,7 +332,7 @@ export function apply(ctx) {
         // will catch up from durable events.
       }
     }
-    entry.seen = Date.now()
+    entry.seen = now()
     if (!changed) return
     state.dirtyIds.add(session.id)
     state.dirty = true

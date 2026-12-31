@@ -15,7 +15,7 @@ const readJson = file => JSON.parse(readFileSync(join(root, file), 'utf8'))
 const readText = file => readFileSync(join(root, file), 'utf8')
 
 // Every count and default comes from the contract, never from a copied list.
-const { PRESETS, SUBPACKAGES, TOGGLABLE_IDS, packageNameOf } = await import(pathToFileURL(join(root, 'architecture', 'contract.mjs')).href)
+const { PRESETS, SUBPACKAGES, packageNameOf } = await import(pathToFileURL(join(root, 'architecture', 'contract.mjs')).href)
 
 // 1. Root manifest is the bundle: one patch declaring the independent rows;
 // each nested package carries its own Host/client/display metadata.
@@ -123,30 +123,14 @@ check(/const SHELL_BOTTOM_PRIORITY = [1-9]\d*/u.test(tokenClient)
   && /ctx\.slots\.inject\('shell\.bottom'[\s\S]*?ctx\.slots\.register\(\{[\s\S]*?priority: SHELL_BOTTOM_PRIORITY/u.test(tokenClient),
 'token-usage shell.bottom registration uses a non-zero priority to avoid a single-slot clash')
 
-// 5. Control panel wiring.
-check(existsSync(join(root, 'shared', 'modules.js')), 'shared/modules.js exists')
-const control = readText('plugins/ck-control/index.js')
-check(control.includes("path: PATH") && control.includes("'/ck-suite/modules'"), 'control Host API route')
-check(control.includes('ctx.pluginManager.listPlugins('), 'control Host reads actual Loader rows')
-check(control.includes('ctx.pluginManager.setPluginEnabled('), 'control Host toggles Loader rows through pluginManager')
-check(!control.includes('CONFIG_KEY_OF') && !control.includes('ckSuiteLoadErrors'),
-  'control Host no longer reads removed config flags or the root load-error context')
-check(/export const inject = \[[^\]]*'configEditor'[^\]]*\]/u.test(control),
-  'control Host declares configEditor in its inject list')
-check(/export const inject = \[[^\]]*'profileContext'[^\]]*\]/u.test(control),
-  'control Host declares profileContext in its inject list')
-check(control.includes("'settings'"), 'control Host injects settings')
-check(control.includes('settings.update'), 'control Host writes settings')
-const controlClient = readText('plugins/ck-control/client.js')
-check(controlClient.includes("title: '插件包选项'"), 'control Client title is 插件包选项')
-check(controlClient.includes('ckctl-module-row') && controlClient.includes('ckctl-nested'),
-  'control Client uses a multi-level list')
-check(!controlClient.includes('aria-expanded'), 'control Client has no collapsible rows')
-check(controlClient.includes("'sidebar.panellist'"), 'control Client sidebar slot')
-check(controlClient.includes("key: PANEL_KEY"), 'control Client main panel slot')
-check(controlClient.includes("fetch(API"), 'control Client calls the Host API')
-check(!controlClient.includes('CONFIG_KEY_OF') && !controlClient.includes('__CK_SET_FLAGS__'),
-  'control Client no longer writes removed root config flags')
+// 5. The three high-duplication features retired in 0.9.0 stay absent.
+for (const dir of ['ck-control', 'session-export', 'opening-injections']) {
+  check(!existsSync(join(root, 'plugins', dir)), `retired high-duplication feature ${dir} is removed`)
+}
+check(!existsSync(join(root, 'shared', 'modules.js')), 'retired control-panel shared/modules.js is removed')
+for (const rowId of ['ck-plugin-suite', 'session-export', 'opening-injections']) {
+  check(!new RegExp(`^    - id: ${rowId}$`, 'mu').test(patch), `retired Loader row ${rowId} is removed`)
+}
 
 // 6. A previously exported plugin stays out of the bundle.
 check(!existsSync(join(root, 'plugins', 'plugin-exporter')), 'plugin-exporter removed')
@@ -156,14 +140,9 @@ check(!/^\s+subagentModel:\s*/mu.test(patch), 'custom subagent-model flag remove
 // The custom MCP management panel was removed in 0.5.1 in favor of DSH's connector UI.
 check(!existsSync(join(root, 'plugins', 'mcp-console')), 'custom mcp-console feature removed')
 check(!/^\s+mcpConsole:\s*/mu.test(patch), 'custom mcpConsole flag removed')
-check(!control.includes('mcpConsole') && !control.includes("'mcp-console'"),
-  'control Host has no mcp-console mapping')
-check(!controlClient.includes('mcpConsole') && !controlClient.includes("'mcp-console'"),
-  'control Client has no mcp-console mapping')
 const removedMcpConsole = /mcp[-_]?console/iu
 for (const [label, source] of [
   ['shared catalog', readText('shared/catalog.js')],
-  ['shared modules', readText('shared/modules.js')],
   ['package scripts', JSON.stringify(manifest.scripts)],
 ]) {
   check(!removedMcpConsole.test(source), `${label} has no mcp-console residue`)
@@ -177,23 +156,10 @@ check(!JSON.stringify(manifest.files).includes('"mcp"'), 'package files no longe
 const removedMcpPack = /mcp[-_]?pack|mcpPack/iu
 for (const [label, source] of [
   ['shared catalog', readText('shared/catalog.js')],
-  ['shared modules', readText('shared/modules.js')],
   ['package scripts', JSON.stringify(manifest.scripts)],
-  ['ck-control Host', control],
-  ['ck-control Client', controlClient],
 ]) {
   check(!removedMcpPack.test(source), `${label} has no mcp-pack residue`)
 }
-
-// 6b. The control panel lists exactly the ten togglable Loader rows.
-const { MODULES } = await import(pathToFileURL(join(root, 'shared', 'modules.js')).href)
-for (const module of MODULES) {
-  check(TOGGLABLE_IDS.includes(module.id), `module ${module.id} maps to an independently togglable Loader row`)
-}
-check(MODULES.length === TOGGLABLE_IDS.length,
-  `togglable modules: got ${MODULES.length}, contract ${TOGGLABLE_IDS.length}`)
-check(JSON.stringify(MODULES.map(module => module.id).sort()) === JSON.stringify([...TOGGLABLE_IDS].sort()),
-  'control panel module ids equal the togglable contract rows')
 
 // Strip // and /* */ comments without touching string literals, so a mention in a
 // comment can never satisfy a source assertion.
@@ -229,17 +195,6 @@ const stripComments = source => {
   }
   return out
 }
-
-// 6a2. The memory editor exposes the approved character/byte budget contract.
-const memoryClient = stripComments(controlClient)
-for (const key of ['memChars', 'memHalfBudget']) {
-  const localized = (memoryClient.match(new RegExp(`\\b${key}:`, 'gu')) ?? []).length
-  check(localized === 2, `memory editor localizes ${key} in both languages`)
-}
-check(memoryClient.includes('sectionBytes') && memoryClient.includes('maxSectionBytes'),
-  'memory editor uses the reported prompt-section byte budget')
-check(!memoryClient.includes('instructionBudgetBytes'), 'memory editor no longer reads the removed AGENTS instruction budget')
-check(memoryClient.includes('ckctl-mem-fill-warn'), 'memory editor has the half-quota warning style')
 
 // 6c. Exact routes register through the shared authenticated helper only.
 const pluginJs = []
@@ -286,33 +241,9 @@ for (const dir of pluginDirs) {
     check(code.includes('registerSecureRoute('), 'prompt-quickfill uses the secure route helper')
   }
 }
-for (const dir of ['opening-injections', 'prompt-quickfill']) {
+for (const dir of ['prompt-quickfill']) {
   check(exactRoutePlugins.includes(dir), `${dir} is covered by the exact-route inject check`)
 }
-
-// 6e. The Skills panel can list the global catalog or the current workspace,
-// and edits expose the two independent invocation switches.
-const skillsHost = stripComments(readText('plugins/skills-manager/index.js'))
-check(skillsHost.includes('return ctx.skills.list()'), 'skills-manager still supports the global catalog')
-check(skillsHost.includes('ctx.skills.list({ cwd: view.cwd })'), 'skills-manager lists workspace skills with a cwd')
-const skillsClient = stripComments(readText('plugins/skills-manager/client.js'))
-check(skillsClient.includes('scopeWorkspace') && skillsClient.includes('workspacePath'),
-  'skills-manager Client renders a workspace scope')
-check(skillsClient.includes('modelInvocable') && skillsClient.includes('userInvocable')
-  && skillsClient.includes("action: 'setInvocation'"),
-'skills-manager Client exposes two invocation switches through setInvocation')
-check(skillsClient.includes('describeSkill(') && skillsClient.includes('【([^】]+)】'),
-  'skills-manager parses the Chinese group and summary from descriptions')
-check(skillsClient.includes('BUILTIN_LABELS'),
-  'skills-manager gives installed skills a Chinese label')
-for (const key of ['diagnose-windows-sandbox-acl', 'dsh-doc', 'dsh-upgrade-plugin', 'semantic-scholar',
-  'office']) {
-  check(skillsClient.includes(`'${key}':`), `builtin Chinese label for ${key}`)
-}
-check(skillsClient.includes('cardGrid') && skillsClient.includes("label('builtinGroup')"),
-  'skills-manager renders a card grid and labels built-in skills')
-check(skillsClient.includes("label('noDescription')"),
-  'skills-manager shows the description fallback on cards')
 
 // 6f. A Client proxy only exposes a remote namespace when it is injected by name.
 for (const file of pluginJs.filter(item => item.endsWith('client.js'))) {
@@ -327,33 +258,12 @@ for (const file of pluginJs.filter(item => item.endsWith('client.js'))) {
       `${file.replace(root, '.')} injects remote.${name} for ctx.remote.${name}`)
   }
 }
-for (const dir of ['skills-manager', 'opening-injections']) {
-  const code = stripComments(readText(`plugins/${dir}/client.js`))
-  check(code.includes('remote.desktopFiles.open'), `${dir} opens Host paths through desktopFiles/open`)
-  check(code.includes('result.ok !== true'), `${dir} checks the desktopFiles RemoteResult`)
-  check(!code.includes('remote.session.openWorkspacePath'), `${dir} does not use the removed session open interface`)
-}
 
 // 6g. Brand primary is near-white in the dark theme: never pair it with white text.
 for (const file of pluginJs.filter(item => item.endsWith('client.js'))) {
   const code = stripComments(readFileSync(file, 'utf8'))
   check(!/color\s*:\s*['"]#fff(?:f)?['"]/iu.test(code),
     `${file.replace(root, '.')} has no white text on the brand button`)
-}
-for (const dir of ['skills-manager']) {
-  const code = stripComments(readText(`plugins/${dir}/client.js`))
-  check(code.includes("minHeight: '18px'"),
-    `${dir} keeps the status line height stable`)
-  // The main slot is a fixed-height flex column with hidden overflow. A panel
-  // root that only sets minHeight grows past the viewport and gets clipped, so
-  // the root itself must be the scroll container for a long server/skill list.
-  const styleObject = /const S = \{[\s\S]*?\n    \}/u.exec(code)?.[0] ?? ''
-  const panelRoot = /\b(?:page|root)\s*:\s*\{([\s\S]*?)\n\s*\}/u.exec(styleObject)?.[1] ?? ''
-  check(/height\s*:\s*['"]100%['"]/u.test(panelRoot), `${dir} panel root fills the main slot`)
-  check(/\bminHeight\s*:\s*0\b/u.test(panelRoot), `${dir} panel root can shrink`)
-  check(/boxSizing\s*:\s*['"]border-box['"]/u.test(panelRoot), `${dir} panel root counts padding in its height`)
-  check(/overflowX\s*:\s*['"]hidden['"]/u.test(panelRoot), `${dir} panel root avoids a horizontal scrollbar`)
-  check(/overflowY\s*:\s*['"]auto['"]/u.test(panelRoot), `${dir} panel root scrolls a long list`)
 }
 
 // 7. Syntax check every JS file.

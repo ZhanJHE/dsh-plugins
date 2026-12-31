@@ -29,11 +29,12 @@ process.env.DSH_HOME = tempHome
 
 const warnings = []
 let provider = null
+const providerAbort = new AbortController()
 const ctx = {
   logger: { warn: message => warnings.push(message) },
   skills: {
     registerProvider: factory => {
-      provider = factory({ signal: new AbortController().signal, invalidate: () => {} })
+      provider = factory({ signal: providerAbort.signal, invalidate: () => {} })
       return () => {}
     },
   },
@@ -68,6 +69,7 @@ check('get() keeps the name', definition.name, 'arxiv-mcp')
 const missing = await provider.get({ ...arxiv, locator: 'C:/definitely/missing/SKILL.md' }, {})
 check('a removed file stops being loadable', missing, undefined)
 
+providerAbort.abort()
 if (previousHome === undefined) delete process.env.DSH_HOME
 else process.env.DSH_HOME = previousHome
 await rm(tempHome, { recursive: true, force: true })

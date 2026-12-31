@@ -57,6 +57,16 @@ for (const part of pluginsText.split(/^          - id: /mu).slice(1)) {
 }
 const child = id => childBlocks.get(id) ?? ''
 
+for (const [id, pkg] of [
+  ['workflow-ptc', '@deepseek-ai/dsh-workflow-ptc'],
+  ['tool-workflow', '@deepseek-ai/dsh-tool-workflow'],
+]) {
+  check(pluginsText.includes(`createRequire(baseUrl).resolve('${pkg}/package.json')`),
+    `writer probes whether ${pkg} is installed in the running DSH`)
+  check(new RegExp(`- id: ${id}\\r?\\n\\s+name: '${pkg.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}'\\r?\\n\\s+disabled: !!js "[^"]*catch \\{ return true \\}`, 'u').test(pluginsText),
+    `writer disables missing optional workflow child ${id} instead of leaving a broken preset`)
+}
+
 check(child('tool-bash').includes('disabled: !!js process.platform === \'win32\''), 'writer disables bash on Windows')
 check(child('tool-pwsh').includes('disabled: !!js process.platform !== \'win32\''), 'writer enables pwsh off Windows')
 check(child('tool-plugin-manager').includes('disabled: !!js "!ctx.get(\'profileContext\')"'), 'writer keeps the profile-gated plugin-manager condition')

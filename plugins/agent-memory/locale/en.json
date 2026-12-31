@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Agent memory",
-    "description": "Stores long-term memory in the standalone memory.json under the DSH home, injects it per Agent scope, and provides the memory tool and panel editor."
-  }
-}

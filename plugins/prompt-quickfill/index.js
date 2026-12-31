@@ -5,17 +5,18 @@
  *   GET  /dsh-prompt-quickfill — list the custom prompt presets.
  *   POST /dsh-prompt-quickfill — create, update, delete or move one preset.
  *
- * The store is a JSON sidecar under `$DSH_HOME/ck-plugin-suite/`. Writes are
- * serialized inside this plugin's apply closure and committed with a
- * same-directory temporary file plus rename, so a reader never sees a partial
- * file. A malformed sidecar is reported and left untouched: the plugin never
- * rewrites user data it could not parse.
+ * The store is a JSON sidecar under `$DSH_HOME/ck-plugin-suite/`. Every
+ * read-validate-mutate-commit operation runs under the cross-process lock
+ * provided by shared/file-store.js, so independent activations and processes
+ * serialize instead of overwriting each other. A reader never sees a partial
+ * file; a malformed, unreadable or unsupported sidecar is reported and left
+ * untouched. The legacy 0.8.0 format without a `version` field stays readable.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { dshHome } from '../../shared/compat.js'
 import { readJsonBody, registerSecureRoute, sendJson, sendRequestBodyFailure, STATUS_BY_CODE } from '../../shared/http.js'
+import { StoreError, readJsonFile, updateJsonFile } from '../../shared/file-store.js'
 
 /** Services this Host half needs; registerSecureRoute reads webServer through ctx. */
 export const inject = ['webServer']
@@ -114,42 +115,36 @@ function parseStore(value, file) {
   return { version: STORE_VERSION, presets }
 }
 
-async function readStore(file) {
-  let text
-  try {
-    text = await readFile(file, 'utf8')
-  } catch (error) {
-    if (error?.code === 'ENOENT') return { version: STORE_VERSION, presets: [] }
-    throw corruptStore(file)
-  }
-  let value
-  try {
-    value = JSON.parse(text)
-  } catch {
-    throw corruptStore(file)
-  }
-  return parseStore(value, file)
+/**
+ * Map shared store failures onto the preset route's existing public codes.
+ * Historically every read/parse problem is `store-corrupt` (including an
+ * unreadable path), and every failed transaction is `write-failed`. The
+ * original StoreError code stays available for diagnostics.
+ */
+function mapStoreError(error, file) {
+  if (error instanceof PresetError) return error
+  if (!(error instanceof StoreError)) return error
+  const mapped = error.code === 'store-corrupt'
+    || error.code === 'store-unreadable'
+    || error.code === 'store-version-unsupported'
+    ? corruptStore(file)
+    : writeFailed(file)
+  mapped.storeCode = error.code
+  if (error.details !== undefined) mapped.details = error.details
+  mapped.cause = error
+  return mapped
 }
 
-async function writeStore(file, presets) {
-  const dir = dirname(file)
+function validateStore(file) {
+  return value => parseStore(value, file)
+}
+
+async function readPresets(file) {
   try {
-    await mkdir(dir, { recursive: true, mode: 0o700 })
-  } catch {
-    throw writeFailed(file)
-  }
-  const payload = `${JSON.stringify({ version: STORE_VERSION, presets }, null, 2)}\n`
-  const temp = join(dir, `${STORE_NAME}.${process.pid}.${randomUUID()}.tmp`)
-  try {
-    await writeFile(temp, payload, { encoding: 'utf8', mode: 0o600 })
-    await rename(temp, file)
-  } catch {
-    try {
-      await unlink(temp)
-    } catch {
-      // The temp file may already be gone.
-    }
-    throw writeFailed(file)
+    const { value } = await readJsonFile(file, { validate: validateStore(file) })
+    return value === undefined ? [] : value.presets
+  } catch (error) {
+    throw mapStoreError(error, file)
   }
 }
 
@@ -212,26 +207,36 @@ export function applyAction(presets, body) {
 }
 
 /**
- * One durable preset store. `mutate` serializes through a per-store promise
- * chain, so two browser windows saving at once cannot interleave read/write.
+ * One durable preset store. `list` reads and validates without writing;
+ * `mutate` runs read, schema validation, action validation, the 50-record cap
+ * and the write inside one `updateJsonFile` transaction. Concurrent callers in
+ * one process or independent processes share the same canonical lock.
+ *
+ * `options.lockOptions` is passed to shared/file-store.js (tests use it to
+ * inject a short wait budget). `options.hooks` is the shared deterministic
+ * fault-injection surface; production callers do not need either option.
  */
-export function createPresetStore(file = presetFile()) {
-  let chain = Promise.resolve()
+export function createPresetStore(file = presetFile(), options = {}) {
+  const { lockOptions = {}, hooks } = options
   return {
     file,
     async list() {
-      return (await readStore(file)).presets
+      return readPresets(file)
     },
-    mutate(body) {
-      const run = async () => {
-        const state = await readStore(file)
-        const presets = applyAction(state.presets, body)
-        await writeStore(file, presets)
-        return presets
+    async mutate(body) {
+      try {
+        const result = await updateJsonFile(file, tx => {
+          const presets = applyAction(tx.value?.presets ?? [], body)
+          return { version: STORE_VERSION, presets }
+        }, {
+          validate: validateStore(file),
+          lock: lockOptions,
+          ...(hooks === undefined ? {} : { hooks }),
+        })
+        return result.value.presets
+      } catch (error) {
+        throw mapStoreError(error, file)
       }
-      const queued = chain.then(run, run)
-      chain = queued.then(() => undefined, () => undefined)
-      return queued
     },
   }
 }

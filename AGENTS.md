@@ -26,8 +26,8 @@ Luna 实现智能体负责实际代码、测试、文档和生成文件的编辑
 1. 开始前运行 `git status --short --branch`，读取已有 diff。不得覆盖用户未提交的改动。
 2. 需求先写入或更新 [开发文档/功能总览.md](开发文档/功能总览.md)，再修改代码。
 3. 新功能、配置开关、事件、服务、路由、持久化文件或敏感 DSH 接口必须同步检查 `architecture/contract.mjs`、`shared/catalog.js`、升级检查表和 CHANGELOG。
-4. 修改 Client 模块后只能通过 `npm run build:client` 更新根 `client.js`。
-5. 根包升版后运行 `npm run version:sync` 和 `node test/versions.mjs`。
+4. 修改 Client 模块必须改相应 `plugins/<dir>/client.js` 与需要的独立包声明/测试，运行该子包定向测试、`node test/client-packages.mjs` 和真实 browser/runtime 验证；不得重新引入根合并 `client.js` 或旧 `build:client` 流程。
+5. 根包或子包升版后运行 `npm run version:sync` 和 `node test/versions.mjs`；同步脚本同时对齐 `package-lock.json` 的根 `version` 与 `packages[""].version`，不重生成依赖解析。
 6. 默认不执行 `git commit`、`git push`、打 tag 或发布。只有主控智能体得到明确授权后才执行。
 7. 代码任务结束至少运行相关定向测试、`git diff --check` 和 `npm test`。测试失败时先修复可恢复问题，再重新运行。
 8. 不要把市场索引的工作树基线 commit 当作正式发布 commit。发布时先在包含全部代码、文档与版本号的发布提交 T 上打 tag；再用只更新发布元数据的后续提交把 `market/index.json` 的 `source.commit` 写为 T 的完整 40 位 SHA。索引 commit 与 tag 指向 T，后续提交不打 tag。

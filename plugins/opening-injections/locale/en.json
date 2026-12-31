@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Context insights",
-    "description": "Adds a \"Context insights\" control to the Session header: opening injections, a per-step context timeline, category composition, compaction events and tool schema costs. Reads the local Session log; nothing leaves this machine."
-  }
-}

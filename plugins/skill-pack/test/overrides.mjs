@@ -5,7 +5,7 @@
  *
  * Run: node plugins/skill-pack/test/overrides.mjs
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createSkillPackProvider, apply } from '../index.js'
@@ -34,21 +34,6 @@ function check(name, actual, expected) {
 function checkTrue(name, value) {
   check(name, Boolean(value), true)
 }
-async function rejects(name, operation, fragment) {
-  try {
-    await operation()
-  } catch (error) {
-    if (!String(error?.message ?? '').includes(fragment)) {
-      failures += 1
-      console.error(`FAIL ${name}: unexpected message ${error?.message}`)
-      return
-    }
-    passed.push(name)
-    return
-  }
-  failures += 1
-  console.error(`FAIL ${name}: did not reject`)
-}
 const byName = (rows, name) => rows.find(row => row.name === name)
 const memoryLogger = messages => ({ warn: message => { messages.push(message) } })
 
@@ -57,6 +42,15 @@ async function writeSkill(root, relative, lines) {
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, lines.join('\n'), 'utf8')
   return file
+}
+
+async function waitFor(predicate, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await predicate()) return true
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  return Boolean(await predicate())
 }
 
 try {
@@ -166,26 +160,192 @@ try {
   check('get() still drops a mismatched candidate name',
     await providerC.get({ name: 'other', locator: alphaA }, {}), undefined)
 
-  // 4. A corrupt override table falls back to frontmatter without being overwritten.
+  // 4. A corrupt override table fails closed from first startup, for every
+  // pack skill and for both list() and get(), without being overwritten.
   process.env.DSH_HOME = join(scratch, 'home-corrupt')
   const corruptFile = skillOverridesPath()
   await mkdir(dirname(corruptFile), { recursive: true })
-  await writeFile(corruptFile, '{ nope', 'utf8')
+  const firstRunCorruptBytes = '{ nope'
+  await writeFile(corruptFile, firstRunCorruptBytes, 'utf8')
   const warningsD = []
   const providerD = createSkillPackProvider({ logger: memoryLogger(warningsD) }, { invalidate() {} }, { root: rootA })
   const corruptObservation = await providerD.list({})
-  check('corrupt override table leaves pack candidates usable', corruptObservation.candidates.length, 3)
+  check('corrupt override table still lists the pack skills', corruptObservation.candidates.length, 3)
   check('corrupt override table is reported as incomplete', corruptObservation.complete, false)
-  check('corrupt override table falls back to the current frontmatter invocation', byName(corruptObservation.candidates, 'alpha').invocation,
-    { modelInvocable: false, userInvocable: false })
+  check('first-start corrupt table disables both invocation surfaces for every pack skill',
+    corruptObservation.candidates.map(candidate => [candidate.name, candidate.invocation]),
+    [['alpha', { modelInvocable: false, userInvocable: false }],
+      ['beta', { modelInvocable: false, userInvocable: false }],
+      ['flat', { modelInvocable: false, userInvocable: false }]])
   check('corrupt table produces one deduplicated warning', warningsD.length, 1)
   checkTrue('warning names the override table file', warningsD[0].includes(corruptFile))
+  checkTrue('warning announces fail-closed policy', warningsD[0].includes('故障关闭'))
   await providerD.list({})
   check('a repeated corrupt read does not repeat the warning', warningsD.length, 1)
-  check('corrupt override bytes are never overwritten', await readFile(corruptFile, 'utf8'), '{ nope')
-  const corruptDefinition = await providerD.get(corruptObservation.candidates[0], {})
-  check('get() also falls back to frontmatter when the table is corrupt', corruptDefinition.invocation,
+  check('corrupt override bytes are never overwritten on first startup', await readFile(corruptFile, 'utf8'), firstRunCorruptBytes)
+  const corruptBeta = byName(corruptObservation.candidates, 'beta')
+  const corruptDefinition = await providerD.get(corruptBeta, {})
+  check('get() fail-closes the same skill that list() disabled', corruptDefinition.invocation,
     { modelInvocable: false, userInvocable: false })
+  checkTrue('get() still returns the body while fail-closed', corruptDefinition.content.includes('# Beta v1'))
+  const manualCandidateDefinition = await providerD.get({ name: 'alpha', locator: alphaA, path: alphaA }, {})
+  check('get() fail-closes a manually constructed candidate for the same skill path',
+    manualCandidateDefinition.invocation, { modelInvocable: false, userInvocable: false })
+  check('a reloaded provider keeps the corrupt first-start policy fail-closed',
+    (await createSkillPackProvider({ logger: memoryLogger([]) }, { invalidate() {} }, { root: rootA }).list({}))
+      .candidates.map(candidate => candidate.invocation).every(item => item.modelInvocable === false && item.userInvocable === false),
+    true)
+  check('first-start corrupt bytes stay untouched after list/get and reload',
+    await readFile(corruptFile, 'utf8'), firstRunCorruptBytes)
+
+  // 4b. User choices disabled through a valid table stay protected: corrupting
+  // that table disables everything, restoring valid bytes re-enables only the
+  // restored policy, and later override edits are observed on the next read.
+  process.env.DSH_HOME = join(scratch, 'home-disabled-then-corrupt')
+  const disabledFile = skillOverridesPath()
+  const warningsAfter = []
+  const providerAfter = createSkillPackProvider({ logger: memoryLogger(warningsAfter) }, { invalidate() {} }, { root: rootA })
+  await providerAfter.list({})
+  await applySkillOverride(disabledFile, betaKey, { modelInvocable: false })
+  await applySkillOverride(disabledFile, flatKey, { userInvocable: false })
+  check('user disabled one switch on beta and the other switch on flat',
+    (await readSkillOverrides(disabledFile)).overrides,
+    {
+      [alphaKey]: { modelInvocable: false, userInvocable: false },
+      [betaKey]: { modelInvocable: false, userInvocable: true },
+      [flatKey]: { modelInvocable: true, userInvocable: false },
+    })
+  const disabledValidBytes = await readFile(disabledFile, 'utf8')
+  const disabledCorruptBytes = '{"version":1,"overrides":'
+  await writeFile(disabledFile, disabledCorruptBytes, 'utf8')
+  const reloadedCorrupt = createSkillPackProvider(
+    { logger: memoryLogger([]) }, { invalidate() {} }, { root: rootA },
+  )
+  const afterCorrupt = await reloadedCorrupt.list({})
+  check('corrupting a valid table disables both switches even where frontmatter or saved choices allowed them',
+    afterCorrupt.candidates.map(candidate => candidate.invocation),
+    Array.from({ length: 3 }, () => ({ modelInvocable: false, userInvocable: false })))
+  check('corrupt table after prior valid choices is incomplete', afterCorrupt.complete, false)
+  check('corrupt bytes from a previously valid table are preserved',
+    await readFile(disabledFile, 'utf8'), disabledCorruptBytes)
+  const afterCorruptGet = await reloadedCorrupt.get(byName(afterCorrupt.candidates, 'flat'), {})
+  check('get() after corruption matches list() for a skill whose saved model flag was on',
+    afterCorruptGet.invocation, { modelInvocable: false, userInvocable: false })
+  checkTrue('get() after corruption still returns the skill body', afterCorruptGet.content.includes('# Flat v1'))
+
+  // 4c. Unknown format/version is also unknown permission state, not a fallback.
+  const unknownVersionBytes = JSON.stringify({ version: 2, overrides: {} })
+  await writeFile(disabledFile, unknownVersionBytes, 'utf8')
+  const unknownVersionObservation = await reloadedCorrupt.list({})
+  check('unsupported override version disables all pack skills',
+    unknownVersionObservation.candidates.map(candidate => candidate.invocation),
+    Array.from({ length: 3 }, () => ({ modelInvocable: false, userInvocable: false })))
+  check('unsupported override version is incomplete', unknownVersionObservation.complete, false)
+  check('unsupported override version bytes are preserved',
+    await readFile(disabledFile, 'utf8'), unknownVersionBytes)
+  check('get() on an unsupported version fails closed',
+    (await reloadedCorrupt.get(byName(unknownVersionObservation.candidates, 'beta'), {})).invocation,
+    { modelInvocable: false, userInvocable: false })
+
+  // 4d. Restoring a valid table applies its policy on the next list/get.
+  await writeFile(disabledFile, disabledValidBytes, 'utf8')
+  const restoredObservation = await reloadedCorrupt.list({})
+  check('restored valid override is complete again', restoredObservation.complete, true)
+  check('restored saved choices re-enable exactly the user policy',
+    restoredObservation.candidates.map(candidate => [candidate.name, candidate.invocation]),
+    [['alpha', { modelInvocable: false, userInvocable: false }],
+      ['beta', { modelInvocable: false, userInvocable: true }],
+      ['flat', { modelInvocable: true, userInvocable: false }]])
+  check('get() follows the restored policy',
+    (await reloadedCorrupt.get(byName(restoredObservation.candidates, 'beta'), {})).invocation,
+    { modelInvocable: false, userInvocable: true })
+  await applySkillOverride(disabledFile, betaKey, { modelInvocable: true, userInvocable: false })
+  await applySkillOverride(disabledFile, flatKey, { modelInvocable: false })
+  const changedObservation = await reloadedCorrupt.list({})
+  check('later override changes refresh list() to the new valid policy',
+    changedObservation.candidates.map(candidate => [candidate.name, candidate.invocation]),
+    [['alpha', { modelInvocable: false, userInvocable: false }],
+      ['beta', { modelInvocable: true, userInvocable: false }],
+      ['flat', { modelInvocable: false, userInvocable: false }]])
+  check('later override changes refresh get() to the new valid policy',
+    (await reloadedCorrupt.get(byName(changedObservation.candidates, 'flat'), {})).invocation,
+    { modelInvocable: false, userInvocable: false })
+
+  // 4e. Two concurrent independent switch edits keep both changes.
+  process.env.DSH_HOME = join(scratch, 'home-concurrent-independent')
+  const concurrentFile = skillOverridesPath()
+  await applySkillOverride(concurrentFile, betaKey, { modelInvocable: true, userInvocable: true },
+    { modelInvocable: true, userInvocable: true })
+  await Promise.all([
+    applySkillOverride(concurrentFile, betaKey, { modelInvocable: false }),
+    applySkillOverride(concurrentFile, betaKey, { userInvocable: false }),
+  ])
+  const concurrentProvider = createSkillPackProvider(
+    { logger: memoryLogger([]) }, { invalidate() {} }, { root: rootA },
+  )
+  const concurrentObservation = await concurrentProvider.list({})
+  check('concurrent independent switch edits keep both flags in the provider',
+    byName(concurrentObservation.candidates, 'beta').invocation,
+    { modelInvocable: false, userInvocable: false })
+  check('concurrent independent switch edits while valid stay complete', concurrentObservation.complete, true)
+
+  // 4f. An unreadable override path (here a directory in place of the file)
+  // is also fail-closed and left untouched.
+  process.env.DSH_HOME = join(scratch, 'home-unreadable')
+  const unreadableFile = skillOverridesPath()
+  await mkdir(unreadableFile, { recursive: true })
+  const warningsUnreadable = []
+  const unreadableProvider = createSkillPackProvider(
+    { logger: memoryLogger(warningsUnreadable) }, { invalidate() {} }, { root: rootA },
+  )
+  const unreadableObservation = await unreadableProvider.list({})
+  check('unreadable override path disables both switches for every pack skill',
+    unreadableObservation.candidates.map(candidate => candidate.invocation),
+    Array.from({ length: 3 }, () => ({ modelInvocable: false, userInvocable: false })))
+  check('unreadable override path is incomplete', unreadableObservation.complete, false)
+  check('unreadable override path produces a warning naming the path',
+    warningsUnreadable.length === 1 && warningsUnreadable[0].includes(unreadableFile), true)
+  check('unreadable override path is not replaced by a file',
+    (await stat(unreadableFile)).isDirectory(), true)
+  check('get() on an unreadable override path fails closed',
+    (await unreadableProvider.get(byName(unreadableObservation.candidates, 'beta'), {})).invocation,
+    { modelInvocable: false, userInvocable: false })
+
+  // 4g. External corruption/repair of the override file invalidates the cached
+  // registry observation so an old complete cache cannot keep permissions on.
+  process.env.DSH_HOME = join(scratch, 'home-watch')
+  const watchFile = skillOverridesPath()
+  const watchAbort = new AbortController()
+  const watchControl = {
+    signal: watchAbort.signal,
+    invalidated: 0,
+    invalidate() { this.invalidated += 1 },
+  }
+  const providerWatch = createSkillPackProvider(
+    { logger: memoryLogger([]) }, watchControl, { root: rootA, watchDebounceMs: 10 },
+  )
+  const watchBefore = await providerWatch.list({})
+  check('watched provider starts from a valid complete policy',
+    [watchBefore.complete, byName(watchBefore.candidates, 'beta').invocation],
+    [true, { modelInvocable: true, userInvocable: true }])
+  const watchValidBytes = await readFile(watchFile, 'utf8')
+  const watchCorruptBytes = '{"version":1,"overrides":'
+  await writeFile(watchFile, watchCorruptBytes, 'utf8')
+  check('external corruption invalidates the registry cache', await waitFor(() => watchControl.invalidated >= 1), true)
+  const watchCorrupt = await providerWatch.list({})
+  check('after external corruption the next observation fails closed',
+    watchCorrupt.candidates.map(candidate => candidate.invocation),
+    Array.from({ length: 3 }, () => ({ modelInvocable: false, userInvocable: false })))
+  check('after external corruption the observation is incomplete', watchCorrupt.complete, false)
+  check('external corruption bytes are preserved', await readFile(watchFile, 'utf8'), watchCorruptBytes)
+  await writeFile(watchFile, watchValidBytes, 'utf8')
+  check('external repair invalidates the registry cache again',
+    await waitFor(() => watchControl.invalidated >= 2), true)
+  const watchRestored = await providerWatch.list({})
+  check('after external repair the cached policy is replaced by the valid table',
+    [watchRestored.complete, byName(watchRestored.candidates, 'beta').invocation],
+    [true, { modelInvocable: true, userInvocable: true }])
+  watchAbort.abort()
 
   // 5. apply() wires the shared change event to the provider's control.invalidate().
   process.env.DSH_HOME = join(scratch, 'home-event')
@@ -193,6 +353,7 @@ try {
   const listeners = new Map()
   let registeredProvider
   let invalidations = 0
+  const eventAbort = new AbortController()
   const effectDisposers = []
   const fakeCtx = {
     logger: memoryLogger(warningsE),
@@ -211,7 +372,7 @@ try {
     skills: {
       registerProvider(create) {
         registeredProvider = create({
-          signal: new AbortController().signal,
+          signal: eventAbort.signal,
           invalidate() { invalidations += 1 },
         })
         return () => {}
@@ -226,6 +387,7 @@ try {
   announceSkillOverridesChanged(fakeCtx, { file: skillOverridesPath() })
   check('override announcement synchronously invalidates the registered provider cache', invalidations, 1)
   for (const dispose of effectDisposers) dispose()
+  eventAbort.abort()
   check('apply() effect disposer removes the override listener', listeners.has(SKILL_OVERRIDES_CHANGED_EVENT), false)
 
   if (failures > 0) {

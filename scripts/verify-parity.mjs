@@ -9,10 +9,17 @@
 import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { dshEnvironment, missingDshExitCode, requireDshRequested } from './verify-common.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const script = join(repo, 'plugins', 'token-usage', 'test', 'parity.mjs')
-const result = spawnSync(process.execPath, [script, '--fixture', ...process.argv.slice(2)], {
+const args = process.argv.slice(2)
+const required = requireDshRequested(args)
+if (required && !dshEnvironment().available) {
+  process.exit(missingDshExitCode(true, 'verify:parity'))
+}
+const forwarded = args.filter(arg => arg !== '--require-dsh')
+const result = spawnSync(process.execPath, [script, '--fixture', ...forwarded], {
   cwd: repo,
   stdio: 'inherit',
   windowsHide: true,

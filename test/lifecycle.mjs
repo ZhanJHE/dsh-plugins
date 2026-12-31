@@ -16,9 +16,6 @@ import { fileURLToPath } from 'node:url'
 import { SUBPACKAGES } from '../architecture/contract.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const busHome = mkdtempSync(join(tmpdir(), 'agent-bus-lifecycle-'))
-const previousBusHome = process.env.AGENT_BUS_HOME
-process.env.AGENT_BUS_HOME = busHome
 const dshHome = mkdtempSync(join(tmpdir(), 'dsh-plugin-lifecycle-'))
 const previousDshHome = process.env.DSH_HOME
 process.env.DSH_HOME = dshHome
@@ -119,18 +116,15 @@ for (const dir of FEATURES) {
       check(false, `${dir}: disposer threw — ${error?.message ?? error}`)
     }
     check(disposed, `${dir}: every registered effect disposes without throwing`)
-    if (['terminal-cli', 'remote-relay', 'token-usage'].includes(dir)) {
+    if (['remote-relay', 'token-usage'].includes(dir)) {
       check(returned.some(result => typeof result?.then === 'function'),
         `${dir}: async cleanup returns an awaitable promise`)
     }
   }
 }
 
-if (previousBusHome === undefined) delete process.env.AGENT_BUS_HOME
-else process.env.AGENT_BUS_HOME = previousBusHome
 if (previousDshHome === undefined) delete process.env.DSH_HOME
 else process.env.DSH_HOME = previousDshHome
-try { rmSync(busHome, { recursive: true, force: true }) } catch {}
 try { rmSync(dshHome, { recursive: true, force: true }) } catch {}
 
 if (failures.length > 0) {

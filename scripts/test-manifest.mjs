@@ -1,0 +1,57 @@
+/**
+ * Explicit zero-dependency test manifest for scripts/run-tests.mjs.
+ * `npm test` runs every entry below in order; the architecture audit is last.
+ * New runnable plugin tests must be added here (test/test-runner.mjs checks
+ * that no plugin test file is omitted).
+ */
+export const TEST_GROUPS = ['core', 'plugins', 'audit']
+
+export const TESTS = [
+  { id: 'smoke', group: 'core', script: 'test/smoke.mjs' },
+  { id: 'researcher-preset', group: 'core', script: 'test/researcher-preset.mjs' },
+  { id: 'writer-preset', group: 'core', script: 'test/writer-preset.mjs' },
+  { id: 'wisher-preset', group: 'core', script: 'test/wisher-preset.mjs' },
+  { id: 'catalog', group: 'core', script: 'test/catalog.mjs' },
+  { id: 'cache', group: 'core', script: 'test/cache.mjs' },
+  { id: 'compat', group: 'core', script: 'test/compat.mjs' },
+  { id: 'audit-baseline', group: 'core', script: 'test/audit.mjs' },
+  { id: 'http', group: 'core', script: 'test/http.mjs' },
+  { id: 'file-store', group: 'core', script: 'test/file-store.mjs' },
+  { id: 'versions', group: 'core', script: 'test/versions.mjs' },
+  { id: 'verify-runtime', group: 'core', script: 'test/verify-runtime.mjs' },
+  { id: 'verify-gates', group: 'core', script: 'test/verify-gates.mjs' },
+  { id: 'doc-counts', group: 'core', script: 'test/doc-counts.mjs' },
+  { id: 'boundary-inputs', group: 'core', script: 'test/boundary-inputs.mjs' },
+  { id: 'workflows', group: 'core', script: 'test/workflows.mjs' },
+  { id: 'test-runner', group: 'core', script: 'test/test-runner.mjs' },
+  { id: 'dsh-version', group: 'core', script: 'test/dsh-version.mjs' },
+  { id: 'lifecycle', group: 'core', script: 'test/lifecycle.mjs' },
+  { id: 'prompt-quickfill-store', group: 'plugins', script: 'plugins/prompt-quickfill/test/store.mjs' },
+  { id: 'token-scan', group: 'plugins', script: 'plugins/token-usage/test/scan.mjs' },
+  { id: 'token-audit-routes', group: 'plugins', script: 'plugins/token-usage/test/audit-routes.mjs' },
+  { id: 'token-state', group: 'plugins', script: 'plugins/token-usage/test/state.mjs' },
+  { id: 'token-routing', group: 'plugins', script: 'plugins/token-usage/test/routing.mjs' },
+  { id: 'token-host', group: 'plugins', script: 'plugins/token-usage/test/host.mjs' },
+  { id: 'token-client', group: 'plugins', script: 'plugins/token-usage/test/client.mjs' },
+  { id: 'token-windows', group: 'plugins', script: 'plugins/token-usage/test/windows.mjs' },
+  { id: 'token-migration', group: 'plugins', script: 'plugins/token-usage/test/migration.mjs' },
+  { id: 'token-client-clock', group: 'plugins', script: 'plugins/token-usage/test/client-clock.mjs' },
+  { id: 'token-timers', group: 'plugins', script: 'plugins/token-usage/test/timers.mjs' },
+  { id: 'ps-inventory-request', group: 'plugins', script: 'plugins/ps-inventory/test/request.mjs' },
+  { id: 'turn-chime-client', group: 'plugins', script: 'plugins/turn-chime/test/client-branches.mjs' },
+  { id: 'turn-chime-host', group: 'plugins', script: 'plugins/turn-chime/test/host-branches.mjs' },
+  { id: 'skill-pack-source', group: 'plugins', script: 'plugins/skill-pack/test/source.mjs' },
+  { id: 'skill-pack-wiring', group: 'plugins', script: 'plugins/skill-pack/test/wiring.mjs' },
+  { id: 'skill-pack-overrides', group: 'plugins', script: 'plugins/skill-pack/test/overrides.mjs' },
+  { id: 'session-summary', group: 'plugins', script: 'plugins/session-summary/test/summary.mjs' },
+  { id: 'session-summary-store', group: 'plugins', script: 'plugins/session-summary/test/store.mjs' },
+  { id: 'session-summary-route', group: 'plugins', script: 'plugins/session-summary/test/route.mjs' },
+  { id: 'btw-host', group: 'plugins', script: 'plugins/btw/test/host.mjs' },
+  { id: 'btw-client', group: 'plugins', script: 'plugins/btw/test/client.mjs' },
+  { id: 'remote-relay', group: 'plugins', script: 'plugins/remote-relay/test/relay.mjs' },
+  { id: 'remote-relay-client', group: 'plugins', script: 'plugins/remote-relay/test/client.mjs' },
+  { id: 'remote-relay-host', group: 'plugins', script: 'plugins/remote-relay/test/host.mjs' },
+  { id: 'skills-check', group: 'core', script: 'scripts/check-skills.mjs' },
+  { id: 'client-packages', group: 'core', script: 'test/client-packages.mjs' },
+  { id: 'architecture-audit', group: 'audit', script: 'audit/run.mjs' },
+]

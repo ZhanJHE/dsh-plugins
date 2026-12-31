@@ -16,7 +16,7 @@ DSH 的 remote 事件转发是白名单制（`dsh-api-remotes/src/remote-events.
 ## 权限与平台限制
 
 - 系统通知需要浏览器授予 `Notification` 权限。权限只在首次用户手势（点击或按键）时申请一次。若被拒绝，通知功能不可用；需在系统或站点的通知设置中重新允许，然后重启 DSH。
-- 权限被拒绝时，Client 会在控制台打印一条 `[turn-chime]` 调试信息。插件不渲染可见的权限提示 UI。
+- 权限被拒绝时，Client 在界面右下角显示可关闭的状态条，说明需要在系统或站点通知设置中重新允许并重启 DSH；同时保留一条 `[turn-chime]` 控制台调试信息。
 - Web Audio 在后台标签页或最小化窗口可能被浏览器挂起。若 `AudioContext` 无法创建、`resume()` 被拒绝或超过 500ms 未就绪，系统通知会以带声模式发出作为回退。
 - `Notification` / `AudioContext` 不可用时插件静默降级，不影响其它功能。
 
@@ -30,7 +30,9 @@ DSH 的 remote 事件转发是白名单制（`dsh-api-remotes/src/remote-events.
 - `FAILED_REASONS`：判定为失败的 `turn/end` reason kind 集合，包含 `error`、`aborted`、`blocked`、`interrupted`、`max-tokens` 等。
 - 音量与频率在 `playChime` 的 `tones` 与 `gain` 曲线中。
 
-这些参数刻意留在子包内，不改动 bundle 的共享配置或控制面板。
+这些参数刻意留在子包内，不改动 bundle 的共享配置。
+
+0.9.0 评估后暂不把上述参数改成插件行 `config`：当前 Client 没有已确认的、可直接接收行配置的稳定接口，只为参数新增 Host 路由和校验会扩大协议面，与当前精简方向不符。需要调整时修改这些常量并重新加载插件，保持默认行为不变。
 
 ## 测试
 

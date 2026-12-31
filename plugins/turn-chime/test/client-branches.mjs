@@ -103,19 +103,38 @@ await import('../client.js')
 check(definition !== undefined, 'client bundle registered a definition')
 check(definition?.id === '@local/turn-chime', 'client module id equals package name')
 
-const api = definition.factory(() => undefined)
+const stubReact = {
+  createElement(type, props, ...children) { return { type, props, children } },
+  useState(initial) { return [initial, () => {}] },
+  useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot() },
+}
+const api = definition.factory(name => {
+  if (name === 'react') return stubReact
+  throw new Error(`unexpected import ${name}`)
+})
 check(api !== undefined && typeof api.apply === 'function', 'factory returns an API with apply')
-check(JSON.stringify(api.inject) === JSON.stringify(['locale', 'remote']), 'inject declares locale and remote')
+check(JSON.stringify(api.inject) === JSON.stringify(['slots', 'locale', 'remote']), 'inject declares slots, locale and remote')
 
 const effects = []
 let onStatus
 let stopStatus = 0
+const registeredSlots = []
 const ctx = {
   locale: {
     bind: () => key => key,
     register: () => () => {},
   },
   effect(fn, label) { effects.push({ fn, label }); return () => {} },
+  slots: {
+    inject(name, register) {
+      check(name === 'shell.overlay', 'notice registers in the shell overlay slot')
+      return register()
+    },
+    register(spec, component) {
+      registeredSlots.push({ spec, component })
+      return () => {}
+    },
+  },
   remote: {
     $on: (event, handler) => {
       check(event === 'api-session/activity', 'subscribes to the forwarded durable activity signal')
@@ -128,6 +147,18 @@ api.apply(ctx)
 for (const entry of effects) entry.fn()
 check(typeof onStatus === 'function', 'activity signal handler was installed')
 check(windowListeners.has('pointerdown') && windowListeners.has('keydown'), 'gesture listeners were installed')
+const noticeSlot = registeredSlots.find(entry => entry.spec?.id === 'turn-chime.notice')
+check(noticeSlot !== undefined, 'permission notice slot is registered')
+Notification.permission = 'denied'
+windowListeners.get('pointerdown')?.()
+await flush()
+const noticeView = noticeSlot?.component()
+check(JSON.stringify(noticeView ?? null).includes('notice.denied'),
+  'denied permission renders a visible dismissible notice')
+Notification.permission = 'granted'
+windowListeners.get('pointerdown')?.()
+await flush()
+check(noticeSlot?.component() === null, 'granted permission hides the notice')
 
 const heartbeat = (sessionId) => {
   onStatus(sessionId, Date.now())

@@ -8,7 +8,7 @@
  */
 window.__ModuleLoader__.load({
   id: '@local/btw',
-  factory(require) {
+  factory(_require) {
     const NS = 'btw'
     const DICT = {
       zh: {

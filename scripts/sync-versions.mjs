@@ -1,25 +1,49 @@
 #!/usr/bin/env node
 /**
- * Align every subpackage version with the root bundle version.
+ * Align every subpackage version and both root package-lock version fields with
+ * the root bundle version. Dependency versions and lock resolution stay untouched.
  * Run from any directory: node scripts/sync-versions.mjs
  */
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { loadLocalVersionFiles } from './version-policy.mjs'
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const pluginsDir = join(root, 'plugins')
-let changed = 0
-
-for (const entry of readdirSync(pluginsDir, { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue
-  const file = join(pluginsDir, entry.name, 'package.json')
-  const pkg = JSON.parse(readFileSync(file, 'utf8'))
-  if (pkg.version === manifest.version) continue
-  pkg.version = manifest.version
-  writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`)
-  changed += 1
+export function syncVersions(rootDir) {
+  const { manifest, lock, subpackages } = loadLocalVersionFiles(rootDir)
+  const version = manifest.version
+  let changedSubpackages = 0
+  let lockChanged = false
+  for (const entry of subpackages) {
+    if (entry.pkg === null) {
+      throw new Error(`Cannot sync ${entry.dir}: ${entry.error ?? 'invalid package.json'}`)
+    }
+    if (entry.pkg.version === version) continue
+    entry.pkg.version = version
+    writeFileSync(entry.file, `${JSON.stringify(entry.pkg, null, 2)}\n`)
+    changedSubpackages += 1
+  }
+  if (lock.version !== version) {
+    lock.version = version
+    lockChanged = true
+  }
+  const lockedRoot = lock.packages?.['']
+  if (!lockedRoot || typeof lockedRoot !== 'object') {
+    throw new Error('Cannot sync package-lock.json: packages[""] entry is missing')
+  }
+  if (lockedRoot.version !== version) {
+    lockedRoot.version = version
+    lockChanged = true
+  }
+  if (lockChanged) {
+    writeFileSync(join(rootDir, 'package-lock.json'), `${JSON.stringify(lock, null, 2)}\n`)
+  }
+  return { version, changedSubpackages, lockChanged }
 }
 
-console.log(`OK — aligned ${changed} subpackages to ${manifest.version}`)
+const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : ''
+if (invokedPath === import.meta.url) {
+  const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
+  const result = syncVersions(root)
+  console.log(`OK — aligned ${result.changedSubpackages} subpackages and package-lock root versions (${result.lockChanged ? 'updated' : 'unchanged'}) to ${result.version}`)
+}

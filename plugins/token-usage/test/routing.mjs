@@ -1,5 +1,5 @@
 /**
- * Endpoint mapping fingerprint, v12 cache/reload round trips and authenticated
+ * Endpoint mapping fingerprint, v13 cache/reload round trips and authenticated
  * route/SSE/action contracts for token-usage.
  * Run: node plugins/token-usage/test/routing.mjs
  */
@@ -16,7 +16,7 @@ import { dayKeyOf } from '../scan.js'
 
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
-const TIME = Date.UTC(2026, 11, 19, 12, 0, 0)
+const TIME = new Date(2026, 11, 19, 12, 0, 0, 0).getTime()
 const DAY = dayKeyOf(TIME)
 const logger = { info() {}, warn() {}, error() {} }
 const scratch = mkdtempSync(join(tmpdir(), 'token-usage-routing-'))
@@ -182,8 +182,8 @@ try {
     await cache.save()
     const oldRaw = readFileSync(join(home, 'cache', 'dsh-token-usage.json'), 'utf8')
     const oldPersisted = JSON.parse(oldRaw)
-    check(oldPersisted.version === 12 && oldPersisted.fingerprint === oldFp && oldPersisted.sessions?.s1?.d?.[oldKey],
-      'v12 cache persists old mapping fingerprint and old-key bucket')
+    check(oldPersisted.version === 13 && oldPersisted.fingerprint === oldFp && oldPersisted.sessions?.s1?.d?.[oldKey],
+      'v13 cache persists old mapping fingerprint and old-key bucket')
 
     // Runtime mapping edit + explicit rebuild, with the same sizeBytes.
     ep.configure(editor({ p1: { baseURL: 'https://new.example/v1', displayName: 'Old' } }))
@@ -200,7 +200,7 @@ try {
     await cache.save()
     const newPersisted = JSON.parse(readFileSync(join(home, 'cache', 'dsh-token-usage.json'), 'utf8'))
     check(newPersisted.fingerprint === newFp && newPersisted.sessions?.s1?.d?.[newKey] && !newPersisted.sessions?.s1?.d?.[oldKey],
-      'rebuilt v12 cache stores only the new generation buckets')
+      'rebuilt v13 cache stores only the new generation buckets')
 
     // Rewind to the old saved file, then simulate a new activation after the
     // mapping changed while the plugin was inactive: cache invalidates and the
@@ -216,7 +216,7 @@ try {
     })
     const loaded = await cacheReload.load()
     check(loaded?.invalidated === 'fingerprint' && loaded?.sessions?.size === 0,
-      'reload with a changed mapping rejects the old v12 session buckets even when sizeBytes match')
+      'reload with a changed mapping rejects the old v13 session buckets even when sizeBytes match')
     for (const [id, stored] of loaded?.sessions || []) reloadState.sessions.set(id, stored)
     reloadState.fingerprint = loaded.fingerprint
     ep.adoptLoaded(loaded.endpoints)
@@ -238,7 +238,7 @@ try {
       'reload scan advances to the live mapping fingerprint')
     await cacheReload.save()
 
-    // A label-only change while inactive keeps the fingerprint; the valid v12
+    // A label-only change while inactive keeps the fingerprint; the valid v13
     // cache is reused and no session log is opened again.
     ep.configure(editor({ p1: { baseURL: 'https://new.example/v1', displayName: 'New label' } }))
     check(ep.fingerprint() === newFp, 'inactive label-only edit keeps the fingerprint')
@@ -252,7 +252,7 @@ try {
     })
     const labelLoaded = await cacheLabel.load()
     check(labelLoaded?.sessions?.has('s1') && labelLoaded?.invalidated === undefined,
-      'label-only reload still reuses matching v12 buckets')
+      'label-only reload still reuses matching v13 buckets')
     for (const [id, stored] of labelLoaded.sessions) labelState.sessions.set(id, stored)
     labelState.fingerprint = labelLoaded.fingerprint
     const openedBefore = control.openCalls
@@ -285,6 +285,7 @@ try {
           [`${today}\tp1\tunknown`, { m: 4, h: 0, o: 0, cw: 0, ic: 0, oc: 0, n: 1 }],
         ]),
         unattributedAttempts: 2,
+        unattributedDays: { [today]: 2 },
       }]]),
       scanning: false,
       updatedAt: now - 1000,
@@ -325,6 +326,7 @@ try {
       sessionQuery: { async readSession() { return { events: [] } } },
       maxHistoryDays: 30,
       clientErrorFile: join(scratch, 'client.log'),
+      now: () => now,
     })
     routes.registerAll()
     check(registered.length === 9, `nine authenticated routes are registered (got ${registered.length})`)
@@ -473,4 +475,4 @@ if (failures.length) {
   for (const message of failures) console.error(`FAIL ${message}`)
   process.exit(1)
 }
-console.log('OK — mapping fingerprint, v12 rebuild/reload round trips, attribution routes and authenticated SSE/actions passed')
+console.log('OK — mapping fingerprint, v13 rebuild/reload round trips, attribution routes and authenticated SSE/actions passed')

@@ -58,7 +58,6 @@ try {
       setTimeout, clearTimeout,
     }
     try {
-      // eslint-disable-next-line no-eval
       eval(source)
       check(captured.id === packageName, `${dir} factory id is ${captured.id}, expected ${packageName}`)
       check(typeof captured.factory === 'function', `${dir} factory registered`)
@@ -87,7 +86,7 @@ try {
   check(rootManifest.exports?.['./client'] === undefined, 'root bundle no longer exports ./client')
   check(!rootManifest.files?.includes('client.js'), 'root package files omit the retired merged client.js')
   check(existsSync(join(root, 'client.js')) === false, 'root merged client.js is removed')
-  check(CLIENT_SUBPACKAGES.length === 11, `expected 11 client subpackages, got ${CLIENT_SUBPACKAGES.length}`)
+  check(CLIENT_SUBPACKAGES.length === 6, `expected 6 client subpackages, got ${CLIENT_SUBPACKAGES.length}`)
 } finally {
   globalThis.window = previousWindow
 }

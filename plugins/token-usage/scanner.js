@@ -9,9 +9,11 @@
  * Failed and partial scans use a bounded automatic backoff
  * (1s, 5s, 30s, 2m); after the last attempt they wait for an explicit retry.
  * Explicit retry/rebuild resets the backoff. Timers are disposers returned by
- * ctx.timer and are also cleared here on activation disposal.
+ * shared/timers.js (DSH 0.3 `timer` or 0.4 `std:timer`) and are also cleared
+ * here on activation disposal.
  */
 import { foldEvents } from './scan.js'
+import { timersOf } from '../../shared/timers.js'
 
 export const DEFAULT_RETRY_DELAYS_MS = Object.freeze([1_000, 5_000, 30_000, 120_000])
 
@@ -40,20 +42,6 @@ export function initialScanState() {
   }
 }
 
-function timersOf(ctx) {
-  if (ctx && ctx.timer) return ctx.timer
-  return {
-    timeout(callback, delay) {
-      const handle = setTimeout(callback, delay)
-      return () => clearTimeout(handle)
-    },
-    interval(callback, delay) {
-      const handle = setInterval(callback, delay)
-      return () => clearInterval(handle)
-    },
-  }
-}
-
 function safeReason(error) {
   const value = error && typeof error === 'object' ? error.code || error.name : undefined
   return typeof value === 'string' && /^[A-Za-z0-9_.-]{1,64}$/u.test(value) ? value : 'error'
@@ -69,6 +57,8 @@ function entryFromFolded(folded, sizeBytes, timestamp) {
     noUsageMessages: folded.noUsageMessages || 0,
     inherited: folded.inherited || 0,
     unattributedAttempts: folded.unattributedAttempts || 0,
+    unattributedDays: { ...(folded.unattributedDays || {}) },
+    unattributedUndated: folded.unattributedUndated || 0,
   }
 }
 
@@ -204,7 +194,7 @@ export function createScanner(options = {}) {
       sizes.set(id, Number.isFinite(snapshot.sizeBytes) ? snapshot.sizeBytes : -1)
     }
 
-    let liveList = []
+    let liveList
     let liveIds = new Set()
     try {
       liveList = sessionsService && typeof sessionsService.list === 'function' ? sessionsService.list() : []
@@ -393,6 +383,8 @@ export function createScanner(options = {}) {
         entry.noUsageMessages = projected.noUsageMessages || 0
         entry.inherited = projected.inherited || 0
         entry.unattributedAttempts = projected.unattributedAttempts || 0
+        entry.unattributedDays = { ...(projected.unattributedDays || {}) }
+        entry.unattributedUndated = projected.unattributedUndated || 0
         entry.sizeBytes = sizes.has(session.id) ? sizes.get(session.id) : -1
         entry.seen = timestamp
         entry.projectionState = projected

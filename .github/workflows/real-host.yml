@@ -1,0 +1,61 @@
+name: real-host
+
+on:
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dsh-real-host:
+    if: github.repository == 'ZhanJHE/dsh-plugins'
+    runs-on: [self-hosted, windows, x64, dsh-real]
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dsh: 0.4.0-rc.2
+            install_var: DSH_0402_INSTALL_DIR
+            node_var: DSH_0402_NODE_EXECUTABLE
+          - dsh: 0.3.0-rc.4
+            install_var: DSH_0304_INSTALL_DIR
+            node_var: DSH_0304_NODE_EXECUTABLE
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+      - run: npm ci
+      - name: Resolve DSH installation for this matrix entry
+        shell: pwsh
+        env:
+          INSTALL_VAR: ${{ matrix.install_var }}
+          NODE_VAR: ${{ matrix.node_var }}
+        run: |
+          $install = [Environment]::GetEnvironmentVariable($env:INSTALL_VAR)
+          $nodeExe = [Environment]::GetEnvironmentVariable($env:NODE_VAR)
+          if ([string]::IsNullOrWhiteSpace($install)) { Write-Error "Runner variable $($env:INSTALL_VAR) is missing or empty."; exit 1 }
+          if ([string]::IsNullOrWhiteSpace($nodeExe)) { Write-Error "Runner variable $($env:NODE_VAR) is missing or empty."; exit 1 }
+          if (-not (Test-Path -LiteralPath $install)) { Write-Error "DSH install directory not found: $install"; exit 1 }
+          if (-not (Test-Path -LiteralPath $nodeExe)) { Write-Error "DSH executable not found: $nodeExe"; exit 1 }
+          "DSH_INSTALL_DIR=$install" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "DSH_NODE_EXECUTABLE=$nodeExe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "VERIFY_REQUIRE_DSH=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $env:DSH_INSTALL_DIR = $install
+          $env:DSH_NODE_EXECUTABLE = $nodeExe
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          $probe = & $nodeExe (Join-Path $install 'lib\bin.js') --version 2>&1 | Out-String
+          Write-Output "DSH ${{ matrix.dsh }} probe: $($probe.Trim())"
+      - name: Profile composition from packed tarball
+        run: npm run verify:profile
+      - name: Real Host activation and authenticated routes
+        run: npm run verify:runtime
+      - name: Real browser UI and source routes
+        run: npm run verify:browser
+      - name: Token usage parity against real Host
+        run: npm run verify:parity

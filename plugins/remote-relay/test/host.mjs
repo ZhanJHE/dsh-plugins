@@ -38,6 +38,57 @@ try {
   const prompts = []
   let relayRoute
   const titles = { target: '目标工作', relay: '远程中转助理' }
+  const registered = new Map()
+  const restrictions = []
+  const guards = []
+  let root = null
+  const sections = []
+  const scopedDisposers = []
+  const agentCtx = {
+    effect(fn) {
+      const disposer = fn()
+      if (typeof disposer === 'function') scopedDisposers.push(disposer)
+      return disposer
+    },
+    tools: {
+      restrict(filter) {
+        restrictions.push(filter)
+        return () => {
+          const index = restrictions.indexOf(filter)
+          if (index >= 0) restrictions.splice(index, 1)
+        }
+      },
+      register(definition) { registered.set(definition.name, definition); return () => { registered.delete(definition.name) } },
+      guard(guard) {
+        guards.push(guard)
+        return () => {
+          const index = guards.indexOf(guard)
+          if (index >= 0) guards.splice(index, 1)
+        }
+      },
+      getAll() { return [...registered.values()] },
+      setRoot(registry) {
+        root = registry
+        for (const tool of registry.getAll()) registered.set(tool.name, tool)
+        return () => {
+          root = null
+          for (const tool of registry.getAll()) {
+            if (registered.get(tool.name) === tool) registered.delete(tool.name)
+          }
+        }
+      },
+    },
+    systemPrompt: {
+      section(section) {
+        sections.push(section)
+        return () => {
+          const index = sections.indexOf(section)
+          if (index >= 0) sections.splice(index, 1)
+        }
+      },
+    },
+  }
+  const relayAgent = { id: 'relay', ctx: agentCtx }
   const sessionController = {
     async list() { return { items: [...items] } },
     async create() {
@@ -58,6 +109,7 @@ try {
     sessionController,
     sessionQuery,
     workspaceRegistry: { archivedSessionIds: ['archived'] },
+    agents: { get(id) { return id === 'relay' ? relayAgent : undefined } },
     get(name) {
       if (name !== 'webServer') return undefined
       return {
@@ -120,32 +172,8 @@ try {
   assert.equal(statusUi.body.events, undefined, 'status-only polling omits the transcript')
 
   // Trigger agent/created exactly as DSH does and inspect its agent-scoped world.
-  const registered = new Map()
-  const restrictions = []
-  const guards = []
-  let root = null
-  const sections = []
-  const scopedDisposers = []
-  const agentCtx = {
-    effect(fn) {
-      const disposer = fn()
-      if (typeof disposer === 'function') scopedDisposers.push(disposer)
-      return disposer
-    },
-    tools: {
-      restrict(filter) { restrictions.push(filter); return () => {} },
-      register(definition) { registered.set(definition.name, definition); return () => {} },
-      guard(guard) { guards.push(guard); return () => {} },
-      setRoot(registry) {
-        root = registry
-        for (const tool of registry.getAll()) registered.set(tool.name, tool)
-        return () => { root = null; registered.clear() }
-      },
-    },
-    systemPrompt: { section(section) { sections.push(section); return () => {} } },
-  }
   for (const listener of listeners.get('agent/created') ?? []) {
-    listener({ agent: { id: 'relay', ctx: agentCtx } })
+    listener({ agent: relayAgent })
   }
   assert.deepEqual([...registered.keys()].sort(), ['relay_list_sessions', 'relay_send_to_session', 'relay_wait_session'])
   assert.deepEqual(restrictions, [{ allow: [] }])
@@ -327,10 +355,39 @@ function createRelayHost(shared) {
       return { events: logs.get(id) ?? [] }
     },
   }
+  const registered = new Map()
+  const scopedDisposers = []
+  const agentCtx = {
+    effect(fn) {
+      const disposer = fn()
+      if (typeof disposer === 'function') scopedDisposers.push(disposer)
+      return disposer
+    },
+    tools: {
+      restrict() { return () => {} },
+      register(definition) {
+        registered.set(definition.name, definition)
+        return () => { registered.delete(definition.name) }
+      },
+      guard() { return () => {} },
+      getAll() { return [...registered.values()] },
+      setRoot(registry) {
+        for (const tool of registry.getAll()) registered.set(tool.name, tool)
+        return () => {
+          for (const tool of registry.getAll()) {
+            if (registered.get(tool.name) === tool) registered.delete(tool.name)
+          }
+        }
+      },
+    },
+    systemPrompt: { section() { return () => {} } },
+  }
+  const currentAgent = { id: 'relay', ctx: agentCtx }
   const ctx = {
     sessionController,
     sessionQuery,
     workspaceRegistry: { archivedSessionIds: [] },
+    agents: { get(id) { return id === 'relay' ? currentAgent : undefined } },
     get(name) {
       if (name !== 'webServer') return undefined
       return {
@@ -364,35 +421,12 @@ function createRelayHost(shared) {
       for (const listener of listeners.get('session/event') ?? []) listener({ id: sessionId }, event)
     },
     registerRelayAgent() {
-      const registered = new Map()
-      let root = null
-      const scopedDisposers = []
-      const agentCtx = {
-        effect(fn) {
-          const disposer = fn()
-          if (typeof disposer === 'function') scopedDisposers.push(disposer)
-          return disposer
-        },
-        tools: {
-          restrict() { return () => {} },
-          register(definition) {
-            registered.set(definition.name, definition)
-            return () => {}
-          },
-          guard() { return () => {} },
-          setRoot(registry) {
-            root = registry
-            for (const tool of registry.getAll()) registered.set(tool.name, tool)
-            return () => { root = null; registered.clear() }
-          },
-        },
-        systemPrompt: { section() { return () => {} } },
-      }
       for (const listener of listeners.get('agent/created') ?? []) {
-        listener({ agent: { id: 'relay', ctx: agentCtx } })
+        listener({ agent: currentAgent })
       }
       return registered
     },
+    agent: currentAgent,
     async dispose() {
       for (const dispose of disposers.reverse()) await dispose()
       disposers.length = 0
@@ -799,3 +833,779 @@ try {
   if (oldHome === undefined) delete process.env.DSH_HOME
   else process.env.DSH_HOME = oldHome
 }
+
+// ---------------------------------------------------------------------------
+// R01: tool isolation and role-prompt installation are fail-closed.
+// ---------------------------------------------------------------------------
+
+function createGateAgent(options = {}) {
+  const includes = (key, name) => Array.isArray(options[key])
+    ? options[key].includes(name)
+    : options[key] === name
+  const throws = name => includes('throwOn', name)
+  const invalid = name => includes('invalid', name)
+  const state = {
+    restrictions: [],
+    guards: [],
+    sections: [],
+    original: new Map(),
+    relayTools: new Map(),
+    root: null,
+    disposeOrder: [],
+    disposeCount: { restrict: 0, guard: 0, root: 0, section: 0 },
+    restrictCalls: 0,
+    guardCalls: 0,
+    setRootCalls: 0,
+    sectionCalls: 0,
+    extraVisible: new Set(),
+    releaseEffect: null,
+    effectPending: false,
+  }
+  for (const name of options.originalTools ?? []) state.original.set(name, { name })
+  const disposer = (label, undo) => {
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      state.disposeOrder.push(label)
+      state.disposeCount[label] = (state.disposeCount[label] ?? 0) + 1
+      undo()
+    }
+  }
+  const visibleEntries = () => {
+    const names = []
+    if (state.root !== null && options.brokenRoot !== true) {
+      for (const name of state.relayTools.keys()) names.push(name)
+    } else {
+      for (const name of state.original.keys()) names.push(name)
+      for (const name of state.relayTools.keys()) names.push(name)
+    }
+    if (options.brokenRoot === true && state.root !== null) {
+      for (const name of state.original.keys()) if (!names.includes(name)) names.push(name)
+    }
+    for (const name of state.extraVisible) names.push(name)
+    return names.map(name => ({ name }))
+  }
+  const tools = {}
+  if (!includes('missing', 'restrict')) {
+    tools.restrict = filter => {
+      state.restrictCalls += 1
+      if (throws('restrict')) throw new Error('test restrict failure')
+      if (invalid('restrict')) return undefined
+      state.restrictions.push(filter)
+      return disposer('restrict', () => {
+        const index = state.restrictions.indexOf(filter)
+        if (index >= 0) state.restrictions.splice(index, 1)
+      })
+    }
+  }
+  if (!includes('missing', 'guard')) {
+    tools.guard = guard => {
+      state.guardCalls += 1
+      if (throws('guard')) throw new Error('test guard failure')
+      if (invalid('guard')) return undefined
+      state.guards.push(guard)
+      return disposer('guard', () => {
+        const index = state.guards.indexOf(guard)
+        if (index >= 0) state.guards.splice(index, 1)
+      })
+    }
+  }
+  if (!includes('missing', 'setRoot')) {
+    tools.setRoot = registry => {
+      state.setRootCalls += 1
+      if (throws('setRoot')) throw new Error('test setRoot failure')
+      if (invalid('setRoot')) return undefined
+      state.root = registry
+      for (const tool of registry.getAll()) state.relayTools.set(tool.name, tool)
+      return disposer('root', () => {
+        state.root = null
+        state.relayTools.clear()
+      })
+    }
+  }
+  if (!includes('missing', 'getAll')) {
+    tools.getAll = () => {
+      if (throws('getAll')) throw new Error('test getAll failure')
+      return visibleEntries()
+    }
+  }
+  tools.register = definition => {
+    if (throws('register')) throw new Error('test register failure')
+    state.relayTools.set(definition.name, definition)
+    return disposer('register', () => { state.relayTools.delete(definition.name) })
+  }
+  const systemPrompt = {}
+  if (!includes('missing', 'section')) {
+    systemPrompt.section = section => {
+      state.sectionCalls += 1
+      if (throws('section')) throw new Error('test section failure')
+      if (invalid('section')) return undefined
+      state.sections.push(section)
+      return disposer('section', () => {
+        const index = state.sections.indexOf(section)
+        if (index >= 0) state.sections.splice(index, 1)
+      })
+    }
+  }
+  const ctx = {}
+  if (!includes('missing', 'effect')) {
+    ctx.effect = fn => {
+      if (throws('effect')) throw new Error('test effect failure')
+      const result = fn()
+      if (options.deferredEffect === true) {
+        let resolve
+        const gate = new Promise(done => { resolve = done })
+        state.releaseEffect = () => resolve(result)
+        state.effectPending = true
+        return gate.then(() => result)
+      }
+      return result
+    }
+  }
+  if (!includes('missing', 'tools')) ctx.tools = tools
+  if (!includes('missing', 'systemPrompt')) ctx.systemPrompt = systemPrompt
+  const agent = { id: 'relay', ctx }
+  state.visibleEntries = visibleEntries
+  return { agent, state }
+}
+
+function createGateHost(options = {}) {
+  const listeners = new Map()
+  const disposers = []
+  let relayRoute
+  const prompts = []
+  const titles = { target: '目标工作', relay: '远程中转助理' }
+  const logs = new Map([['target', []], ['relay', []]])
+  const items = [{ sessionId: 'target', updatedAt: 20, running: false }]
+  if (options.existingRelay === true) {
+    items.push({ sessionId: 'relay', updatedAt: 10, running: false })
+  }
+  let built = createGateAgent(options.agentOptions ?? {})
+  let currentAgent = options.coldStart === true ? null : built.agent
+  let agentState = built.state
+  const resolveControl = { calls: 0, releaseResolve: null }
+  const resolveMode = options.resolveAgent ?? 'success'
+  const resolveErrorText = options.resolveErrorText ?? 'RESOLVE-RAW-SECRET'
+  let deferredResolve = null
+  const sessionController = {
+    async list() { return { items: [...items] } },
+    async create() {
+      const sessionId = 'relay'
+      if (!items.some(item => item.sessionId === sessionId)) {
+        items.push({ sessionId, updatedAt: 10, running: false })
+      }
+      return { sessionId }
+    },
+    async rename(request) { return { sessionId: request.sessionId, title: request.title } },
+    async prompt(request) {
+      prompts.push(request)
+      if (options.onPrompt) await options.onPrompt(request)
+      return { accepted: true }
+    },
+  }
+  if (resolveMode !== 'missing') {
+    sessionController.resolveAgent = async () => {
+      resolveControl.calls += 1
+      if (resolveMode === 'error') {
+        return { error: { code: 'session/writer-held', message: resolveErrorText } }
+      }
+      if (resolveMode === 'throw') throw new Error(resolveErrorText)
+      if (resolveMode === 'invalid') return {}
+      if (resolveMode === 'deferred') {
+        if (deferredResolve === null) {
+          deferredResolve = new Promise(resolve => {
+            resolveControl.releaseResolve = () => {
+              if (options.coldStart === true && currentAgent === null) currentAgent = built.agent
+              resolve({ agent: currentAgent })
+            }
+          })
+        }
+        return await deferredResolve
+      }
+      if (options.coldStart === true && currentAgent === null) currentAgent = built.agent
+      return { agent: currentAgent }
+    }
+  }
+  const sessionQuery = {
+    async readTitle(id) { return titles[id] ?? '' },
+    async readSession(id) { return { events: logs.get(id) ?? [] } },
+  }
+  if (options.existingRelay === true) {
+    const dir = join(process.env.DSH_HOME, 'ck-plugin-suite')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'remote-relay-state.json'), JSON.stringify({
+      version: 1, relaySessionId: 'relay',
+    }))
+  }
+  const ctx = {
+    sessionController,
+    sessionQuery,
+    workspaceRegistry: { archivedSessionIds: [] },
+    agents: { get(id) { return id === 'relay' ? currentAgent : undefined } },
+    get(name) {
+      if (name !== 'webServer') return undefined
+      return {
+        register(route) {
+          relayRoute = route
+          return () => {}
+        },
+      }
+    },
+    effect(fn) {
+      const disposer = fn()
+      if (typeof disposer === 'function') disposers.push(disposer)
+      return disposer
+    },
+    on(name, listener) {
+      listeners.set(name, [...(listeners.get(name) ?? []), listener])
+      return () => {}
+    },
+  }
+  apply(ctx)
+  return {
+    ctx,
+    prompts,
+    logs,
+    titles,
+    items,
+    listeners,
+    disposers,
+    endpoint: null,
+    status: undefined,
+    statusError: undefined,
+    get relayRoute() { return relayRoute },
+    get agent() { return currentAgent },
+    get state() { return agentState },
+    resolve: resolveControl,
+    replaceAgent(agentOptions) {
+      const next = createGateAgent(agentOptions)
+      currentAgent = next.agent
+      agentState = next.state
+      return next
+    },
+    emit(name, payload) {
+      const results = []
+      for (const listener of listeners.get(name) ?? []) results.push(listener(payload))
+      return results
+    },
+    async emitAndWait(name, payload) {
+      const results = []
+      for (const listener of listeners.get(name) ?? []) results.push(listener(payload))
+      await Promise.all(results.filter(result => result && typeof result.then === 'function'))
+    },
+    async dispose() {
+      for (const dispose of disposers.reverse()) await dispose()
+      disposers.length = 0
+    },
+  }
+}
+
+async function activateGateHost(options = {}) {
+  const host = createGateHost(options)
+  await waitFor(() => existsSync(endpointPath()), 5000)
+  host.endpoint = readEndpoint()
+  if (options.readStatus !== false) {
+    try {
+      host.status = await getStatus(host.endpoint)
+    } catch (error) {
+      host.statusError = error
+    }
+  }
+  host.relaySessionId = host.status?.relaySessionId ?? 'relay'
+  return host
+}
+
+async function withGateHome(prefix, fn) {
+  const home = mkdtempSync(join(tmpdir(), prefix))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    await fn(home)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+}
+
+async function invokeGateUi(host, query = '?status=1') {
+  let body
+  const res = {
+    statusCode: 0,
+    writableEnded: false,
+    setHeader() {},
+    end(chunk) {
+      body = JSON.parse(String(chunk))
+      this.writableEnded = true
+    },
+  }
+  await host.relayRoute.handler({ method: 'GET', url: `${REMOTE_UI_PATH}${query}`, headers: {} }, res)
+  return { status: res.statusCode, body }
+}
+
+const SECURITY_ERROR_MESSAGE = '远程中转的安全约束当前不可用，已拒绝发送。'
+
+async function expectGateSendBlocked(host, secret) {
+  const before = host.prompts.length
+  let error
+  try {
+    await sendMessage(host.endpoint, secret)
+  } catch (caught) {
+    error = caught
+  }
+  assert.ok(error, 'security gate must reject the bridge message')
+  assert.equal(error.status, 503)
+  assert.equal(error.code, 'relay-security-unavailable')
+  assert.equal(error.message, SECURITY_ERROR_MESSAGE)
+  assert.equal(error.message.includes(secret), false, 'security error never echoes prompt text')
+  assert.equal(error.message.includes(host.endpoint.token), false, 'security error never leaks the token')
+  assert.equal(host.prompts.length, before, 'no prompt may run while the security gate is closed')
+  return error
+}
+
+const gateCases = [
+  { name: 'restrict missing', agentOptions: { missing: ['restrict'] }, reason: 'restrict-missing' },
+  { name: 'restrict throws', agentOptions: { throwOn: ['restrict'] }, reason: 'restrict-failed' },
+  { name: 'restrict returns no disposer', agentOptions: { invalid: ['restrict'] }, reason: 'restrict-not-installed' },
+  { name: 'guard missing', agentOptions: { missing: ['guard'] }, reason: 'guard-missing' },
+  { name: 'guard throws', agentOptions: { throwOn: ['guard'] }, reason: 'guard-failed' },
+  { name: 'guard returns no disposer', agentOptions: { invalid: ['guard'] }, reason: 'guard-not-installed' },
+  {
+    name: 'setRoot missing with an existing non-relay tool',
+    agentOptions: { missing: ['setRoot'], originalTools: ['cua_run_code'] },
+    reason: 'root-missing',
+  },
+  {
+    name: 'setRoot throws with an existing non-relay tool',
+    agentOptions: { throwOn: ['setRoot'], originalTools: ['cua_run_code'] },
+    reason: 'root-failed',
+  },
+  { name: 'setRoot returns no disposer', agentOptions: { invalid: ['setRoot'] }, reason: 'root-not-installed' },
+  { name: 'role prompt section missing', agentOptions: { missing: ['section'] }, reason: 'section-missing' },
+  {
+    name: 'role prompt section throws after partial install',
+    agentOptions: { throwOn: ['section'], originalTools: ['cua_run_code'] },
+    reason: 'section-failed',
+  },
+  { name: 'role prompt section returns no disposer', agentOptions: { invalid: ['section'] }, reason: 'section-not-installed' },
+  {
+    name: 'visible tools cannot be enumerated',
+    agentOptions: { missing: ['getAll'], originalTools: ['cua_run_code'] },
+    reason: 'tool-visibility-unverifiable',
+  },
+  {
+    name: 'dedicated root still exposes an existing non-relay tool',
+    agentOptions: { brokenRoot: true, originalTools: ['cua_run_code'] },
+    reason: 'tools-not-isolated',
+  },
+]
+
+for (let index = 0; index < gateCases.length; index += 1) {
+  const scenario = gateCases[index]
+  await withGateHome(`dsh-remote-relay-gate-${index}-`, async () => {
+    let host
+    try {
+      host = await activateGateHost({ agentOptions: scenario.agentOptions })
+      assert.ok(host.statusError, `${scenario.name}: status must also fail closed`)
+      assert.equal(host.statusError.code, 'relay-security-unavailable')
+      assert.equal(host.statusError.status, 503)
+      await expectGateSendBlocked(host, `SECRET-${index}-不应投递`)
+      assert.equal(host.prompts.length, 0)
+      const ui = await invokeGateUi(host)
+      assert.equal(ui.status, 200)
+      assert.equal(ui.body.relaySecurity.state, 'failed')
+      assert.equal(ui.body.relaySecurity.reason, scenario.reason)
+      assert.equal(JSON.stringify(ui.body).includes(host.endpoint.token), false)
+      assert.equal(JSON.stringify(ui.body).includes(`SECRET-${index}`), false)
+      const state = host.state
+      assert.equal(state.root, null, `${scenario.name}: tool root must be rolled back`)
+      assert.deepEqual(state.restrictions, [], `${scenario.name}: restriction must be rolled back`)
+      assert.deepEqual(state.guards, [], `${scenario.name}: guard must be rolled back`)
+      assert.deepEqual(state.sections, [], `${scenario.name}: prompt section must be rolled back`)
+      assert.equal(state.relayTools.size, 0, `${scenario.name}: relay tools must not leak`)
+      for (const name of scenario.agentOptions?.originalTools ?? []) {
+        assert.equal(state.original.has(name), true, `${scenario.name}: pre-existing tools stay untouched`)
+      }
+    } finally {
+      if (host) await host.dispose()
+    }
+  })
+}
+console.log('OK — missing/throwing/ineffective security mechanisms fail closed with stable errors and full rollback')
+
+// A failure after restrict/guard/root succeeded must unwind in reverse order
+// and leave the pre-existing Agent tool untouched.
+await withGateHome('dsh-remote-relay-rollback-', async () => {
+  let host
+  try {
+    host = await activateGateHost({
+      agentOptions: { throwOn: ['section'], originalTools: ['cua_run_code'] },
+    })
+    assert.ok(host.statusError)
+    await expectGateSendBlocked(host, '部分安装成功后失败')
+    assert.deepEqual(host.state.disposeOrder, ['root', 'guard', 'restrict'])
+    assert.equal(host.state.disposeCount.root, 1)
+    assert.equal(host.state.disposeCount.guard, 1)
+    assert.equal(host.state.disposeCount.restrict, 1)
+    assert.equal(host.state.sectionCalls, 1)
+    assert.equal(host.state.root, null)
+    assert.equal(host.state.restrictions.length, 0)
+    assert.equal(host.state.guards.length, 0)
+    assert.equal(host.state.sections.length, 0)
+    assert.equal(host.state.relayTools.size, 0)
+    assert.equal(host.state.original.has('cua_run_code'), true)
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — partial installation rolls back tool root, guard and restriction in reverse order')
+
+// Failure cannot be proven absent when the supposedly dedicated root still
+// exposes the Agent's pre-existing non-relay tool.
+await withGateHome('dsh-remote-relay-existing-tool-', async () => {
+  let host
+  try {
+    host = await activateGateHost({
+      agentOptions: { brokenRoot: true, originalTools: ['cua_run_code'] },
+    })
+    assert.ok(host.statusError)
+    await expectGateSendBlocked(host, '原 Agent 已存在非 relay 工具')
+    assert.equal(host.prompts.length, 0)
+    assert.deepEqual(host.state.disposeOrder, ['root', 'guard', 'restrict'])
+    assert.equal(host.state.original.has('cua_run_code'), true)
+    assert.equal(host.state.relayTools.size, 0)
+    const ui = await invokeGateUi(host)
+    assert.equal(ui.body.relaySecurity.reason, 'tools-not-isolated')
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — an existing non-relay tool that stays visible refuses installation and sending')
+
+// Two concurrent bridge requests must wait for security initialization.
+await withGateHome('dsh-remote-relay-concurrent-', async () => {
+  let host
+  try {
+    host = await activateGateHost({ agentOptions: { deferredEffect: true }, readStatus: false })
+    await waitFor(() => typeof host.state.releaseEffect === 'function', 3000)
+    assert.equal(host.prompts.length, 0)
+    const initial = await invokeGateUi(host)
+    assert.equal(initial.body.relaySecurity.state, 'installing')
+    const first = sendMessage(host.endpoint, '并发消息 A')
+    const second = sendMessage(host.endpoint, '并发消息 B')
+    await sleep(100)
+    assert.equal(host.prompts.length, 0, 'no message may be admitted before security initialization settles')
+    host.state.releaseEffect()
+    const [one, two] = await Promise.all([first, second])
+    assert.equal(one.sessionId, 'relay')
+    assert.equal(two.sessionId, 'relay')
+    assert.equal(host.prompts.length, 2)
+    assert.deepEqual(host.prompts.map(prompt => prompt.content[0].text).sort(), ['并发消息 A', '并发消息 B'])
+    assert.equal(host.items.filter(item => item.sessionId === 'relay').length, 1, 'concurrent requests share one relay session')
+    const ready = await invokeGateUi(host)
+    assert.equal(ready.body.relaySecurity.state, 'ready')
+    assert.equal(ready.body.relaySecurity.reason, '')
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — concurrent requests wait for security initialization and share one relay session')
+
+// Agent reuse keeps the verified installation; a replacement Agent re-installs
+// and a failed replacement blocks sending until a fresh safe Agent is available.
+await withGateHome('dsh-remote-relay-reload-', async () => {
+  let host
+  try {
+    host = await activateGateHost({ agentOptions: { originalTools: ['cua_run_code'] } })
+    assert.equal(host.statusError, undefined)
+    const first = await sendMessage(host.endpoint, '复用一')
+    assert.equal(first.sessionId, 'relay')
+    assert.equal(host.prompts.length, 1)
+    const setRootCalls = host.state.setRootCalls
+    await sendMessage(host.endpoint, '复用二')
+    assert.equal(host.prompts.length, 2)
+    assert.equal(host.state.setRootCalls, setRootCalls, 'a ready Agent is reused without reinstalling')
+    assert.equal(host.items.filter(item => item.sessionId === 'relay').length, 1)
+
+    const oldState = host.state
+    host.replaceAgent({ missing: ['restrict'] })
+    await expectGateSendBlocked(host, '热重载后不应发送')
+    assert.equal(host.prompts.length, 2)
+    assert.equal(oldState.root, null, 'the replaced Agent root is released')
+    assert.equal(oldState.restrictions.length, 0)
+    assert.equal(oldState.guards.length, 0)
+    assert.equal(oldState.sections.length, 0)
+    assert.equal(oldState.relayTools.size, 0)
+    assert.deepEqual(oldState.disposeOrder, ['section', 'root', 'guard', 'restrict'])
+    const failedUi = await invokeGateUi(host)
+    assert.equal(failedUi.body.relaySecurity.state, 'failed')
+    assert.equal(failedUi.body.relaySecurity.reason, 'restrict-missing')
+
+    const replacement = host.replaceAgent({ originalTools: ['cua_run_code'] })
+    await host.emitAndWait('agent/created', { agent: host.agent })
+    assert.equal(replacement.state.root !== null, true)
+    assert.equal(replacement.state.restrictions.length, 1)
+    await sendMessage(host.endpoint, '热重载恢复后发送')
+    assert.equal(host.prompts.length, 3)
+    assert.equal(replacement.state.setRootCalls, 1, 'hot reload rebuilds one verified installation')
+    const readyUi = await invokeGateUi(host)
+    assert.equal(readyUi.body.relaySecurity.state, 'ready')
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — Agent reuse, replacement and hot-reload re-establish or refuse the verified security boundary')
+
+// A previously verified boundary must be re-checked before every message.
+await withGateHome('dsh-remote-relay-invalidation-', async () => {
+  let host
+  try {
+    host = await activateGateHost({ agentOptions: { originalTools: ['cua_run_code'] } })
+    assert.equal(host.statusError, undefined)
+    assert.equal(host.prompts.length, 0)
+    host.state.extraVisible.add('cua_run_code')
+    await expectGateSendBlocked(host, '边界失效后不应发送')
+    assert.equal(host.prompts.length, 0)
+    assert.equal(host.state.root, null)
+    assert.equal(host.state.restrictions.length, 0)
+    assert.equal(host.state.guards.length, 0)
+    assert.equal(host.state.sections.length, 0)
+    assert.equal(host.state.relayTools.size, 0)
+    assert.deepEqual(host.state.disposeOrder, ['section', 'root', 'guard', 'restrict'])
+    const ui = await invokeGateUi(host)
+    assert.equal(ui.body.relaySecurity.state, 'failed')
+    assert.equal(ui.body.relaySecurity.reason, 'tools-not-isolated')
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — a boundary that later stops proving isolation blocks the next message')
+
+// Success boundary: an existing non-relay tool is hidden by the dedicated root,
+// the permanent guard denies it, and only the three relay tools remain callable.
+await withGateHome('dsh-remote-relay-success-', async () => {
+  let host
+  try {
+    host = await activateGateHost({ agentOptions: { originalTools: ['cua_run_code'] } })
+    assert.equal(host.statusError, undefined)
+    assert.equal(host.status.security.state, 'ready')
+    const state = host.state
+    assert.ok(state.root)
+    assert.equal(state.original.has('cua_run_code'), true)
+    assert.deepEqual([...state.relayTools.keys()].sort(), [
+      'relay_list_sessions', 'relay_send_to_session', 'relay_wait_session',
+    ])
+    assert.deepEqual(state.visibleEntries().map(entry => entry.name).sort(), [
+      'relay_list_sessions', 'relay_send_to_session', 'relay_wait_session',
+    ])
+    assert.equal(state.visibleEntries().some(entry => entry.name === 'cua_run_code'), false)
+    assert.equal(state.restrictions.length, 1)
+    assert.equal(state.guards.length, 1)
+    assert.equal(state.sections.length, 1)
+    assert.match(state.guards[0]({ name: 'cua_run_code' }), /拒绝/u)
+    assert.equal(state.guards[0]({ name: 'relay_send_to_session' }), undefined)
+
+    const exec = { signal: new AbortController().signal }
+    const sent = await state.relayTools.get('relay_send_to_session').execute(
+      { sessionId: 'target', message: '成功边界投递' }, exec,
+    )
+    assert.equal(sent.ok, true)
+    assert.equal(host.prompts.at(-1).sessionId, 'target')
+    assert.equal(host.prompts.at(-1).content[0].text, '成功边界投递')
+
+    const posted = await sendMessage(host.endpoint, '成功路径终端消息')
+    assert.equal(posted.sessionId, 'relay')
+    assert.equal(host.prompts.length, 2)
+    assert.equal(host.prompts.at(-1).content[0].text, '成功路径终端消息')
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — successful isolation exposes only relay tools, hides and denies non-relay tools, and keeps delivery working')
+
+// Stopping the plugin disposes every registered resource, removes the endpoint,
+// and leaves the retained closure tools unable to send or prompt.
+await withGateHome('dsh-remote-relay-stop-', async () => {
+  let host
+  try {
+    host = await activateGateHost({ agentOptions: { originalTools: ['cua_run_code'] } })
+    assert.equal(host.statusError, undefined)
+    const state = host.state
+    const prompts = host.prompts
+    const sendTool = state.relayTools.get('relay_send_to_session')
+    assert.ok(sendTool)
+    await host.dispose()
+    host = null
+    assert.equal(existsSync(endpointPath()), false, 'teardown removes the endpoint descriptor')
+    assert.equal(state.root, null, 'teardown releases the dedicated root')
+    assert.equal(state.relayTools.size, 0)
+    assert.equal(state.restrictions.length, 0)
+    assert.equal(state.guards.length, 0)
+    assert.equal(state.sections.length, 0)
+    assert.deepEqual(state.disposeOrder, ['section', 'root', 'guard', 'restrict'])
+    assert.equal(state.original.has('cua_run_code'), true, 'teardown does not touch other plugins tools')
+    let error
+    try {
+      await sendTool.execute(
+        { sessionId: 'target', message: '停用后不应发送' },
+        { signal: new AbortController().signal },
+      )
+    } catch (caught) {
+      error = caught
+    }
+    assert.equal(error?.status, 503)
+    assert.equal(error?.code, 'relay-security-unavailable')
+    assert.equal(error?.message, SECURITY_ERROR_MESSAGE)
+    assert.equal(prompts.length, 0, 'a retained relay tool cannot prompt after stop')
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — teardown removes its own tool root, guard, restriction and prompt section and blocks retained tools')
+
+// Cold start with a persisted relay session: resolveAgent publishes the live
+// Agent, the same security gate installs and verifies it before any send.
+await withGateHome('dsh-remote-relay-cold-resolve-', async () => {
+  let host
+  try {
+    host = await activateGateHost({
+      existingRelay: true,
+      coldStart: true,
+      agentOptions: { originalTools: ['cua_run_code'] },
+    })
+    assert.equal(host.statusError, undefined)
+    assert.equal(host.resolve.calls, 1, 'the persisted relay session is resolved once')
+    assert.equal(host.agent, host.ctx.agents.get('relay'))
+    assert.equal(host.status.security.state, 'ready')
+    const state = host.state
+    assert.ok(state.root)
+    assert.equal(state.relayTools.size, 3)
+    assert.equal(state.restrictions.length, 1)
+    assert.equal(state.guards.length, 1)
+    assert.equal(state.sections.length, 1)
+    assert.equal(host.prompts.length, 0, 'resolution and security installation never prompt')
+    const ui = await invokeGateUi(host)
+    assert.equal(ui.body.relaySessionId, 'relay')
+    assert.equal(ui.body.relaySecurity.state, 'ready')
+
+    const first = await sendMessage(host.endpoint, '冷启动恢复后发送')
+    assert.equal(first.sessionId, 'relay')
+    assert.equal(host.prompts.length, 1)
+    assert.equal(host.prompts[0].content[0].text, '冷启动恢复后发送')
+    assert.equal(host.resolve.calls, 1, 'the recovered live Agent is reused on later sends')
+    await sendMessage(host.endpoint, '冷启动恢复后第二条')
+    assert.equal(host.prompts.length, 2)
+    assert.equal(host.resolve.calls, 1)
+    assert.equal(host.items.filter(item => item.sessionId === 'relay').length, 1)
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — a persisted relay session resumes through resolveAgent, installs the same security gate and sends')
+
+// A resolved Agent must still pass the same installation/verification gate.
+await withGateHome('dsh-remote-relay-cold-resolve-gated-', async () => {
+  let host
+  try {
+    host = await activateGateHost({
+      existingRelay: true,
+      coldStart: true,
+      agentOptions: { missing: ['restrict'], originalTools: ['cua_run_code'] },
+    })
+    assert.ok(host.statusError)
+    assert.equal(host.statusError.status, 503)
+    assert.equal(host.statusError.code, 'relay-security-unavailable')
+    assert.equal(host.statusError.message, SECURITY_ERROR_MESSAGE)
+    assert.ok(host.resolve.calls >= 1, 'the persisted session was resolved before installation was attempted')
+    assert.equal(host.prompts.length, 0)
+    assert.equal(host.state.root, null)
+    assert.equal(host.state.restrictions.length, 0)
+    assert.equal(host.state.guards.length, 0)
+    assert.equal(host.state.sections.length, 0)
+    assert.equal(host.state.relayTools.size, 0)
+    const ui = await invokeGateUi(host)
+    assert.equal(ui.body.relaySecurity.state, 'failed')
+    assert.equal(ui.body.relaySecurity.reason, 'restrict-missing')
+    await expectGateSendBlocked(host, '恢复出的 Agent 不满足门禁时不应发送')
+    assert.equal(host.prompts.length, 0)
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — a resolved Agent still fails closed when its security installation is incomplete')
+
+// resolveAgent failures are sanitized and never reach prompt.
+for (const mode of ['error', 'throw', 'invalid', 'missing']) {
+  await withGateHome(`dsh-remote-relay-cold-${mode}-`, async () => {
+    let host
+    try {
+      host = await activateGateHost({
+        existingRelay: true,
+        coldStart: true,
+        resolveAgent: mode,
+        resolveErrorText: 'RESOLVE-RAW-SECRET',
+      })
+      assert.ok(host.statusError)
+      assert.equal(host.statusError.status, 503)
+      assert.equal(host.statusError.code, 'relay-security-unavailable')
+      assert.equal(host.statusError.message, SECURITY_ERROR_MESSAGE)
+      assert.equal(host.statusError.message.includes('RESOLVE-RAW-SECRET'), false)
+      assert.equal(host.agent, null, 'a failed resolve must not publish a live Agent in the fixture')
+      assert.equal(host.prompts.length, 0)
+      const expectedReason = mode === 'missing' ? 'resolve-unavailable' : 'resolve-failed'
+      const ui = await invokeGateUi(host)
+      assert.equal(ui.body.relaySecurity.state, 'failed')
+      assert.equal(ui.body.relaySecurity.reason, expectedReason)
+      assert.equal(JSON.stringify(ui.body).includes('RESOLVE-RAW-SECRET'), false)
+      assert.equal(JSON.stringify(ui.body).includes(host.endpoint.token), false)
+      await expectGateSendBlocked(host, `resolve-${mode} 不应发送`)
+      assert.equal(host.prompts.length, 0)
+      assert.equal(host.state.root, null)
+      assert.equal(host.state.restrictions.length, 0)
+      assert.equal(host.state.guards.length, 0)
+      assert.equal(host.state.sections.length, 0)
+      assert.equal(host.state.relayTools.size, 0)
+    } finally {
+      if (host) await host.dispose()
+    }
+  })
+}
+console.log('OK — missing/throwing/error/invalid resolveAgent failures return stable 503 without prompting')
+
+// Concurrent requests share one recovery and wait for both resolution and the
+// security installation before any prompt.
+await withGateHome('dsh-remote-relay-cold-concurrent-', async () => {
+  let host
+  try {
+    host = await activateGateHost({
+      existingRelay: true,
+      coldStart: true,
+      resolveAgent: 'deferred',
+      readStatus: false,
+    })
+    await waitFor(() => typeof host.resolve.releaseResolve === 'function', 3000)
+    assert.equal(host.resolve.calls, 1, 'the boot ensure starts one recovery')
+    const ui = await invokeGateUi(host)
+    assert.equal(ui.body.relaySecurity.state, 'installing')
+    assert.equal(ui.body.relaySecurity.reason, 'resolving-agent')
+    const first = sendMessage(host.endpoint, '恢复并发 A')
+    const second = sendMessage(host.endpoint, '恢复并发 B')
+    await sleep(100)
+    assert.equal(host.prompts.length, 0, 'no message may be admitted before recovery and installation settle')
+    assert.equal(host.resolve.calls, 1, 'concurrent ensures do not start a second recovery')
+    host.resolve.releaseResolve()
+    const [one, two] = await Promise.all([first, second])
+    assert.equal(one.sessionId, 'relay')
+    assert.equal(two.sessionId, 'relay')
+    assert.equal(host.prompts.length, 2)
+    assert.deepEqual(host.prompts.map(prompt => prompt.content[0].text).sort(), ['恢复并发 A', '恢复并发 B'])
+    assert.equal(host.resolve.calls, 1, 'the recovered Agent is reused without another resolve')
+    assert.equal(host.items.filter(item => item.sessionId === 'relay').length, 1)
+    const ready = await invokeGateUi(host)
+    assert.equal(ready.body.relaySecurity.state, 'ready')
+  } finally {
+    if (host) await host.dispose()
+  }
+})
+console.log('OK — concurrent requests share one resolveAgent recovery and wait for installation')

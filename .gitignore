@@ -2,6 +2,7 @@ node_modules/
 .pnpm/
 .pnpm-store/
 *.tgz
+test-report.json
 
 dist/
 build/

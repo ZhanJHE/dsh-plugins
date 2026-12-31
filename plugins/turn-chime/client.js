@@ -1,6 +1,9 @@
 window.__ModuleLoader__.load({
   id: '@local/turn-chime',
   factory(require) {
+    const React = require('react');
+    const { useState, useSyncExternalStore } = React;
+    const h = React.createElement;
     // Tunables stay inside this subpackage; no shared Config is touched.
     const TURNS_PATH = '/dsh-turn-chime/turns'
     const ACTIVITY_DEBOUNCE_MS = 500
@@ -18,11 +21,15 @@ window.__ModuleLoader__.load({
       'notify.title': 'DeepSeek Harness',
       'notify.body': '本轮已完成',
       'notify.body.failure': '本轮执行失败',
+      'notice.denied': '桌面通知已被浏览器阻止。请在系统或站点通知设置中重新允许，然后重启 DSH。',
+      'notice.dismiss': '关闭提示',
     };
     const en = {
       'notify.title': 'DeepSeek Harness',
       'notify.body': 'The turn has finished.',
       'notify.body.failure': 'The turn failed.',
+      'notice.denied': 'Desktop notifications are blocked by the browser. Allow them in the system or site notification settings, then restart DSH.',
+      'notice.dismiss': 'Dismiss',
     };
 
     /**
@@ -124,6 +131,65 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function permissionState() {
+      try {
+        if (typeof Notification === 'undefined') return 'unavailable';
+        return Notification.permission || 'default';
+      } catch {
+        return 'unavailable';
+      }
+    }
+
+    function createPermissionStore() {
+      let snapshot = permissionState();
+      const listeners = new Set();
+      return {
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        getSnapshot() { return snapshot; },
+        refresh() {
+          const next = permissionState();
+          if (next === snapshot) return;
+          snapshot = next;
+          for (const listener of [...listeners]) listener();
+        },
+      };
+    }
+
+    function createNotice(translate, store) {
+      return function TurnChimeNotice() {
+        const permission = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+        const [dismissed, setDismissed] = useState(false);
+        if (permission !== 'denied' || dismissed) return null;
+        return h('div', {
+          role: 'status',
+          'aria-live': 'polite',
+          style: {
+            position: 'fixed', right: '16px', bottom: '16px', maxWidth: '420px', padding: '10px 12px',
+            display: 'flex', alignItems: 'center', gap: '10px', borderRadius: '8px',
+            border: '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,.16))',
+            background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, #25262a))',
+            color: 'var(--dsw-alias-label-primary, #e6e6e6)',
+            fontSize: '12px', lineHeight: '1.5',
+          },
+        }, [
+          h('span', { key: 'text' }, translate('notice.denied')),
+          h('button', {
+            key: 'dismiss',
+            type: 'button',
+            onClick: () => setDismissed(true),
+            style: {
+              border: '0', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', fontFamily: 'inherit',
+              background: 'var(--dsw-alias-bg-layer-1, rgba(255,255,255,.08))',
+              color: 'var(--dsw-alias-label-primary, #e6e6e6)', whiteSpace: 'nowrap',
+            },
+          }, translate('notice.dismiss')),
+        ]);
+      };
+    }
+
     /** Ask once, from a user gesture, so the browser accepts the prompt. */
     function requestPermission() {
       try {
@@ -131,6 +197,7 @@ window.__ModuleLoader__.load({
         if (Notification.permission !== 'default') return;
         const pending = Notification.requestPermission();
         if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+        return pending;
       } catch {
         /* Permission stays refused. */
       }
@@ -145,10 +212,16 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['locale', 'remote'],
+      inject: ['slots', 'locale', 'remote'],
       apply(ctx) {
         const translate = ctx.locale.bind('turn-chime');
         ctx.effect(() => ctx.locale.register('turn-chime', { zh, en }), 'turn-chime: dictionaries');
+        const permissionStore = createPermissionStore();
+        const Notice = createNotice(translate, permissionStore);
+        ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'turn-chime.notice',
+        }, Notice)), 'turn-chime: permission notice');
 
         const seen = new Set();
         const reported = new Set();
@@ -172,7 +245,11 @@ window.__ModuleLoader__.load({
           audioRef = state;
           const unlock = () => {
             unlockAudio(state);
-            requestPermission();
+            Promise.resolve(requestPermission()).then(
+              () => permissionStore.refresh(),
+              () => permissionStore.refresh(),
+            );
+            permissionStore.refresh();
             if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
               reportOnce('notification-denied', 'desktop notifications are blocked; enable them in system settings');
             }

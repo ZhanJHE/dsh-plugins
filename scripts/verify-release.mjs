@@ -3,10 +3,14 @@
  * Release metadata gate. Run after the release commit T is tagged and the
  * follow-up metadata commit M has written T's SHA into market/index.json.
  *
- * Checks for every market version entry:
- *   - the recorded commit exists and matches the tag `v<version>`
- *   - the package.json inside that commit declares the same version
- *   - the commit is reachable from HEAD
+ * Checks every active and yanked market entry:
+ *   - active/yanked lists are mutually exclusive
+ *   - versions are SemVer and source is the official pinned Git repository
+ *   - the recorded commit is a full 40-character SHA that exists and is reachable
+ *   - tag `v<version>` points at the recorded commit
+ *   - package.json inside that commit declares the same package name and version
+ *   - yanked entries include a non-empty reason
+ *   - the current package version appears in the market index
  *
  * Run: npm run verify:release
  */
@@ -14,59 +18,38 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { validateMarketMetadata } from './market-validation.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 const index = JSON.parse(readFileSync(resolve(root, 'market/index.json'), 'utf8'))
-const plugin = (index.plugins ?? []).find(item => item?.name === manifest.name)
-const failures = []
-const check = (ok, message) => { if (!ok) failures.push(message) }
 const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+const failures = validateMarketMetadata({ index, manifest, git, requireCurrent: true })
 
-check(plugin !== undefined, `market index has no entry for ${manifest.name}`)
-const versions = Array.isArray(plugin?.versions) ? plugin.versions : []
-const yanked = Array.isArray(plugin?.yanked) ? plugin.yanked : []
-check(plugin?.yanked === undefined || Array.isArray(plugin.yanked), 'market yanked list must be an array when present')
-const all = [
-  ...versions.map(item => ({ item, state: 'active' })),
-  ...yanked.map(item => ({ item, state: 'yanked' })),
-]
-check(versions.length > 0, 'market index lists no active versions')
-check(all.some(({ item }) => String(item?.version ?? '') === manifest.version),
-  `market index does not contain the current package version ${manifest.version}; publish T/tag and metadata commit M first`)
-const seen = new Set()
-for (const { item, state } of all) {
-  const version = String(item?.version ?? '')
-  const commit = item?.source?.commit
-  check(!seen.has(version), `market ${version}: version appears more than once across active and yanked lists`)
-  seen.add(version)
-  check(item?.source?.type === 'git' && item?.source?.url === 'https://github.com/ZhanJHE/dsh-plugins.git',
-    `market ${version}: source must be the official pinned Git repository`)
-  if (state === 'yanked') {
-    check(typeof item?.reason === 'string' && item.reason.trim() !== '', `market ${version}: yanked entry needs a reason`)
-  }
-  check(/^[a-f0-9]{40}$/u.test(commit ?? ''), `market ${version}: source.commit is not a full 40-character SHA`)
-  if (!/^[a-f0-9]{40}$/u.test(commit ?? '')) continue
-  let exists = true
-  try { git(['cat-file', '-e', `${commit}^{commit}`]) } catch { exists = false }
-  check(exists, `market ${version}: commit ${commit} does not exist`)
-  if (!exists) continue
-  try {
-    git(['merge-base', '--is-ancestor', commit, 'HEAD'])
-  } catch {
-    check(false, `market ${version}: commit ${commit} is not reachable from HEAD`)
-  }
-  try {
-    const tagged = git(['rev-parse', `v${version}^{commit}`])
-    check(tagged === commit, `market ${version}: tag v${version} points to ${tagged}, not ${commit}`)
-  } catch {
-    check(false, `market ${version}: tag v${version} does not exist (release commit T should be tagged before the metadata commit)`)
-  }
-  try {
-    const packaged = JSON.parse(git(['show', `${commit}:package.json`]))
-    check(packaged.version === version, `market ${version}: package.json at ${commit.slice(0, 12)} declares ${packaged.version}`)
-  } catch {
-    check(false, `market ${version}: cannot read package.json at ${commit}`)
+// Also require every committed subpackage manifest to name the same version as
+// the root package at the published commit. The git fixture tests cover the
+// per-commit package name/version checks themselves.
+for (const plugin of index.plugins ?? []) {
+  for (const item of [...(plugin.versions ?? []), ...(plugin.yanked ?? [])]) {
+    const commit = item?.source?.commit
+    if (!/^[0-9a-f]{40}$/u.test(commit ?? '')) continue
+    try {
+      const pluginsTree = git(['ls-tree', '--name-only', `${commit}:plugins`])
+      if (pluginsTree.trim() !== '') {
+        for (const dir of pluginsTree.split(/\r?\n/u).filter(Boolean)) {
+          try {
+            const sub = JSON.parse(git(['show', `${commit}:plugins/${dir}/package.json`]))
+            if (sub.version !== item.version) {
+              failures.push(`market ${plugin.name}@${item.version}: plugins/${dir}/package.json at ${commit.slice(0, 12)} declares ${sub.version}`)
+            }
+          } catch {
+            // Not every directory under plugins/ needs to be a subpackage manifest.
+          }
+        }
+      }
+    } catch {
+      // Existing commits may predate the plugins/ tree; the root manifest is still required.
+    }
   }
 }
 
@@ -74,6 +57,7 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL ${failure}`)
   process.exit(1)
 }
-const activeText = versions.map(item => item.version).join(', ')
-const yankedText = yanked.length === 0 ? 'none' : yanked.map(item => item.version).join(', ')
-console.log(`OK — market active [${activeText}] and yanked [${yankedText}] commit(s) match tag and package.json`)
+const plugin = (index.plugins ?? []).find(item => item?.name === manifest.name)
+const activeText = (plugin?.versions ?? []).map(item => item.version).join(', ')
+const yankedText = (plugin?.yanked ?? []).length === 0 ? 'none' : plugin.yanked.map(item => item.version).join(', ')
+console.log(`OK — market active [${activeText}] and yanked [${yankedText}] metadata matches tags, package names and package versions`)

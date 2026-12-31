@@ -29,7 +29,7 @@ const required = [
 ]
 for (const file of required) check(files.includes(file), `packed files include ${file}`)
 
-const prefixes = ['locale/', 'docs/', 'bin/', 'lib/', 'plugins/', 'presets/', 'skills/', 'shared/', 'architecture/', 'audit/', 'test/', '开发文档/', 'scripts/']
+const prefixes = ['locale/', 'docs/', 'plugins/', 'presets/', 'skills/', 'shared/', 'architecture/', 'audit/', 'test/', '开发文档/', 'scripts/']
 for (const prefix of prefixes) {
   check(files.some(file => file.startsWith(prefix)), `packed files include ${prefix}`)
 }
@@ -39,48 +39,37 @@ check(files.some(file => entryPath(file, 'docs/DETAIL.md')), 'packed files inclu
 check(files.some(file => entryPath(file, 'docs/DETAIL.zh.md')), 'packed files include docs/DETAIL.zh.md')
 check(files.some(file => entryPath(file, 'docs/preview.svg')), 'packed files include docs/preview.svg')
 for (const file of [
-  'bin/agent-bus.mjs',
-  'bin/agent-bus.cmd',
-  'bin/agent-bus',
-  'lib/agent-bus/cli.mjs',
-  'lib/agent-bus/client.mjs',
-  'lib/agent-bus/broker.mjs',
-  'lib/agent-bus/common.mjs',
-  'lib/agent-bus/host.mjs',
   'shared/terminal-text.js',
   'shared/file-store.js',
+  'shared/timers.js',
   'shared/skill-overrides.js',
-  'docs/AGENT-BUS.md',
-  'test/agent-bus.mjs',
-  'test/agent-bus-host.mjs',
+  'test/compat.mjs',
+  'test/verify-runtime.mjs',
+  'test/verify-gates.mjs',
+  'test/doc-counts.mjs',
+  'test/test-runner.mjs',
+  'test/boundary-inputs.mjs',
   'test/http.mjs',
+  'scripts/verify-common.mjs',
+  'scripts/doc-counts.mjs',
+  'scripts/sync-doc-counts.mjs',
+  'scripts/test-manifest.mjs',
+  'scripts/run-tests.mjs',
   'scripts/verify-runtime.mjs',
   'scripts/verify-browser.mjs',
-  'scripts/export-legacy-memory.mjs',
   'scripts/verify-release.mjs',
-  'plugins/terminal-cli/index.js',
-  'plugins/terminal-cli/host.js',
-  'plugins/terminal-cli/leases.js',
-  'plugins/terminal-cli/cli.mjs',
-  'plugins/terminal-cli/cli-lib.js',
-  'plugins/terminal-cli/options.js',
-  'plugins/terminal-cli/render.js',
-  'plugins/terminal-cli/tui.js',
-  'plugins/terminal-cli/exec-events.js',
-  'plugins/terminal-cli/README.md',
-  'plugins/terminal-cli/test/leases.mjs',
-  'plugins/terminal-cli/test/host.mjs',
-  'plugins/terminal-cli/test/cli.mjs',
-  'plugins/agent-memory/index.js',
-  'plugins/agent-memory/store.js',
-  'plugins/agent-memory/model.js',
-  'plugins/agent-memory/prompt.js',
-  'plugins/agent-memory/scope.js',
-  'plugins/agent-memory/legacy.js',
+  'scripts/market-validation.mjs',
+  'scripts/version-policy.mjs',
+  'docs/REAL-HOST-CI.md',
   'plugins/remote-relay/store.js',
   'plugins/token-usage/scanner.js',
   'plugins/token-usage/revision.js',
-  'plugins/ck-control/update-state.js',
+  'plugins/token-usage/test/windows.mjs',
+  'plugins/token-usage/test/migration.mjs',
+  'plugins/token-usage/test/client-clock.mjs',
+  'plugins/token-usage/test/timers.mjs',
+  'plugins/remote-relay/test/client.mjs',
+  'plugins/btw/README.md',
   'plugins/skill-pack/README.md',
 ]) {
   check(files.includes(file), `packed files include ${file}`)
