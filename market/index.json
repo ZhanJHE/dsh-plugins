@@ -16,8 +16,8 @@
         "zh": "ZhanJH的插件包"
       },
       "description": {
-        "en": "Plugin suite for DeepSeek Harness: 8 DSH features (8 independently switchable) plus 3 Agent presets: Researcher, Writer, and Wisher. Includes the /btw side-conversation command, chimes, quick prompts, token usage, a repository skill pack, PowerShell inventory, session summaries and remote relay; the official DSH Plugins page handles feature switches and package management. Researcher emphasizes plan-first work and full-text evidence; Writer adapts drafting and revision to the document type; Wisher turns an unclear idea into a reviewable wish card without executing the task.",
-        "zh": "面向 DeepSeek Harness 的插件合集：8 项 DSH 功能（8 项可独立开关），另含 3 项 Agent 预设：研究员、文档写作与许愿者。包含 /btw 旁支对话、提示音、快捷提示词、Token 用量、技能包、PowerShell 环境清单、会话摘要与远程中转；插件开关和包管理由 DSH 官方 Plugins 页负责。研究员强调先计划后执行与全文证据；文档写作按文体约束起草和改写；许愿者把模糊想法谈成可验收的愿望单。"
+        "en": "Plugin suite for DeepSeek Harness: 11 DSH features (11 independently switchable) plus 3 Agent presets: Researcher, Writer, and Wisher. Includes the /btw side-conversation command, chimes, quick prompts, token usage, a repository skill pack, PowerShell inventory, session summaries, remote relay, project and memory, follow-up suggestions, and generative UI; the official DSH Plugins page handles feature switches and package management. Open this bundle in Plugins for an overview preview and a Settings page for Project & Memory global extraction, auto-save, reference, index and budget controls; feature switches stay in the Components list. Researcher emphasizes plan-first work and full-text evidence; Writer adapts drafting and revision to the document type; Wisher turns an unclear idea into a reviewable wish card without executing the task.",
+        "zh": "面向 DeepSeek Harness 的插件合集：11 项 DSH 功能（11 项可独立开关），另含 3 项 Agent 预设：研究员、文档写作与许愿者。包含 /btw 旁支对话、提示音、快捷提示词、Token 用量、技能包、PowerShell 环境清单、会话摘要、远程中转、项目与记忆、后续提问推荐与生成式界面；插件开关和包管理由 DSH 官方 Plugins 页负责。在 Plugins 页打开本包后，概述页展示功能预览，设置页可调整项目与记忆的全局自动提取、自动保存、引用、索引与预算，各功能开关在组件列表逐项控制。研究员强调先计划后执行与全文证据；文档写作按文体约束起草和改写；许愿者把模糊想法谈成可验收的愿望单。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJDSyBwbHVnaW4gc3VpdGUiPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJiZyIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiMxYjJhNGEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMGQxNDI2Ii8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHJ4PSIxNCIgZmlsbD0idXJsKCNiZykiIHN0cm9rZT0iIzRmN2NmZiIgc3Ryb2tlLXdpZHRoPSIyIi8+CiAgPHBhdGggZD0iTTQzIDIwYTE1IDE1IDAgMSAwIDAgMjQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI2IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzQgMjV2MTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzdlZTBjMCIgc3Ryb2tlLXdpZHRoPSI2IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSI0NyIgY3k9IjQ0IiByPSI0IiBmaWxsPSIjZmZjZTZiIi8+Cjwvc3ZnPgo=",
       "author": "ZhanJH",
@@ -59,6 +59,19 @@
             "type": "git",
             "url": "https://github.com/ZhanJHE/dsh-plugins.git",
             "commit": "20cc52ef2475bd4e11dc5718f19bebe47604a0c9"
+          },
+          "engines": {
+            "dsh": "0.3.0-rc.4"
+          },
+          "recommendedDsh": "0.3.0-rc.4"
+        },
+        {
+          "version": "0.10.0",
+          "publishTimestamp": 1798786753,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/ZhanJHE/dsh-plugins.git",
+            "commit": "68ea0313eeee9a57b700341ed35cc4ca037317da"
           },
           "engines": {
             "dsh": "0.3.0-rc.4"
