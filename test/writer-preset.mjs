@@ -112,7 +112,7 @@ check(skillFilesystem.includes("resolve('@deepseek-ai/dsh-agent-preset/package.j
 check(!patch.replace(block, '').includes('writer-guide'), 'writer skill is absent from every other preset block')
 
 const skill = read(preset.skillFile)
-check(skill.startsWith('---\n'), 'entry skill has frontmatter')
+check(/^---\r?\n/u.test(skill), 'entry skill has frontmatter')
 check(/^name:\s*writer-guide\s*$/mu.test(skill), 'entry skill name is writer-guide')
 check(/^description:\s*.+$/mu.test(skill), 'entry skill has a description')
 check(/^whenToUse:\s*.+$/mu.test(skill), 'entry skill has a whenToUse')

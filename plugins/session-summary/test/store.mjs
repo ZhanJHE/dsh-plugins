@@ -164,6 +164,9 @@ const first = await store.writeHandoff('session/one', '# first\n')
 check(existsSync(first), 'handoff file is created')
 check(readFileSync(first, 'utf8') === '# first\n', 'handoff content is exact')
 check(first === handoffFile('session/one', handoffDir), 'returned handoff path is deterministic')
+if (process.platform !== 'win32') {
+  check((statSync(first).mode & 0o777) === 0o600, 'handoff file mode is 0600')
+}
 const second = await store.writeHandoff('session/one', '# second\n')
 check(first === second && readFileSync(second, 'utf8') === '# second\n', 'same session handoff is replaced atomically')
 check(readdirSync(handoffDir).filter(name => name.endsWith('.tmp')).length === 0, 'no handoff temp files remain')
@@ -180,7 +183,6 @@ check(cleared.removedRecords === 1 && cleared.removedFiles === 2, 'clearAll remo
 
 if (process.platform !== 'win32') {
   check((statSync(cacheFile).mode & 0o777) === 0o600, 'cache file mode is 0600')
-  check((statSync(first).mode & 0o777) === 0o600, 'handoff file mode is 0600')
 }
 
 // ---------------------------------------------------------------------------

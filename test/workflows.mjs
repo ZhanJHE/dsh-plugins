@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
-const read = file => readFileSync(join(root, file), 'utf8')
+const read = file => readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n')
 
 const ci = read('.github/workflows/ci.yml')
 check(ci.includes('npm run static'), 'ordinary CI runs lint, typecheck and docs check')

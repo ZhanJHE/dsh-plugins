@@ -62,7 +62,7 @@ check(presetBlock.includes("disabled: !!js process.platform !== 'win32'"),
   'preset enables pwsh off Windows')
 
 const skill = read(preset.skillFile)
-check(skill.startsWith('---\n'), 'entry skill has frontmatter')
+check(/^---\r?\n/u.test(skill), 'entry skill has frontmatter')
 check(/^name:\s*researcher-guide\s*$/mu.test(skill), 'entry skill name is researcher-guide')
 check(/^description:\s*.+$/mu.test(skill), 'entry skill has a description')
 check(skill.includes('## 1. 已有研究技能库'), 'entry skill indexes the research skill library')
