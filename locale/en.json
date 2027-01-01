@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "ZhanJH plugin suite",
-    "description": "Plugin suite for DeepSeek Harness: 8 DSH features (8 independently switchable) plus 3 Agent presets: Researcher, Writer, and Wisher. Includes the /btw side-conversation command, chimes, quick prompts, token usage, a repository skill pack, PowerShell inventory, session summaries and remote relay; the official DSH Plugins page handles feature switches and package management. Researcher emphasizes plan-first work and full-text evidence; Writer adapts drafting and revision to the document type; Wisher turns an unclear idea into a reviewable wish card without executing the task.",
+    "description": "Plugin suite for DeepSeek Harness: 11 DSH features (11 independently switchable) plus 3 Agent presets: Researcher, Writer, and Wisher. Includes the /btw side-conversation command, chimes, quick prompts, token usage, a repository skill pack, PowerShell inventory, session summaries, remote relay, project and memory, follow-up suggestions, and generative UI; the official DSH Plugins page handles feature switches and package management. Open this bundle in Plugins for an overview preview and a Settings page for Project & Memory global extraction, auto-save, reference, index and budget controls; feature switches stay in the Components list. Researcher emphasizes plan-first work and full-text evidence; Writer adapts drafting and revision to the document type; Wisher turns an unclear idea into a reviewable wish card without executing the task.",
     "detail": "docs/DETAIL.md"
   }
 }

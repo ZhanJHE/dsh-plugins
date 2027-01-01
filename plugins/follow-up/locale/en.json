@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Follow-up Suggestions",
+    "description": "After a normal answer, generates a few likely follow-up questions with the current model and lets you insert one into the composer; records extra token cost separately."
+  }
+}

@@ -23,10 +23,13 @@ export const DSH_VERSION_AT_CREATION = RECOMMENDED_DSH_VERSION
 /** Client slot ids contributed to or consumed by this suite. */
 export const SLOTS = Object.freeze({
   composerDock: 'conversation.composer.dock',
+  turnTail: 'conversation.chat.turnTail',
   shellOverlay: 'shell.overlay',
   shellBottom: 'shell.bottom',
   main: 'main',
   sidebarPanelList: 'sidebar.panellist',
+  bundleConfig: 'plugins.bundle.config',
+  rowConfig: 'plugins.row.config',
   pluginsAddActions: 'plugins.add.actions',
 })
 
@@ -102,4 +105,7 @@ export const TOUCHPOINTS = Object.freeze([
   { plugin: 'preset-researcher', surfaces: ['@deepseek-ai/dsh-agent-preset declaration', 'standard preset plugin list', 'skill-filesystem customSkillDirs', 'package self-reference for preset skill path', 'AGENTS.md 64KB instruction budget'] },
   { plugin: 'preset-writer', surfaces: ['@deepseek-ai/dsh-agent-preset declaration', 'standard preset plugin list and config', 'skill-filesystem customSkillDirs with built-in and writer roots', 'package self-reference for preset skill path', 'AGENTS.md 64KB instruction budget'] },
   { plugin: 'preset-wisher', surfaces: ['@deepseek-ai/dsh-agent-preset declaration', 'read-only tool-fs switches', 'tool-fs-search and tool-ask-user composition', 'basic compaction without result pruning', 'persona tool and confirmation guardrails'] },
+  { plugin: 'project-memory', surfaces: ['workspaceRegistry.resolveBySession mapping', 'workspace text indexing and bounded retrieval', 'session/event completed-turn extraction', 'agent/pre-step project context retrieval', 'llm.prepareCall current-session model extraction', 'systemPrompt.section project-memory:context', 'secure route /project-memory/api', 'sidebar.panellist and main slots', 'project-memory.json local store and candidate review', 'plugins.bundle.config and plugins.row.config plugin-manager slots', '@deepseek-ai/dsh-client-ui-plugin-manager Client dependency'] },
+  { plugin: 'follow-up', surfaces: ['session/event completed-turn and session/disposed listeners', 'session.requestHeader().config current model', 'agentDefaultModel.currentSelection() default fallback', 'llm.prepareCall and stream usage/finish.reason for follow-up call', 'secure route /follow-up/api', 'conversation.chat.turnTail slot', 'InputActions.setDraft and useInput draft', 'follow-up-suggestions.json local ledger'] },
+  { plugin: 'generative-ui', surfaces: ['session/event completed-turn and session/disposed listeners', 'session.requestHeader().config current model', 'agentDefaultModel.currentSelection() default fallback', 'llm.prepareCall and stream usage/finish.reason for genui call', 'genui/v1 allowlist validation', 'secure route /generative-ui/api', 'conversation.chat.turnTail slot', 'fixed React component renderer and local component state', 'generative-ui.json local ledger'] },
 ])

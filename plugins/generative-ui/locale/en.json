@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Generative UI",
+    "description": "After an answer, asks the current model for a bounded genui/v1 description and safely renders cards, charts, tables and interactive controls below the turn; preserves plain text on failure."
+  }
+}

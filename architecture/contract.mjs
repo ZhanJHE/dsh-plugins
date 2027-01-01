@@ -9,7 +9,7 @@
  * entry in the same change: audit/run.mjs checks CONTRACT_CHANGELOG_MARKER.
  */
 
-export const CONTRACT_VERSION = 39
+export const CONTRACT_VERSION = 42
 
 /** Must be updated with a CHANGELOG line when CONTRACT_VERSION changes. */
 export const CONTRACT_CHANGELOG_MARKER = '架构契约'
@@ -200,7 +200,8 @@ export const PRESETS = Object.freeze([
  * declares dsh.client plus ./client; `togglable` marks the features exposed as
  * switches in the DSH Plugins page. The 0.9.0 candidate removed the old
  * side-panel control (ck-control), session-export, opening-injections,
- * agent-memory, skills-manager, terminal-cli and agent-bus.
+ * agent-memory, skills-manager, terminal-cli and agent-bus. 0.10.0 adds
+ * project-memory, follow-up and generative-ui.
  * `surfaces` is the DSH-version-sensitive surface list, mirrored into
  * shared/catalog.js TOUCHPOINTS and 开发文档/升级检查表.md.
  */
@@ -258,6 +259,33 @@ export const SUBPACKAGES = Object.freeze([
       'legacy sessionController.fork origin side fallback', 'sessionController.prompt',
       'Client command/executed local event', 'sidebarRight.openResource / subagentchat root-Session chat tab',
       'sidechat:policy and sideConversations projection'],
+  },
+  {
+    id: 'project-memory', rowId: 'project-memory', dir: 'project-memory', client: true, togglable: true,
+    surfaces: ['workspaceRegistry.resolveBySession workspace-to-project mapping',
+      'workspace text indexing and bounded retrieval', 'session/event completed-turn extraction',
+      'agent/pre-step project context retrieval', 'llm.prepareCall current-session model extraction',
+      'systemPrompt.section project-memory:context', 'secure route /project-memory/api',
+      'sidebar.panellist and main slots', 'project-memory.json local store and candidate review',
+      'plugins.bundle.config and plugins.row.config plugin-manager slots',
+      '@deepseek-ai/dsh-client-ui-plugin-manager Client dependency'],
+  },
+  {
+    id: 'follow-up', rowId: 'follow-up', dir: 'follow-up', client: true, togglable: true,
+    surfaces: ['session/event completed-turn and session/disposed listeners',
+      'session.requestHeader().config current model', 'agentDefaultModel.currentSelection() default fallback',
+      'llm.prepareCall and stream usage/finish.reason for follow-up call',
+      'secure route /follow-up/api', 'conversation.chat.turnTail slot',
+      'InputActions.setDraft and useInput draft', 'follow-up-suggestions.json local ledger'],
+  },
+  {
+    id: 'generative-ui', rowId: 'generative-ui', dir: 'generative-ui', client: true, togglable: true,
+    surfaces: ['session/event completed-turn and session/disposed listeners',
+      'session.requestHeader().config current model', 'agentDefaultModel.currentSelection() default fallback',
+      'llm.prepareCall and stream usage/finish.reason for genui call',
+      'genui/v1 allowlist validation', 'secure route /generative-ui/api',
+      'conversation.chat.turnTail slot', 'fixed React component renderer and local component state',
+      'generative-ui.json local ledger'],
   },
 ])
 

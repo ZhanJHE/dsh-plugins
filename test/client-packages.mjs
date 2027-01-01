@@ -25,6 +25,12 @@ const requiredDeps = [
   '@deepseek-ai/dsh-client-ui-layout',
   '@deepseek-ai/dsh-client-ui-sidebar',
 ]
+const turnTailDeps = ['@deepseek-ai/dsh-client-ui-chat']
+const requiredDepsByDir = {
+  'follow-up': turnTailDeps,
+  'generative-ui': turnTailDeps,
+  'project-memory': ['@deepseek-ai/dsh-client-ui-plugin-manager'],
+}
 const previousWindow = globalThis.window
 
 try {
@@ -47,7 +53,7 @@ try {
     check(manifest.exports?.['./client'] === './client.js', `${dir} exports ./client`)
     check(manifest.dsh?.client?.platform === 'web', `${dir} declares a web dsh.client`)
     check(manifest.dsh?.client?.immediately === true, `${dir} dsh.client is stage-one prefetch`)
-    for (const dep of requiredDeps) {
+    for (const dep of [...requiredDeps, ...(requiredDepsByDir[entry.dir] ?? [])]) {
       check(manifest.dsh?.client?.inject?.includes(dep), `${dir} dsh.client.inject includes ${dep}`)
     }
     const source = readFileSync(join(root, dir, 'client.js'), 'utf8')
@@ -86,7 +92,7 @@ try {
   check(rootManifest.exports?.['./client'] === undefined, 'root bundle no longer exports ./client')
   check(!rootManifest.files?.includes('client.js'), 'root package files omit the retired merged client.js')
   check(existsSync(join(root, 'client.js')) === false, 'root merged client.js is removed')
-  check(CLIENT_SUBPACKAGES.length === 6, `expected 6 client subpackages, got ${CLIENT_SUBPACKAGES.length}`)
+  check(CLIENT_SUBPACKAGES.length === 9, `expected 9 client subpackages, got ${CLIENT_SUBPACKAGES.length}`)
 } finally {
   globalThis.window = previousWindow
 }

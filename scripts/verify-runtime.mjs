@@ -292,6 +292,40 @@ async function main() {
 
             const noCookie = await fetch(new URL('/ck-suite/remote-relay?status=1', launch.origin), { headers: { accept: 'application/json' } })
             check(noCookie.status === 401 || noCookie.status === 403, `unauthenticated /ck-suite/remote-relay answered ${noCookie.status}`)
+
+            // Project + Memory must answer its authenticated API, return the
+            // normalized settings/project shape and reject missing credentials.
+            const projectMemory = await fetch(new URL('/project-memory/api', launch.origin), {
+              headers: { accept: 'application/json', cookie },
+            })
+            const projectMemoryBody = await projectMemory.json().catch(() => null)
+            check(projectMemory.status === 200 && projectMemoryBody?.ok === true
+              && typeof projectMemoryBody?.settings?.autoSaveProject === 'boolean'
+              && Array.isArray(projectMemoryBody?.projects)
+              && Array.isArray(projectMemoryBody?.memories),
+              `authenticated /project-memory/api did not return the project-memory snapshot: ${projectMemory.status}`)
+            const projectMemoryNoCookie = await fetch(new URL('/project-memory/api', launch.origin), {
+              headers: { accept: 'application/json' },
+            })
+            check(projectMemoryNoCookie.status === 401 || projectMemoryNoCookie.status === 403,
+              `unauthenticated /project-memory/api answered ${projectMemoryNoCookie.status}`)
+
+            // Both new turn-tail features expose their own authenticated ledgers.
+            for (const path of ['/follow-up/api', '/generative-ui/api']) {
+              const ledger = await fetch(new URL(path, launch.origin), {
+                headers: { accept: 'application/json', cookie },
+              })
+              const ledgerBody = await ledger.json().catch(() => null)
+              check(ledger.status === 200 && ledgerBody?.ok === true
+                && typeof ledgerBody?.usage?.totalTokens === 'number'
+                && ledgerBody?.record === null,
+                `authenticated ${path} did not return the auxiliary token ledger: ${ledger.status}`)
+              const anonymous = await fetch(new URL(path, launch.origin), {
+                headers: { accept: 'application/json' },
+              })
+              check(anonymous.status === 401 || anonymous.status === 403,
+                `unauthenticated ${path} answered ${anonymous.status}`)
+            }
           }
         } catch (error) {
           failures.push(`authenticated Web route check failed: ${error.message}`)
@@ -321,7 +355,7 @@ async function main() {
     for (const failure of failures) console.error(`FAIL ${failure}`)
     return 1
   }
-  console.log(`OK — scratch Web Host activated and confirmed active ${SUBPACKAGES.length} feature rows plus ${PRESETS.map(preset => preset.id).join(', ')}; ${CLIENT_SUBPACKAGES.length} independent Client packages; authenticated Web, token-usage and relay routes answered`)
+  console.log(`OK — scratch Web Host activated and confirmed active ${SUBPACKAGES.length} feature rows plus ${PRESETS.map(preset => preset.id).join(', ')}; ${CLIENT_SUBPACKAGES.length} independent Client packages; authenticated Web, token-usage, relay, project-memory, follow-up and generative-ui routes answered`)
   return 0
 }
 

@@ -36,6 +36,47 @@ const check = (ok, message) => { if (!ok) failures.push(message) }
 const sleep = ms => new Promise(done => setTimeout(done, ms))
 const ACTIVATION_WARNING = /did not activate|pending\s*\(waiting for services?|waiting for services?:|is waiting for activation|\bis pending\b.*(?:service|inject|activation)/iu
 
+/**
+ * DSH's scratch profile can show the preview notice followed by a sign-in
+ * dialog. Both block pointer events for a short, variable amount of time, so
+ * dismiss whichever dialog is visible until none remains.
+ */
+async function dismissOverlays(page) {
+  const deadline = Date.now() + 12000
+  while (Date.now() < deadline) {
+    const dialogs = page.locator('[role="dialog"]:visible')
+    const count = await dialogs.count().catch(() => 0)
+    if (count === 0) return true
+    let handled = false
+    for (let index = 0; index < count; index += 1) {
+      const dialog = dialogs.nth(index)
+      const text = await dialog.innerText().catch(() => '')
+      if (/预览版说明|Preview/iu.test(text)) {
+        const button = dialog.getByRole('button', { name: /^(继续|Continue)$/u }).first()
+        if (await button.isVisible().catch(() => false) && await button.isEnabled().catch(() => false)) {
+          await button.click()
+          handled = true
+          break
+        }
+      }
+      const closed = await dialog.evaluate(element => {
+        const button = [...element.querySelectorAll('button[aria-label]')]
+          .find(item => /^(关闭|Close)$/u.test(item.getAttribute('aria-label') ?? '') && item.getClientRects().length > 0)
+        if (!button) return false
+        button.click()
+        return true
+      }).catch(() => false)
+      if (closed) {
+        handled = true
+        break
+      }
+    }
+    if (!handled) await page.keyboard.press('Escape')
+    await page.waitForTimeout(500)
+  }
+  return (await page.locator('[role="dialog"]:visible').count().catch(() => 0)) === 0
+}
+
 function runCli(args, timeout = 180_000) {
   return spawnSync(nodeExe, [cliBin, ...args], {
     cwd: repo, encoding: 'utf8', timeout, windowsHide: true, env,
@@ -118,22 +159,9 @@ try {
       check(text.trim() !== '', 'the authenticated Web UI rendered an empty body')
       check(relayEntryVisible, 'sidebar/UI does not expose the remote-relay entry (远程中转 / Remote relay)')
 
-      // Dismiss the preview notice if this DSH build shows it, then open the
-      // remote-relay entry and verify the read-only mirror panel renders.
-      await page.evaluate(() => {
-        const button = [...document.querySelectorAll('button')]
-          .find(item => /^(继续|Continue)$/u.test(item.textContent.trim()) && item.getClientRects().length > 0)
-        if (button) button.click()
-      })
-      await page.waitForTimeout(400)
-      // The scratch profile has no login, so DSH follows the preview notice
-      // with its sign-in dialog. Close it to reach the app's plugin surfaces.
-      await page.evaluate(() => {
-        const button = [...document.querySelectorAll('[role="dialog"] button[aria-label]')]
-          .find(item => /^(关闭|Close)$/u.test(item.getAttribute('aria-label') ?? ''))
-        if (button) button.click()
-      })
-      await page.waitForTimeout(400)
+      // Dismiss the preview notice and the scratch profile's sign-in dialog
+      // before opening the suite entries and their panels.
+      check(await dismissOverlays(page), 'preview/sign-in overlays blocked the Web UI')
 
       const relayButton = page.locator('button').filter({ hasText: /远程中转|Remote relay/u }).first()
       check(await relayButton.isVisible().catch(() => false), 'remote-relay sidebar button is clickable')
@@ -157,6 +185,86 @@ try {
         const tokenPanelText = await page.locator('body').innerText().catch(() => '')
         if (process.env.DSH_BROWSER_DEBUG === '1') console.log('TOKEN_PANEL_TEXT ' + tokenPanelText.replace(/\s+/gu, ' ').slice(0, 1600))
         check(/模型排行|By model/u.test(tokenPanelText), 'token-usage main panel renders its model ranking')
+      }
+
+      // Open the project-memory main panel and verify the real Client render
+      // path, including its settings/project tabs and auto-saved visibility.
+      const projectButton = page.locator('button').filter({ hasText: /^(项目与记忆|Project & Memory)$/u }).first()
+      check(await projectButton.isVisible().catch(() => false), 'project-memory sidebar button is visible')
+      if (await projectButton.isVisible().catch(() => false)) {
+        await projectButton.click()
+        await page.waitForTimeout(1200)
+        const projectPanelText = await page.locator('body').innerText().catch(() => '')
+        if (process.env.DSH_BROWSER_DEBUG === '1') console.log('PROJECT_MEMORY_PANEL_TEXT ' + projectPanelText.replace(/\s+/gu, ' ').slice(0, 2200))
+        check(/按工作区自动推导项目/u.test(projectPanelText)
+          && /全部自动保存/u.test(projectPanelText),
+          'project-memory panel opens and renders its workspace-derived project view')
+        check(/记忆/u.test(projectPanelText) && /待确认/u.test(projectPanelText)
+          && /项目设置/u.test(projectPanelText) && /内容索引/u.test(projectPanelText)
+          && /活动/u.test(projectPanelText) && /设置/u.test(projectPanelText),
+          'project-memory panel exposes its six tabs')
+      }
+
+      // Open DSH's own Plugins page and verify the bundle overview and the
+      // project-memory global settings page contributed through the
+      // plugin-manager bundle/row configuration slots.
+      const pluginsEntry = page.locator('button').filter({ hasText: /^(插件|Plugins)$/u }).first()
+      check(await pluginsEntry.isVisible().catch(() => false), 'Plugins page entry is visible')
+      if (await pluginsEntry.isVisible().catch(() => false)) {
+        await pluginsEntry.click()
+        await page.waitForTimeout(1200)
+        const pluginsPageText = await page.locator('body').innerText().catch(() => '')
+        if (process.env.DSH_BROWSER_DEBUG === '1') {
+          console.log('PLUGINS_PAGE_TEXT ' + pluginsPageText.replace(/\s+/gu, ' ').slice(0, 3500))
+          console.log('PLUGINS_PAGE_BUTTONS ' + JSON.stringify(await page.locator('button:visible').allTextContents()))
+          console.log('PLUGINS_PAGE_TABS ' + JSON.stringify(await page.locator('[role="tab"]:visible').allTextContents()))
+        }
+        check(/已安装|Installed/u.test(pluginsPageText) && /ZhanJH(?:的插件包| plugin suite)/u.test(pluginsPageText),
+          'Plugins page lists the installed ZhanJH bundle')
+        const bundleEntry = page.locator('button, [role="button"], [role="option"], a, [tabindex="0"]')
+          .filter({ hasText: /ZhanJH(?:的插件包| plugin suite)/u }).first()
+        check(await bundleEntry.isVisible().catch(() => false), 'installed ZhanJH bundle entry is clickable')
+        if (await bundleEntry.isVisible().catch(() => false)) {
+          await bundleEntry.click()
+          await page.waitForTimeout(1500)
+          const detailText = await page.locator('body').innerText().catch(() => '')
+          if (process.env.DSH_BROWSER_DEBUG === '1') {
+            console.log('PLUGINS_DETAIL_TEXT ' + detailText.replace(/\s+/gu, ' ').slice(0, 3500))
+            console.log('PLUGINS_DETAIL_TABS ' + JSON.stringify(await page.locator('[role="tab"]:visible').allTextContents()))
+          }
+          check(/项目与记忆全局设置|Project & Memory global settings/u.test(detailText),
+            'bundle Settings tab renders the project-memory global settings form')
+          check(/自动提取|Auto-extract/u.test(detailText) && /项目内自动保存|auto-save/u.test(detailText),
+            'bundle settings form exposes extraction and auto-save controls')
+          const settingsSave = await page.locator('[data-suite-settings-save]').first().isVisible().catch(() => false)
+          check(settingsSave, 'bundle settings form renders its save control')
+          if (settingsSave) {
+            await page.locator('[data-suite-settings-save]').first().click()
+            await page.waitForTimeout(1200)
+            const savedText = await page.locator('body').innerText().catch(() => '')
+            check(/插件设置已保存|Plugin settings saved/u.test(savedText),
+              'bundle settings save writes through the project-memory API')
+          }
+          const overviewTab = page.locator('[role="tab"]:visible')
+            .filter({ hasText: /^(概述|Overview)$/u }).first()
+          if (await overviewTab.isVisible().catch(() => false)) {
+            await overviewTab.click()
+            await page.waitForTimeout(1200)
+            const overviewText = await page.locator('body').innerText().catch(() => '')
+            if (process.env.DSH_BROWSER_DEBUG === '1') {
+              console.log('PLUGINS_OVERVIEW_TEXT ' + overviewText.replace(/\s+/gu, ' ').slice(0, 2500))
+            }
+            const previewImage = await page.evaluate(() => [...document.querySelectorAll('img')]
+              .some(image => /ZhanJH.*(?:设置界面预览|settings preview)/u.test(image.getAttribute('alt') || '')))
+            check(previewImage, 'bundle Overview tab loads the localized preview image')
+          } else {
+            // DSH 0.3 renders the bundle detail as a single page without the
+            // unified Settings/Overview tabs; its title + description remain
+            // the overview text and the contributed settings form stays inline.
+            check(/面向 DeepSeek Harness|Plugin suite for DeepSeek Harness/u.test(detailText),
+              'older Plugins detail shows the bundle overview description')
+          }
+        }
       }
 
       // A live authenticated Browser fetch proves the token Host actually
@@ -191,6 +299,38 @@ try {
       }).catch(error => ({ status: 0, ok: false, failure: String(error?.message || error) }))
       check(relayStatus.status === 200 && relayStatus.ok === true,
         `authenticated /ck-suite/remote-relay?status=1 answered HTTP ${relayStatus.status}`)
+      const projectStatus = await page.evaluate(async () => {
+        const response = await fetch('/project-memory/api', {
+          credentials: 'same-origin',
+          headers: { accept: 'application/json' },
+        })
+        let body = null
+        try { body = await response.json() } catch { /* not JSON */ }
+        return {
+          status: response.status,
+          ok: body !== null && typeof body === 'object' && body.ok === true
+            && Array.isArray(body.projects) && Array.isArray(body.memories),
+        }
+      }).catch(error => ({ status: 0, ok: false, failure: String(error?.message || error) }))
+      check(projectStatus.status === 200 && projectStatus.ok === true,
+        `authenticated /project-memory/api answered HTTP ${projectStatus.status}`)
+      for (const path of ['/follow-up/api', '/generative-ui/api']) {
+        const ledgerStatus = await page.evaluate(async target => {
+          const response = await fetch(target, {
+            credentials: 'same-origin',
+            headers: { accept: 'application/json' },
+          })
+          let body = null
+          try { body = await response.json() } catch { /* not JSON */ }
+          return {
+            status: response.status,
+            ok: body !== null && typeof body === 'object' && body.ok === true
+              && typeof body.usage?.totalTokens === 'number' && body.record === null,
+          }
+        }, path).catch(error => ({ status: 0, ok: false, failure: String(error?.message || error) }))
+        check(ledgerStatus.status === 200 && ledgerStatus.ok === true,
+          `authenticated ${path} answered HTTP ${ledgerStatus.status}`)
+      }
       await page.screenshot({ path: join(scratch, 'home.png') }).catch(() => {})
       check(pageErrors.length === 0, `page errors: ${pageErrors.slice(0, 3).join(' | ')}`)
       check(consoleErrors.length === 0, `console errors: ${consoleErrors.slice(0, 3).join(' | ')}`)
@@ -222,4 +362,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL ${failure}`)
   process.exit(1)
 }
-console.log('OK — real Chromium loaded the isolated DSH Web UI, opened the remote-relay read-only panel, and authenticated token-usage/relay routes without page errors, console errors or inactive-plugin warnings')
+console.log('OK — real Chromium loaded the isolated DSH Web UI, opened the remote-relay read-only panel, project-memory panel and Plugins detail/settings views, and authenticated token-usage/relay/project-memory/follow-up/generative-ui routes without page errors, console errors or inactive-plugin warnings')

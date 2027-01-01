@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Project & Memory",
+    "description": "Derives projects from DSH workspaces, keeps project and global memories, automatically extracts and saves project-scoped memories, and indexes workspace text for contextual retrieval."
+  }
+}

@@ -18,6 +18,12 @@
       name: './plugins/session-summary/index.js'
     - id: remote-relay
       name: './plugins/remote-relay/index.js'
+    - id: project-memory
+      name: './plugins/project-memory/index.js'
+    - id: follow-up
+      name: './plugins/follow-up/index.js'
+    - id: generative-ui
+      name: './plugins/generative-ui/index.js'
     - id: btw
       name: './plugins/btw/index.js'
     - id: preset-researcher
